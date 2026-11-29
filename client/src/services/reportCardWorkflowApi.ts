@@ -80,7 +80,8 @@ export interface CycleRow {
   subjects_total: number;
   subjects_submitted: number;
   i_teach: boolean;
-  cycle: CycleSettings | null;
+  /** `id` is the report cycle row (absent on servers before the Studio). */
+  cycle: (CycleSettings & { id?: number }) | null;
 }
 
 export interface CyclesResponse {

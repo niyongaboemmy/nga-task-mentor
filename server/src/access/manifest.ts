@@ -25,7 +25,7 @@ const SCHOOL_ONLY = { scopeable: false };
 export const TM_MANIFEST = defineManifest({
   app: "tm",
   name: "Task Mentor",
-  version: "2026.10.25.2",
+  version: "2026.12.01.1",
   capabilities: {
     USERS_VIEW_SELF: R("View own profile", "PEOPLE"),
     USERS_VIEW_ALL: R("View students and staff", "PEOPLE"),
@@ -96,6 +96,7 @@ export const TM_MANIFEST = defineManifest({
     REPORT_CARDS_APPROVE: W("Approve report cards", "ASSESSMENT"),
     REPORT_CARDS_PUBLISH: W("Publish report cards", "ASSESSMENT"),
     REPORT_CARDS_EXPORT_PDF: W("Export report cards (PDF)", "ASSESSMENT"),
+    REPORT_CARD_TEMPLATES_MANAGE: W("Design and publish report card templates", "ASSESSMENT", SCHOOL_ONLY),
 
     MANUAL_ASSESSMENTS_VIEW: R("View manual assessments", "ASSESSMENT", ["summary", "detail"]),
     MANUAL_ASSESSMENTS_CREATE: W("Create manual assessments", "ASSESSMENT"),

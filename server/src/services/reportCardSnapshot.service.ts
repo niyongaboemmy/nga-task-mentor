@@ -8,6 +8,7 @@ import { buildCardDocuments, loadCohort, type ReportCardDocument } from "./repor
 import { renderReportCardPdf } from "./reportCardDocumentPdf";
 import { isFrozen } from "./reportCardWorkflow";
 import { loadLetterhead } from "./documentLetterhead";
+import { prepareSnapshotVerification, recordSnapshotCode } from "./reportCardTemplates/verification";
 
 /**
  * Approval freezes a card: the rendered document is stored with the PDF made
@@ -42,6 +43,8 @@ export async function writeSnapshot(
 ): Promise<ReportCardSnapshot> {
   let pdfPath: string | null = null;
   let sha: string | null = null;
+  // Report Card Studio documents get their verification code before the PDF is drawn.
+  const studioCode = prepareSnapshotVerification(doc);
   try {
     // The school's footer as it is at approval: the stored PDF keeps it, like everything else on the card.
     const pdf = await renderReportCardPdf(doc, { verificationBaseUrl: verificationBase(), letterhead: await loadLetterhead(opts.req ?? null, { header: false }) });
@@ -67,6 +70,7 @@ export async function writeSnapshot(
     } as any,
   });
   if (pdfPath && card.pdf_path !== pdfPath) await card.update({ pdf_path: pdfPath });
+  if (studioCode) await recordSnapshotCode(row.id, studioCode);
   return row;
 }
 

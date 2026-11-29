@@ -12,6 +12,9 @@ import quizRoutes from "../routes/quizzes";
 import courseRoutes from "../routes/courses";
 import reportCardRoutes from "../routes/reportCards";
 import reportCycleRoutes from "../routes/reportCycles";
+import reportCardTemplateRoutes from "../routes/reportCardTemplates";
+import reportCardVerifyRoutes from "../routes/reportCardVerify";
+import { cardInputsRouter, cycleInputsRouter } from "../routes/reportCardInputs";
 import schoolReportRoutes from "../routes/schoolReports";
 import manualAssessmentRoutes from "../routes/manualAssessments";
 import accessRoutes from "../routes/access";
@@ -45,6 +48,8 @@ export function buildTestApp() {
   app.use("/api/tmcode", express.json({ limit: "8mb" }), tmcodeRoutes);
   // Practice runs carry whole projects (up to 1 MB of files).
   app.use("/api/code", express.json({ limit: "2mb" }));
+  // Report Card Studio definitions and brand kits pass the default 100 kB (as index.ts).
+  app.use("/api/report-card-templates", express.json({ limit: "1mb" }));
   app.use(express.json());
   app.use("/api/proctoring", proctoringRoutes);
   app.use("/api/users", usersRoutes);
@@ -56,8 +61,13 @@ export function buildTestApp() {
   app.use("/api/submissions", submissionRoutes);
   app.use("/api/quizzes", quizRoutes);
   app.use("/api/courses", courseRoutes);
+  // Studio data entry first, as index.ts: it only matches /:id(\\d+)/... paths the routers below don't define.
+  app.use("/api/report-cards", cardInputsRouter);
+  app.use("/api/report-cycles", cycleInputsRouter);
   app.use("/api/report-cards", reportCardRoutes);
   app.use("/api/report-cycles", reportCycleRoutes);
+  app.use("/api/report-card-templates", reportCardTemplateRoutes);
+  app.use("/api/report-card-verify", reportCardVerifyRoutes);
   app.use("/api/reports", schoolReportRoutes);
   app.use("/api/manual-assessments", manualAssessmentRoutes);
   app.use("/api/access", accessRoutes);
@@ -81,6 +91,7 @@ let modelsRegistered = false;
 export async function ensureModelsRegistered() {
   if (modelsRegistered) return;
   const models = await import("../models");
+  const { REPORT_CARD_STUDIO_MODELS } = await import("../models/ReportCardTemplate.models");
   sequelize.addModels([
     models.User,
     models.Assignment,
@@ -107,6 +118,7 @@ export async function ensureModelsRegistered() {
     ...models.TMCODE_MODELS,
     ...models.PROJECT_MODELS,
     ...models.REPORT_CARD_WORKFLOW_MODELS,
+    ...REPORT_CARD_STUDIO_MODELS,
   ]);
   setupAssociations();
   modelsRegistered = true;

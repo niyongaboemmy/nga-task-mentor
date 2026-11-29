@@ -1,0 +1,28 @@
+/** Templates manager, version history, bindings and coverage (plan Phase 8). */
+export { default as TemplatesManagerPage } from "./TemplatesManagerPage";
+export { TEMPLATES_PATH, studioPath, OWN_PREFIX, validName, copyName, statusOf, asSummary, ThumbBrandContext } from "./helpers";
+export type { StatusInput, ThumbBrand } from "./helpers";
+export type { TemplatesManagerPageProps } from "./TemplatesManagerPage";
+export { default as TemplateCard } from "./TemplateCard";
+export { default as TemplateThumb } from "./TemplateThumb";
+export { default as StatusPill } from "./StatusPill";
+export { default as NewCardDialog } from "./NewCardDialog";
+export { default as VersionsDrawer } from "./VersionsDrawer";
+export type { VersionsDrawerProps } from "./VersionsDrawer";
+export { default as BindingsDialog } from "./BindingsDialog";
+export type { BindingsDialogProps } from "./BindingsDialog";
+export { default as MoveConfirmDialog } from "./MoveConfirmDialog";
+export { default as CoverageBoard } from "./CoverageBoard";
+export { ManagerOverlays, openOverlay, openVersions, openBindings, closeOverlay, useManagerOverlay, overlayHostMounted } from "./overlays";
+export type { ManagerOverlay } from "./overlays";
+export { registerManagerFeatures } from "./register";
+export { managerApi, toManagerTemplate, toWireDetail, toStoreSummary, toStoreLive, toStoreDetail } from "./api";
+export type { ManagerApi } from "./api";
+export { useDirectory, loadDirectory, refreshDirectory, buildDirectory, classesFor, scopeName } from "./directory";
+export type { Directory, DirClass, DirGroup, DirectoryState } from "./directory";
+export { planBindings, useApplyBindings, bindingKey, scopeKey, bindingLabel } from "./bindingsFlow";
+export type { BindingPlan, BindingMovePlan, ApplyOutcome } from "./bindingsFlow";
+export { diffAreas, DIFF_AREAS } from "./versionDiff";
+export type { AreaChange } from "./versionDiff";
+export { MANAGER_STRINGS } from "./strings";
+export type * from "./types";

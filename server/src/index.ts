@@ -61,6 +61,10 @@ import rankingRoutes from "./routes/rankings";
 import academicsRoutes from "./routes/academics";
 import reportCardRoutes from "./routes/reportCards";
 import reportCycleRoutes from "./routes/reportCycles";
+import reportCardTemplateRoutes from "./routes/reportCardTemplates";
+import reportCardVerifyRoutes from "./routes/reportCardVerify";
+import { cardInputsRouter, cycleInputsRouter } from "./routes/reportCardInputs";
+import { startReportCardStudioJobs } from "./services/reportCardInputs/reminders";
 import schoolReportRoutes from "./routes/schoolReports";
 import { startReportCardPublishSweep } from "./services/reportCardPublishSweep";
 import manualAssessmentRoutes from "./routes/manualAssessments";
@@ -194,6 +198,8 @@ app.use("/api/integration/code", express.json({ limit: "2mb" }));
 // and the final submit sends all answers at once): past the default 100 kB
 // they were refused with 413.
 app.use("/api/quizzes", express.json({ limit: "2mb" }));
+// Report Card Studio: template definitions and brand kits pass the default 100 kB (capped at 256 kB per definition).
+app.use("/api/report-card-templates", express.json({ limit: "1mb" }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -235,6 +241,7 @@ const initializeDatabase = async (): Promise<void> => {
       PROJECT_MODELS,
       REPORT_CARD_WORKFLOW_MODELS,
     } = await import("./models");
+    const { REPORT_CARD_STUDIO_MODELS } = await import("./models/ReportCardTemplate.models");
 
     // Add models to Sequelize instance
     sequelizeInstance.addModels([
@@ -263,6 +270,7 @@ const initializeDatabase = async (): Promise<void> => {
       ...TMCODE_MODELS,
       ...PROJECT_MODELS,
       ...REPORT_CARD_WORKFLOW_MODELS,
+      ...REPORT_CARD_STUDIO_MODELS,
     ]);
 
     // Set up model associations
@@ -308,8 +316,14 @@ const startServer = async (): Promise<void> => {
     app.use("/api/dashboard", dashboardRoutes);
     app.use("/api/quizzes", quizRoutes);
     app.use("/api/proctoring", proctoringRoutes);
+    // Studio data entry first: it only matches /:id(\d+)/... paths the routers below don't define.
+    app.use("/api/report-cards", cardInputsRouter);
+    app.use("/api/report-cycles", cycleInputsRouter);
     app.use("/api/report-cards", reportCardRoutes);
     app.use("/api/report-cycles", reportCycleRoutes);
+    app.use("/api/report-card-templates", reportCardTemplateRoutes);
+    // Public (no auth, rate limited): verification by the code printed on Studio cards.
+    app.use("/api/report-card-verify", reportCardVerifyRoutes);
     app.use("/api/reports", schoolReportRoutes);
     app.use("/api/manual-assessments", manualAssessmentRoutes);
     app.use("/api/database", databaseRoutes);
@@ -380,6 +394,8 @@ const startServer = async (): Promise<void> => {
       startReminderSweep();
       // Scheduled report card releases (approved cards whose publish_at passed).
       startReportCardPublishSweep();
+      // Report Card Studio: missing-data reminders (3 d / 1 d / 48 h escalation) and stale-draft notices.
+      startReportCardStudioJobs();
       // Daily early-warning signals (work due/missed, mark trends) to the MIS.
       startEarlyWarningSchedule();
       // Daily MIS account status (users.mis_status) so inactive people leave rosters.

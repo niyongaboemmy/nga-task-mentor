@@ -29,6 +29,10 @@ import { getComponentWeights, weightsFor } from "./componentWeights";
 import { effectiveCategory, gradingOf, type Grading, type ReportCardBuilderKind } from "./reportCardBuilders";
 import type { SchoolDirectory } from "./schoolDirectory";
 import { tk } from "../tenancy/keys";
+import { applyEngineV2, type EngineAdapterContext } from "./reportCardEngineAdapter";
+import { attachStudioPayloads } from "./reportCardTemplates/studioDocuments";
+import { approvedDecisions } from "./reportCardTemplates/decisions";
+import type { StudioDocPayload } from "./reportCardPdf/types";
 
 /**
  * The rendered report card: everything the card shows, computed once. A
@@ -221,6 +225,8 @@ export interface ReportCardDocument {
   student: {
     id: number;
     name: string;
+    /** MIS preferred name (absent on older documents). */
+    preferred_name?: string | null;
     registration_number: string | null;
     gender: string | null;
     class_group_id: number | null;
@@ -277,6 +283,8 @@ export interface ReportCardDocument {
   /** RTB qualification block (TVET). */
   qualification?: { rqf_level: string | null; trade: string | null; title: string | null; sector: string | null };
   /** TVET builder: everything the CAMIS layout needs besides the modules. */
+  /** Report Card Studio: present when the class uses a published template (drawn by the Studio renderer). */
+  studio?: StudioDocPayload;
   tvet?: {
     final: boolean;
     /** Term columns: Terms 1-3 on a final-term card, this term otherwise. */
@@ -515,6 +523,16 @@ export async function computeCardGrades(reportCard: ReportCard, grading?: Gradin
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * Normal builder: a card's overall average, the plain mean of its subject
+ * totals (2 decimals). Added in ascending subject id so the float sum, and
+ * so a mean that lands on an exact .005, never depends on mapping order.
+ */
+export function normalAverage(grades: ReadonlyArray<Pick<SubjectGrade, "subject_id" | "total_score">>): number | null {
+  const totals = [...grades].sort((a, b) => a.subject_id - b.subject_id).map((x) => x.total_score);
+  return totals.length ? round2(totals.reduce((a, b) => a + b, 0) / totals.length) : null;
+}
+
 /** Competition ranking (1, 2, 2, 4) of averages, highest first; null averages are unranked. */
 export function rankAverages(entries: Array<{ id: number; average: number | null }>): Map<number, number> {
   const ranked = entries.filter((e) => e.average != null).sort((a, b) => (b.average as number) - (a.average as number));
@@ -530,6 +548,8 @@ export interface StudentInfo {
   /** The class grade's RQF level from MIS (Grade.rqf_level). */
   grade_rqf_level?: number | null;
   name: string;
+  /** MIS preferred name, when the school records one ({{student.preferred_name}}). */
+  preferred_name?: string | null;
   registration_number: string | null;
   gender: string | null;
   class_group_id: number | null;
@@ -550,6 +570,7 @@ export async function resolveStudentInfo(
     const g = groups.get(s.class_group_id);
     out.set(s.mis_user_id, {
       name: s.name,
+      preferred_name: s.preferred_name ?? null,
       registration_number: s.registration_number,
       gender: s.gender,
       class_group_id: s.class_group_id,
@@ -591,6 +612,8 @@ export interface BuildOptions {
   cohort?: ReportCard[];
   /** Grades already computed (card id -> grades), e.g. by the workbench. */
   computed?: Map<number, CardGrades>;
+  /** false = never attach the Studio payload (the Studio's own sample and dry run). */
+  studio?: boolean;
 }
 
 /**
@@ -643,44 +666,58 @@ export async function buildCardDocuments(
     byCohort.set(k, [...(byCohort.get(k) ?? []), c]);
   }
   type Earlier = { term: string; grades: SubjectGrade[]; behaviour: number | null; comment: string | null };
+  /**
+   * The earlier terms of the year for the final-term cards among `members`
+   * (one cohort). A frozen earlier card counts with its snapshot's grades.
+   */
+  const loadEarlier = async (members: ReportCard[]): Promise<Map<number, Earlier[]>> => {
+    const found = new Map<number, Earlier[]>();
+    const finals = members.filter((m) => isFinalTerm(m.term));
+    if (!finals.length) return found;
+    const cur = termIndex(finals[0].term) ?? 3;
+    const siblings = await ReportCard.findAll({
+      where: { academic_year: finals[0].academic_year, student_id: { [Op.in]: [...new Set(finals.map((m) => m.student_id))] } },
+    });
+    const earlier = siblings.filter((c) => {
+      const i = termIndex(c.term);
+      return i != null && i < cur;
+    });
+    const gradesOf = new Map<number, SubjectGrade[]>();
+    const frozenIds = earlier.filter((c) => c.status === "approved" || c.status === "published").map((c) => c.id!);
+    if (frozenIds.length) {
+      const snaps = await ReportCardSnapshot.findAll({
+        where: { report_card_id: { [Op.in]: frozenIds }, superseded_at: { [Op.is]: null } as any },
+      });
+      for (const sn of snaps as any[]) gradesOf.set(Number(sn.report_card_id), (sn.payload as ReportCardDocument | null)?.grades ?? []);
+    }
+    for (const c of earlier) if (!gradesOf.has(c.id!)) gradesOf.set(c.id!, (await computeCardGrades(c, grading)).grades);
+    for (const m of finals) {
+      const byTerm = new Map<number, ReportCard>();
+      for (const c of earlier.filter((x) => x.student_id === m.student_id)) {
+        const i = termIndex(c.term)!;
+        if (!byTerm.has(i)) byTerm.set(i, c);
+      }
+      found.set(
+        m.id!,
+        [...byTerm.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([, c]) => ({ term: c.term, grades: gradesOf.get(c.id!) ?? [], behaviour: c.behaviour_mark ?? null, comment: c.class_teacher_comment ?? null })),
+      );
+    }
+    return found;
+  };
   const earlierByCard = new Map<number, Earlier[]>();
   if (tvet) {
     for (const members of byCohort.values()) {
-      const finals = members.filter((m) => isFinalTerm(m.term));
-      if (!finals.length) continue;
-      const cur = termIndex(finals[0].term) ?? 3;
-      const siblings = await ReportCard.findAll({
-        where: { academic_year: finals[0].academic_year, student_id: { [Op.in]: [...new Set(members.map((m) => m.student_id))] } },
-      });
-      const earlier = siblings.filter((c) => {
-        const i = termIndex(c.term);
-        return i != null && i < cur;
-      });
-      const gradesOf = new Map<number, SubjectGrade[]>();
-      const frozenIds = earlier.filter((c) => c.status === "approved" || c.status === "published").map((c) => c.id!);
-      if (frozenIds.length) {
-        const snaps = await ReportCardSnapshot.findAll({
-          where: { report_card_id: { [Op.in]: frozenIds }, superseded_at: { [Op.is]: null } as any },
-        });
-        for (const sn of snaps as any[]) gradesOf.set(Number(sn.report_card_id), (sn.payload as ReportCardDocument | null)?.grades ?? []);
-      }
-      for (const c of earlier) if (!gradesOf.has(c.id!)) gradesOf.set(c.id!, (await computeCardGrades(c, grading)).grades);
-      for (const m of finals) {
-        const byTerm = new Map<number, ReportCard>();
-        for (const c of earlier.filter((x) => x.student_id === m.student_id)) {
-          const i = termIndex(c.term)!;
-          if (!byTerm.has(i)) byTerm.set(i, c);
-        }
-        earlierByCard.set(
-          m.id!,
-          [...byTerm.entries()]
-            .sort((a, b) => a[0] - b[0])
-            .map(([, c]) => ({ term: c.term, grades: gradesOf.get(c.id!) ?? [], behaviour: c.behaviour_mark ?? null, comment: c.class_teacher_comment ?? null })),
-        );
-        for (const e of earlierByCard.get(m.id!)!) e.grades.forEach((x) => allSubjectIds.add(x.subject_id));
+      for (const [id, list] of await loadEarlier(members)) {
+        earlierByCard.set(id, list);
+        for (const e of list) e.grades.forEach((x) => allSubjectIds.add(x.subject_id));
       }
     }
   }
+
+  // Approved manual decisions (Studio data entry) win over the TVET rule.
+  const approvedDecision = await approvedDecisions([...cohort.keys()]);
 
   const subjectInfo = await resolveSubjectInfo(req, [...allSubjectIds]);
   const names = Object.fromEntries(Object.entries(subjectInfo).map(([id, v]) => [Number(id), v.name])) as Record<number, string>;
@@ -698,8 +735,7 @@ export async function buildCardDocuments(
   /** A card's overall percentage: the plain average of subject totals (Normal), or weighted by learning hours (TVET). */
   const averageOf = (g: CardGrades) => {
     if (tvet) return tvetTotals(cellsOf(g.grades)).pct;
-    const totals = g.grades.map((x) => x.total_score);
-    return totals.length ? round2(totals.reduce((a, b) => a + b, 0) / totals.length) : null;
+    return normalAverage(g.grades);
   };
   const cohortStats = new Map<
     string,
@@ -997,7 +1033,9 @@ export async function buildCardDocuments(
           headmaster: pick(misSchool?.head_teacher_name, scheme.tvet.headmaster_name),
         },
         conditions: deliberationConditions(scheme.competence_thresholds),
-        decision: final ? tvetDecision(subjects.map((x) => x.tvet!.annual?.competent ?? null), qualification?.rqf_level ?? null) : null,
+        decision: final
+          ? (approvedDecision.get(card.id!) ?? tvetDecision(subjects.map((x) => x.tvet!.annual?.competent ?? null), qualification?.rqf_level ?? null))
+          : null,
         show_attendance: scheme.tvet.show_attendance,
         show_attributes: scheme.tvet.show_attributes,
       };
@@ -1020,6 +1058,7 @@ export async function buildCardDocuments(
       student: {
         id: card.student_id,
         name: s.name,
+        ...(s.preferred_name ? { preferred_name: s.preferred_name } : {}),
         registration_number: s.registration_number,
         gender: s.gender,
         class_group_id: cg,
@@ -1067,7 +1106,41 @@ export async function buildCardDocuments(
       ...(tvetBlock ? { tvet: tvetBlock } : {}),
     });
   }
-  return out;
+  // ENGINE_V2 (Report Card Studio): off = legacy, shadow = compare and log, on = engine numbers.
+  const engineCtx: EngineAdapterContext = {
+    builder: grading.builder,
+    weights: grading.weights,
+    scheme,
+    bands,
+    cohorts: [...byCohort.entries()].map(([key, members]) => ({
+      key,
+      members: members.map((m) => ({
+        cardId: m.id!,
+        term: m.term,
+        behaviour: m.behaviour_mark ?? null,
+        grades: computed.get(m.id!)!.grades,
+        earlier: earlierByCard.get(m.id!) ?? [],
+      })),
+    })),
+    termIndex,
+    isFinal: isFinalTerm,
+    // Normal / Cambridge year cards from a Studio template load their earlier terms on demand.
+    earlierFor: async (cardIds) => {
+      const wanted = new Set(cardIds);
+      const members = [...cohort.values()].filter((c) => wanted.has(c.id!));
+      const found = new Map<number, Earlier[]>();
+      const groups = new Map<string, ReportCard[]>();
+      for (const c of members) groups.set(cohortKey(c), [...(groups.get(cohortKey(c)) ?? []), c]);
+      for (const g of groups.values()) for (const [id, list] of await loadEarlier(g)) found.set(id, list);
+      return found;
+    },
+    weightOf: (sid) => weightOf(sid).weight,
+    categoryOf,
+    decisions: approvedDecision,
+  };
+  // Report Card Studio (studio.enabled): documents of classes bound to a published template carry `studio`.
+  const served = applyEngineV2(out, engineCtx);
+  return opts.studio === false ? served : attachStudioPayloads(req, served, engineCtx);
 }
 
 /** "Year 1" / "SPES-Year1" / "Y2" / "Year Three" -> the year number (1-3); null otherwise. */

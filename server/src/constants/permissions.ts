@@ -131,6 +131,9 @@ export const PERMISSIONS: readonly PermissionDefinition[] = [
   { key: "REPORT_CARDS_COMMENT", category: "REPORT_CARDS", description: "Write the class-teacher comment on report cards" },
   { key: "REPORT_CARDS_PUBLISH", category: "REPORT_CARDS", description: "Publish approved report cards to students and parents" },
   { key: "REPORT_CARDS_EXPORT_PDF", category: "REPORT_CARDS", description: "Export report cards as PDF" },
+  // Report Card Studio: design, publish and bind templates; seeded to admin
+  // (migration 20261201100000-report-card-studio). REPORT_CARDS_APPROVE may view and dry-run.
+  { key: "REPORT_CARD_TEMPLATES_MANAGE", category: "REPORT_CARDS", description: "Design, publish and bind report card templates (Report Card Studio)" },
 
   // MANUAL_ASSESSMENTS
   { key: "MANUAL_ASSESSMENTS_VIEW", category: "MANUAL_ASSESSMENTS", description: "View manual assessments" },

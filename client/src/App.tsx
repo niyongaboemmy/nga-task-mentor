@@ -16,6 +16,8 @@ import GpuWarmupIndicator from "./components/Proctoring/GpuWarmupIndicator";
 
 // Public TMCode download page (no sign-in needed).
 const TmcodeDownloadPage = lazyPage(() => import("./pages/TmcodeDownloadPage"));
+// Public check of a Report Card Studio card by the QR code printed on it (no sign-in).
+const ReportCardVerifyPage = lazyPage(() => import("./pages/ReportCardVerifyPage"));
 
 /** While a page's code downloads (first visit only). Inside the layout, so the menus stay. */
 function PageLoading() {
@@ -45,6 +47,15 @@ function AppContent() {
               element={
                 <Suspense fallback={<PageLoading />}>
                   <TmcodeDownloadPage />
+                </Suspense>
+              }
+            />
+
+            <Route
+              path="/verify/:code"
+              element={
+                <Suspense fallback={<PageLoading />}>
+                  <ReportCardVerifyPage />
                 </Suspense>
               }
             />

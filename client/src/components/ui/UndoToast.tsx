@@ -13,7 +13,7 @@ function ActionToast({ message, actionLabel, onAction, closeToast }: { message: 
           onAction();
           closeToast?.();
         }}
-        className="flex-shrink-0 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
+        className="flex-shrink-0 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
       >
         {actionLabel}
       </button>

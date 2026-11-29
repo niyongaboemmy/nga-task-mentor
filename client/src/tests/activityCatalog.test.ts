@@ -68,7 +68,8 @@ describe("Task Mentor activity catalog", () => {
       expect(f.module).toBeTruthy();
       expect(!!f.event !== !!f.patterns?.length).toBe(true);
     }
-    expect(features.filter((f) => f.public).map((f) => f.key)).toEqual(["tm.landing", "tm.login", "tm.sso_callback", "tm.tmcode_download"]);
+    // tm.report_cards.verify: the public report card verification page (QR codes), open without signing in.
+    expect(features.filter((f) => f.public).map((f) => f.key)).toEqual(["tm.landing", "tm.login", "tm.sso_callback", "tm.tmcode_download", "tm.report_cards.verify"]);
   });
 
   it("every data-track key in the app is a catalogued event", () => {

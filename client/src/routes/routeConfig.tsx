@@ -72,9 +72,12 @@ const SubjectAssessmentReportPage = lazyPage(() => import("../pages/SubjectAsses
 const GeneralAttributesPage = lazyPage(() => import("../pages/GeneralAttributesPage"));
 const ReportCardsPage = lazyPage(() => import("../pages/ReportCardsPage"));
 const ReportCardWorkbenchPage = lazyPage(() => import("../pages/ReportCardWorkbenchPage"));
+const MyReportCardCommentsPage = lazyPage(() => import("../pages/MyReportCardCommentsPage"));
 const ClassCommentsPage = lazyPage(() => import("../pages/ClassCommentsPage"));
 const ReportCardSettingsPage = lazyPage(() => import("../pages/ReportCardSettingsPage"));
 const ReportCardTemplatesPage = lazyPage(() => import("../pages/ReportCardTemplatesPage"));
+// Report Card Studio: one-screen editor for a template (lazy chunk, behind the studio.enabled setting).
+const ReportCardStudioPage = lazyPage(() => import("../features/reportCardStudio/shell/StudioPage"));
 const SchoolReportsPage = lazyPage(() => import("../pages/SchoolReportsPage"));
 const BloomsTaxonomyManagementPage = lazyPage(() => import("../components/Quizzes/BloomsTaxonomyManagementPage"));
 const QuestionBankPage = lazyPage(() => import("../pages/QuestionBankPage"));
@@ -497,7 +500,19 @@ export const appRoutes: AppRoute[] = [
   {
     path: "/report-cards/templates",
     element: <ReportCardTemplatesPage />,
-    permissions: ["REPORT_CARDS_APPROVE"],
+    permissions: ["REPORT_CARDS_APPROVE", "REPORT_CARD_TEMPLATES_MANAGE"],
+  },
+  {
+    path: "/report-cards/templates/:id",
+    element: <ReportCardStudioPage />,
+    permissions: ["REPORT_CARDS_APPROVE", "REPORT_CARD_TEMPLATES_MANAGE"],
+    noLayout: true,
+  },
+  // Report Card Studio: a subject teacher's comments across every class of the term (plan 11.2).
+  {
+    path: "/report-cards/my-comments",
+    element: <MyReportCardCommentsPage />,
+    permissions: ["REPORT_CARDS_COMMENT", "REPORT_CARDS_EDIT"],
   },
   {
     path: "/report-cards/:classGroupId",

@@ -44,6 +44,8 @@ export interface DirectoryStudent {
   username: string | null;
   gender: string | null;
   registration_number: string | null;
+  /** MIS preferred name, when recorded (report card comments, plan 20.4). */
+  preferred_name?: string | null;
   class_group_id: number;
 }
 
@@ -243,6 +245,7 @@ export async function loadSchoolDirectory(
         username: s.username ?? null,
         gender: s.gender ?? null,
         registration_number: s.registration_number ?? null,
+        preferred_name: typeof (s.preferred_name ?? s.nickname) === "string" && String(s.preferred_name ?? s.nickname).trim() ? String(s.preferred_name ?? s.nickname).trim() : null,
         class_group_id: cg,
       });
     }

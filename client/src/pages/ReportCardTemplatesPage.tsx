@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { AlertCircle, Check, CheckCircle2, Eye, LayoutTemplate, Loader2, PenLine, RotateCcw, Save, Settings2, Sparkles } from "lucide-react";
 import { toast } from "react-toastify";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -14,6 +14,7 @@ import FormativeDefaultPanel from "../components/ReportCard/templates/FormativeD
 import SchoolComponentWeightsPanel from "../components/ReportCard/templates/SchoolComponentWeightsPanel";
 import { describeKinds } from "../components/ReportCard/templates/formativeText";
 import { NORMAL_STRUCTURE, TVET_STRUCTURE, refreshReportCardStructure } from "../hooks/useReportCardStructure";
+import { useStudioStatus } from "../features/reportCardStudio/hooks/useStudioStatus";
 import type { ReportCardBuilderKind, ReportCardDocument } from "../services/reportCardApi";
 import {
   DEFAULT_TVET_OPTIONS,
@@ -36,6 +37,10 @@ import {
  */
 
 type Opts = TvetTemplateOptions;
+
+// Report Card Studio entry (manager when studio.enabled is on); a lazy chunk so the old page stays light.
+// The flag is checked here: with the Studio off the old page renders at once and no Studio code loads.
+const StudioEntry = lazy(() => import("../features/reportCardStudio/shell/StudioEntry"));
 
 const GHOST =
   "inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-text-primary-light transition-colors hover:border-blue-300 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-40 dark:border-panel-line dark:bg-panel-raised dark:text-text-primary-dark dark:hover:text-blue-300";
@@ -139,7 +144,7 @@ function PageSkeleton() {
   );
 }
 
-export default function ReportCardTemplatesPage() {
+function LegacyTemplatesPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -562,5 +567,35 @@ export default function ReportCardTemplatesPage() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * /report-cards/templates: the Report Card Studio's templates manager when
+ * the school has the Studio turned on (app setting studio.enabled), else the
+ * old builders and templates page. With the Studio on, the old page stays
+ * reachable as "Old settings" (?view=old).
+ */
+export default function ReportCardTemplatesPage() {
+  const [params] = useSearchParams();
+  if (params.get("view") === "old")
+    return (
+      <>
+        <Link to="/report-cards/templates" className={`${GHOST.replace("rounded-xl", "rounded-full")} mb-3`}>
+          <LayoutTemplate className="h-4 w-4" aria-hidden="true" /> Report Card Studio
+        </Link>
+        <LegacyTemplatesPage />
+      </>
+    );
+  return <TemplatesEntry />;
+}
+
+function TemplatesEntry() {
+  const { status, loading } = useStudioStatus();
+  if (!loading && !status?.enabled) return <LegacyTemplatesPage />;
+  return (
+    <Suspense fallback={null}>
+      <StudioEntry legacy={<LegacyTemplatesPage />} status={status} loading={loading} />
+    </Suspense>
   );
 }
