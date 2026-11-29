@@ -7,6 +7,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export const MANAGER_STRINGS = {
   eyebrow: "Templates",
+  reportCards: "Report cards",
+  backToReportCards: "Back to report cards",
   title: "Report card templates",
   subtitle: "One card per programme. Edits stay in draft until you publish; approved cards keep the version they were approved with.",
   showArchived: "Show archived",

@@ -34,6 +34,8 @@ export const STUDIO_CSS = `
   padding:10px max(16px, env(safe-area-inset-right,0px)) 10px max(16px, env(safe-area-inset-left,0px)); }
 .rcs-pane { background:var(--pane); border:1px solid var(--line); border-radius:18px; min-height:0; min-width:0; }
 .rcs-top { grid-area:top; display:flex; align-items:center; gap:10px 16px; flex-wrap:wrap; padding:2px; min-height:42px; }
+.rcs-back { flex:none; }
+@media (max-width:860px) { .rcs-back-lbl { display:none; } }
 .rcs-rail { grid-area:rail; display:grid; grid-template-rows:auto minmax(0,1fr) auto; overflow:hidden; }
 .rcs-canvas { grid-area:canvas; display:grid; grid-template-rows:auto minmax(0,1fr) auto; overflow:hidden; container-type:inline-size; position:relative; }
 .rcs-insp { grid-area:insp; display:grid; grid-template-rows:auto minmax(0,1fr); overflow:hidden; }
