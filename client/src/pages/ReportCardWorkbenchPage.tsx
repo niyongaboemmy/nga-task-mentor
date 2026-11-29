@@ -47,6 +47,24 @@ import {
   type WorkflowAction,
 } from "../services/reportCardWorkflowApi";
 import { useAuth } from "../contexts/AuthContext";
+import {
+  CompletenessBar,
+  CompletenessRing,
+  DeadlineText,
+  DataEntryTab,
+  MissingChip,
+  gateFailuresFromError,
+  useCompleteness,
+  useDataEntryFlag,
+  DE_STRINGS,
+  type EntryView,
+  type FilterRequest,
+  type GateFailure,
+  type LearnerRow,
+  type Totals,
+} from "../features/reportCardDataEntry";
+import { useDelayedFlag } from "../features/reportCardStudio/hooks/useDelayedFlag";
+import { ClassTemplateChip, useClassTemplates } from "../features/reportCardStudio/cycle";
 
 /**
  * One class's report cards for one term (docs/REPORTS_AND_REPORT_CARD_REVIEW.md §6.6):
@@ -111,6 +129,17 @@ export default function ReportCardWorkbenchPage() {
   const [pdfOpen, setPdfOpen] = useState(false);
   const [importing, setImporting] = useState(false);
 
+  // Template-driven data entry (plan 11), only while the school's Studio is on.
+  const studio = useDataEntryFlag();
+  const classTemplates = useClassTemplates(classGroupId ? [classGroupId] : [], studio.enabled);
+  const tab: "cards" | "data" = studio.enabled && params.get("tab") === "data" ? "data" : "cards";
+  const entryView = (params.get("entry") as EntryView | null) ?? undefined;
+  const [gate, setGate] = useState<GateFailure[] | null>(null);
+  const [gateAction, setGateAction] = useState<"review" | "approve">("review");
+  const [filterReq, setFilterReq] = useState<FilterRequest | null>(null);
+  const [focusCard, setFocusCard] = useState<number | null>(null);
+  const [entryTotals, setEntryTotals] = useState<{ totals: Totals; rows: Map<number, LearnerRow> } | null>(null);
+
   const load = useCallback(async () => {
     if (!classGroupId || !term || !year) return;
     setLoading(true);
@@ -133,6 +162,34 @@ export default function ReportCardWorkbenchPage() {
   }, [load]);
 
   const students = useMemo(() => data?.students ?? [], [data]);
+  const completeness = useCompleteness(data?.cycle.id, studio.enabled);
+  const learnerDone = useMemo(() => {
+    const m = new Map<number, { complete: number; required: number }>();
+    for (const l of completeness.data?.learners ?? []) m.set(l.report_card_id, { complete: l.complete, required: l.required });
+    for (const [id, r] of entryTotals?.rows ?? []) m.set(id, { complete: r.complete, required: r.required });
+    return m;
+  }, [completeness.data, entryTotals]);
+  const completenessSkeleton = useDelayedFlag(completeness.loading && !completeness.data);
+  const dataMissing = entryTotals?.totals.missing ?? completeness.data?.totals.missing ?? null;
+  const setTab = (t: "cards" | "data", opts: { view?: EntryView; filter?: FilterRequest | null; card?: number | null } = {}) => {
+    const next = new URLSearchParams(params);
+    if (t === "data") next.set("tab", "data");
+    else next.delete("tab");
+    if (opts.view) next.set("entry", opts.view);
+    setParams(next, { replace: true });
+    if (opts.filter !== undefined) setFilterReq(opts.filter);
+    if (opts.card !== undefined) setFocusCard(opts.card);
+    if (t === "cards") void completeness.reload();
+  };
+  // Reminder links (?tab=data&missing=1) open the grid on missing items only; the param is used once.
+  useEffect(() => {
+    if (tab !== "data" || params.get("missing") !== "1") return;
+    setFilterReq({ requirement: null, missingOnly: true, nonce: Date.now() });
+    const next = new URLSearchParams(params);
+    next.delete("missing");
+    setParams(next, { replace: true });
+  }, [tab, params, setParams]);
+  const onEntryTotals = useCallback((totals: Totals, rows: LearnerRow[]) => setEntryTotals({ totals, rows: new Map(rows.map((r) => [r.report_card_id, r])) }), []);
   const shown = useMemo(
     () =>
       students.filter((s) => {
@@ -190,6 +247,14 @@ export default function ReportCardWorkbenchPage() {
     try {
       const res = await ReportCardWorkflowApi.transition({ card_ids: cards.map((c) => c.card.id), action, ...extra });
       const failed = res.data.results.filter((r) => !r.ok);
+      // Cards the V23 gate refused (required data missing) feed the data-entry banner.
+      const refused = failed
+        .filter((r) => r.code === "MISSING_REQUIRED_DATA")
+        .map((r) => ({ report_card_id: r.report_card_id, student_id: r.student_id ?? 0, missing: ((r as { missing?: GateFailure["missing"] }).missing ?? []) }));
+      if (refused.length) {
+        setGate(refused);
+        setGateAction(action === "approve" ? "approve" : "review");
+      }
       if (res.data.ok > 0) toast.success(res.message);
       if (failed.length) {
         if (res.data.ok === 0) toast.error(res.message);
@@ -198,7 +263,13 @@ export default function ReportCardWorkbenchPage() {
       setPicked(new Set());
       await load();
     } catch (e) {
-      toast.error(apiMessage(e, `Couldn't ${ACTION_LABEL[action].toLowerCase()} the selected cards.`));
+      const body = (e as { response?: { data?: { code?: string; details?: unknown } } })?.response?.data;
+      const refused = body?.code === "MISSING_REQUIRED_DATA" ? gateFailuresFromError(body.details) : null;
+      if (refused?.length) {
+        setGate(refused);
+        setGateAction(action === "approve" ? "approve" : "review");
+        toast.error(DE_STRINGS.gate.toast(refused.length));
+      } else toast.error(apiMessage(e, `Couldn't ${ACTION_LABEL[action].toLowerCase()} the selected cards.`));
     } finally {
       setBusyAction(null);
     }
@@ -423,7 +494,83 @@ export default function ReportCardWorkbenchPage() {
         }
       />
 
-      {error && !data ? (
+      {studio.enabled && data ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex rounded-full border border-gray-200 p-0.5 dark:border-panel-line" role="tablist" aria-label="Workbench view">
+            {(["cards", "data"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                data-testid={`workbench-tab-${t}`}
+                onClick={() => setTab(t)}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  tab === t ? "bg-blue-600 text-white" : "text-text-secondary-light hover:bg-gray-100 dark:text-text-secondary-dark dark:hover:bg-white/5"
+                }`}
+              >
+                {t === "cards" ? DE_STRINGS.tab.cards : DE_STRINGS.tab.data}
+                {t === "data" && dataMissing != null ? (
+                  <span className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${tab === t ? "bg-white/20" : dataMissing ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" : "bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"}`}>
+                    {dataMissing ? dataMissing : "✓"}
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </div>
+          <ClassTemplateChip value={classTemplates.map.get(classGroupId)} loading={classTemplates.loading} />
+          {completeness.data ? (
+            <span className="inline-flex flex-wrap items-center gap-3">
+              <CompletenessBar
+                pct={entryTotals?.totals.pct ?? completeness.data.totals.pct}
+                missing={dataMissing ?? 0}
+                severity={completeness.data.cycle.severity}
+                className="w-48"
+              />
+              <DeadlineText deadline={completeness.data.cycle.deadline} hoursLeft={completeness.data.cycle.hours_left} severity={completeness.data.cycle.severity} />
+            </span>
+          ) : completeness.loading ? (
+            <span className="inline-block h-5 w-56" aria-hidden="true">{completenessSkeleton ? <Skeleton className="h-5 w-56 rounded-full" /> : null}</span>
+          ) : completeness.failed ? (
+            <button type="button" onClick={() => void completeness.reload()} className="rounded-full px-2 py-0.5 text-xs text-text-secondary-light hover:bg-gray-100 dark:text-text-secondary-dark dark:hover:bg-white/5">
+              {DE_STRINGS.completeness.retry}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {studio.enabled && data && gate?.length && tab === "cards" ? (
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-3xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+          <AlertTriangle className="h-4 w-4 flex-none text-amber-600" />
+          <span className="min-w-0 flex-1 font-medium">{DE_STRINGS.gate.toast(gate.length)}</span>
+          <button
+            type="button"
+            onClick={() => setTab("data", { view: "grid", filter: { requirement: null, missingOnly: true, nonce: Date.now() } })}
+            className="rounded-full bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+          >
+            {DE_STRINGS.gate.show} →
+          </button>
+          <button type="button" onClick={() => setGate(null)} className="rounded-full px-2 py-1 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-500/10">
+            {DE_STRINGS.banner.dismiss}
+          </button>
+        </div>
+      ) : null}
+
+      {studio.enabled && data && tab === "data" ? (
+        <DataEntryTab
+          cycleId={data.cycle.id}
+          classGroupId={classGroupId}
+          className={data.class_group.name}
+          view={entryView}
+          onViewChange={(v) => setTab("data", { view: v })}
+          focusCardId={focusCard}
+          filterRequest={filterReq}
+          serverFailures={gate}
+          onDismissServerFailures={() => setGate(null)}
+          onTotalsChange={onEntryTotals}
+          gateAction={gateAction}
+        />
+      ) : error && !data ? (
         <EmptyState
           title="Couldn't load this class"
           description={error}
@@ -480,6 +627,21 @@ export default function ReportCardWorkbenchPage() {
             </div>
             <div className="rounded-3xl border border-gray-200 bg-white p-4 dark:border-panel-line dark:bg-panel-dark">
               <p className="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">What still needs doing</p>
+              {studio.enabled && dataMissing ? (
+                <button
+                  type="button"
+                  onClick={() => setTab("data", { view: "grid", filter: { requirement: null, missingOnly: true, nonce: Date.now() } })}
+                  data-testid="blocker-DATA_TO_COMPLETE"
+                  className="group mt-2 flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-sm hover:bg-gray-50 dark:hover:bg-panel-raised"
+                >
+                  <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-600" />
+                  <span className="min-w-0 text-text-primary-light dark:text-text-primary-dark">{DE_STRINGS.tab.data}</span>
+                  <MissingChip missing={dataMissing} severity={completeness.data?.cycle.severity} />
+                  <span className="ml-auto flex-shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold text-blue-700 opacity-70 transition-opacity group-hover:bg-blue-50 group-hover:opacity-100 dark:text-blue-300 dark:group-hover:bg-blue-500/10">
+                    {DE_STRINGS.banner.filter} →
+                  </span>
+                </button>
+              ) : null}
               {data.blockers.length === 0 ? (
                 <p className="mt-2 flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" /> Nothing is blocking this class.
@@ -750,6 +912,22 @@ export default function ReportCardWorkbenchPage() {
                             aria-label={`Select ${s.name}`}
                             className="h-4 w-4 rounded border-gray-300 text-blue-600"
                           />
+                          {studio.enabled && learnerDone.get(s.card.id) ? (
+                            <button
+                              type="button"
+                              onClick={() => setTab("data", { view: "card", card: s.card.id })}
+                              aria-label={`${DE_STRINGS.fillIn.title}: ${s.name}`}
+                              className="flex-none rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            >
+                              <CompletenessRing
+                                complete={learnerDone.get(s.card.id)!.complete}
+                                required={learnerDone.get(s.card.id)!.required}
+                                size={22}
+                                label={false}
+                                severity={completeness.data?.cycle.severity}
+                              />
+                            </button>
+                          ) : null}
                           <span className="min-w-0">
                             <span className="block max-w-[180px] truncate font-medium text-text-primary-light dark:text-text-primary-dark">{s.name}</span>
                             <span className="block text-[11px] text-text-secondary-light dark:text-text-secondary-dark">{s.registration_number ?? "—"}</span>
@@ -834,7 +1012,7 @@ export default function ReportCardWorkbenchPage() {
       )}
 
       {/* Bulk bar */}
-      {selected.length > 0 && data && (
+      {selected.length > 0 && data && tab === "cards" && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-panel-line dark:bg-panel-dark">
           <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium text-text-primary-light dark:text-text-primary-dark">

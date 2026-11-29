@@ -35,6 +35,8 @@ import {
   postMapFormative,
 } from "../controllers/reportCardWorkflow.controller";
 import { transitionSchema } from "../validations/reportCardWorkflow.validation";
+// Report Card Studio (studio.enabled): V23 gate (422 MISSING_REQUIRED_DATA) + verification codes on approval.
+import { gateLegacyStatus, gateTransition } from "../services/reportCardInputs/gating";
 import { validate, validateBody } from "../middleware/validation.middleware";
 import {
   builderSaveSchema,
@@ -150,6 +152,7 @@ router.post(
   "/transition",
   authorizePermission("REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"),
   validateBody(transitionSchema),
+  gateTransition(),
   transitionCards,
 );
 
@@ -184,6 +187,7 @@ router.patch(
   "/:id/status",
   authorizePermission("REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"),
   validate(updateStatusSchema),
+  gateLegacyStatus(),
   updateStatus,
 );
 

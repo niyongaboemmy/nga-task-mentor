@@ -350,6 +350,12 @@ export interface ReportCardDocument {
   behaviour?: { mark: number | null; max: number };
   /** The builder (template) the card was made with; absent on old snapshots = normal. */
   builder?: ReportCardBuilderKind;
+  /**
+   * Report Card Studio: present when the class uses a published template. The
+   * server's StudioDocPayload (template_version_id, result sliced to this
+   * learner, brand, school, verification); read through studioPayloadOf().
+   */
+  studio?: unknown;
   qualification?: { rqf_level: string | null; trade: string | null; title: string | null; sector: string | null };
   /** TVET builder: the CAMIS layout's terms, year, school block and deliberation. */
   tvet?: {

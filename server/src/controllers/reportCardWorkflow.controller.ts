@@ -948,7 +948,7 @@ export const listCycles = async (req: Request, res: Response) => {
           subjects_submitted: submitted,
           i_teach: teachesHere,
           cycle: cycle
-            ? { marks_due_at: cycle.marks_due_at, review_due_at: cycle.review_due_at, publish_at: cycle.publish_at, next_term_begins_on: cycle.next_term_begins_on }
+            ? { id: cycle.id, marks_due_at: cycle.marks_due_at, review_due_at: cycle.review_due_at, publish_at: cycle.publish_at, next_term_begins_on: cycle.next_term_begins_on }
             : null,
         };
       })

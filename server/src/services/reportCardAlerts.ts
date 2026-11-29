@@ -5,6 +5,8 @@ import { ReportCycle, ReportCycleSubjectSignoff } from "../models/ReportCardWork
 import { resolveCurrentAcademicPeriodNames } from "../utils/misUtils";
 import type { DashboardAlert } from "./instructorOverview.service";
 import type { StudentReminder } from "./studentOverview.service";
+import { studioEnabled } from "./reportCardTemplates/flags";
+import { studioBellAlerts } from "./reportCardTemplates/notifications";
 
 /**
  * Report card notices for the top-bar bell (it shows the dashboard's alerts
@@ -99,6 +101,8 @@ export async function staffReportCardAlerts(req: Request): Promise<DashboardAler
         });
       }
     }
+    // Report Card Studio notices (published, restored, binding moved, missing data...), only while it is on.
+    if (userId && (await studioEnabled())) out.push(...(await studioBellAlerts(userId)));
     return out;
   } catch (e: any) {
     console.warn("staffReportCardAlerts:", e?.message ?? e);

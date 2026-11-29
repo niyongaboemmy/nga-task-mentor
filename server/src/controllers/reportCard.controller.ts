@@ -1,4 +1,5 @@
 import { inactiveMisIds, isActiveStatus, misRowStatus } from "../utils/activeUsers";
+import { withStudioAssetUrls } from "../services/reportCardTemplates/studioDocuments";
 import { Request, Response } from "express";
 import { Op } from "sequelize";
 import axios from "axios";
@@ -174,7 +175,8 @@ function readShape(card: ReportCard, doc: ReportCardDocument, rawMappings: Repor
       category: m.category,
       mark_status: m.mark_status,
     })),
-    document: doc,
+    // Studio cards: fresh signed image URLs, so learners and parents see the school's logo and signatures.
+    document: withStudioAssetUrls(doc),
   };
 }
 

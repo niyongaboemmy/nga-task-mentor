@@ -1,0 +1,1825 @@
+<title>Report Card Studio</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:wght@400;600;700&family=Nunito+Sans:wght@400;600;700&display=swap">
+<style>
+/* Layout: one fixed screen. Top bar, then three panes (guide · live card · properties); only pane bodies scroll. Amashuri rules: blue only, flat, no shadows, rounded-full buttons. */
+:root {
+  --bg: #F8FAFC; --pane: #FFFFFF; --raised: #FFFFFF; --sunk: #F1F5F9; --line: #E2E8F0; --line-2: #CBD5E1; --fg: #1E293B; --muted: #64748B; --faint: #94A3B8;
+  --accent: #2563EB; --accent-2: #1D4ED8; --accent-text: #2563EB; --accent-fg: #FFFFFF; --accent-soft: #DBEAFE; --accent-softer: #EFF6FF;
+  --ok: #047857; --ok-soft: #ECFDF5; --warn: #B45309; --warn-soft: #FFFBEB; --bad: #B91C1C; --bad-soft: #FEF2F2;
+  --dot: #DDE3EC; --bezel: #111827; --scrim: rgba(15, 23, 42, .45);
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --f-body: "Inter", "Segoe UI", system-ui, sans-serif; --f-mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #000000; --pane: #0B0D12; --raised: #12151C; --sunk: #050608; --line: rgba(255, 255, 255, .07); --line-2: rgba(255, 255, 255, .13); --fg: #F1F5F9; --muted: #94A3B8; --faint: #64748B;
+  --accent: #3B82F6; --accent-2: #2563EB; --accent-text: #60A5FA; --accent-fg: #FFFFFF; --accent-soft: rgba(59, 130, 246, .18); --accent-softer: rgba(59, 130, 246, .09);
+  --ok: #34D399; --ok-soft: rgba(16, 185, 129, .13); --warn: #FBBF24; --warn-soft: rgba(245, 158, 11, .13); --bad: #F87171; --bad-soft: rgba(239, 68, 68, .13);
+  --dot: rgba(255, 255, 255, .055); --bezel: #262A33; --scrim: rgba(0, 0, 0, .65); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #000000; --pane: #0B0D12; --raised: #12151C; --sunk: #050608; --line: rgba(255, 255, 255, .07); --line-2: rgba(255, 255, 255, .13); --fg: #F1F5F9; --muted: #94A3B8; --faint: #64748B;
+  --accent: #3B82F6; --accent-2: #2563EB; --accent-text: #60A5FA; --accent-fg: #FFFFFF; --accent-soft: rgba(59, 130, 246, .18); --accent-softer: rgba(59, 130, 246, .09);
+  --ok: #34D399; --ok-soft: rgba(16, 185, 129, .13); --warn: #FBBF24; --warn-soft: rgba(245, 158, 11, .13); --bad: #F87171; --bad-soft: rgba(239, 68, 68, .13);
+  --dot: rgba(255, 255, 255, .055); --bezel: #262A33; --scrim: rgba(0, 0, 0, .65); color-scheme: dark }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 14px; line-height: 1.45; overflow: hidden; }
+h1, h2, h3, h4 { font-family: var(--f-display); margin: 0; text-wrap: balance; }
+button, select, input, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mono { font-family: var(--f-mono); }
+
+/* ── shell ─────────────────────────────────────────────────────────────── */
+.app {
+  height: 100%; display: grid; gap: 10px;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: clamp(280px, 21vw, 360px) minmax(0, 1fr) clamp(272px, 19vw, 340px);
+  grid-template-areas: "top top top" "rail canvas insp";
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 10px;
+}
+.pane { background: var(--pane); border: 1px solid var(--line); border-radius: 18px; min-height: 0; min-width: 0; }
+.top { grid-area: top; display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; padding: 2px 2px; }
+.rail { grid-area: rail; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; }
+.canvas { grid-area: canvas; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.insp { grid-area: insp; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.manager { grid-column: 1 / -1; grid-row: 2; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.app[data-view="manage"] .rail, .app[data-view="manage"] .canvas, .app[data-view="manage"] .insp { display: none; }
+.scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; }
+
+/* top bar */
+.brandbox { display: flex; align-items: center; gap: 10px; }
+.logo { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); display: grid; place-items: center; color: var(--accent-fg); flex: none; }
+.brandbox b { font-family: var(--f-display); font-size: 16px; display: block; line-height: 1.1; }
+.brandbox span { font-size: 12px; color: var(--muted); }
+.seg { display: inline-flex; background: var(--raised); border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 999px; cursor: pointer; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+.seg.sm button { padding: 3px 10px; font-size: 12.5px; }
+.tplname { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tplname input { border: 1px solid transparent; background: transparent; font-family: var(--f-display); font-weight: 600; font-size: 15px; padding: 4px 8px; border-radius: 10px; width: 230px; min-width: 0; }
+.tplname input:hover, .tplname input:focus { border-color: var(--line); background: var(--pane); }
+.pill { font-size: 12px; border-radius: 999px; padding: 3px 10px; background: var(--accent-soft); white-space: nowrap; font-weight: 500; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.mute { background: var(--sunk); color: var(--muted); }
+.steps { display: flex; gap: 4px; list-style: none; margin: 0 auto; padding: 0; }
+.steps button { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--raised); border-radius: 999px; padding: 4px 12px 4px 4px; cursor: pointer; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.steps .n { width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; background: var(--sunk); font-size: 12px; font-weight: 600; }
+.steps button[aria-current="step"] { border-color: var(--accent); color: var(--fg); background: var(--accent-softer); }
+.steps button[aria-current="step"] .n { background: var(--accent); color: var(--accent-fg); }
+.steps button.done .n { background: var(--ok-soft); color: var(--ok); }
+.actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.saved { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.btn { border: 1px solid var(--line); background: var(--raised); border-radius: 999px; padding: 6px 14px; cursor: pointer; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn:hover { border-color: var(--accent); }
+.btn.pri { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.btn.pri:hover { background: var(--accent-2); }
+.btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--fg); background: var(--sunk); }
+.btn.sm { padding: 3px 10px; font-size: 12.5px; }
+.btn.block { width: 100%; justify-content: center; }
+.btn:disabled { opacity: .45; cursor: default; }
+.ico { border: 1px solid var(--line); background: var(--raised); border-radius: 999px; width: 32px; height: 32px; display: inline-grid; place-items: center; cursor: pointer; padding: 0; flex: none; }
+.ico:hover { border-color: var(--accent); }
+.ico:disabled { opacity: .4; cursor: default; }
+.kbd { font-family: var(--f-mono); font-size: 11px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 6px; padding: 0 5px; color: var(--muted); background: var(--sunk); }
+.only-narrow { display: none !important; }
+
+/* pane chrome */
+.ph { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); display: grid; gap: 2px; }
+.ph .eyebrow { font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent-text); font-weight: 600; }
+.ph h2 { font-size: 17px; }
+.ph p { margin: 0; color: var(--muted); font-size: 13px; }
+.pb { padding: 12px 16px 18px; display: grid; gap: 16px; align-content: start; }
+.pf { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: space-between; align-items: center; }
+.pb .grp { display: grid; gap: 8px; }
+.pb .grp > h3 { font-size: 13px; font-weight: 600; font-family: var(--f-body); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hint { font-size: 12.5px; color: var(--muted); margin: 0; }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.row > .grow { flex: 1 1 120px; min-width: 0; }
+select, input[type="text"], input[type="number"], textarea { background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-width: 0; }
+input[type="number"] { width: 64px; font-variant-numeric: tabular-nums; }
+textarea { width: 100%; resize: vertical; min-height: 64px; }
+input[type="range"] { accent-color: var(--accent); width: 100%; }
+.tog { display: flex; align-items: center; justify-content: space-between; gap: 10px; cursor: pointer; padding: 2px 0; }
+.tog input { appearance: none; width: 36px; height: 21px; border-radius: 999px; background: var(--line-2); position: relative; cursor: pointer; flex: none; margin: 0; transition: background .15s; }
+.tog input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 15px; height: 15px; border-radius: 50%; background: var(--pane); transition: transform .15s; }
+.tog input:checked { background: var(--accent); }
+.tog input:checked::after { transform: translateX(15px); }
+.tiles { display: grid; gap: 8px; }
+.tiles.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tiles.c2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tile { border: 1px solid var(--line); background: var(--raised); border-radius: 14px; padding: 10px; text-align: left; cursor: pointer; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.tile:hover { border-color: var(--line-2); }
+.tile[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-softer); }
+.tile b { font-size: 13px; }
+.tile span { font-size: 11.5px; color: var(--muted); }
+.thumb { border-radius: 8px; overflow: hidden; background: #fff; border: 1px solid var(--line); height: 92px; position: relative; }
+.thumb > div { transform-origin: top left; position: absolute; top: 0; left: 0; pointer-events: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: var(--raised); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.chip.static { cursor: default; }
+.chip .x { border: 0; background: transparent; cursor: pointer; padding: 0 0 0 2px; color: var(--muted); }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.sw { width: 34px; height: 34px; border-radius: 999px; border: 2px solid var(--pane); outline: 2px solid transparent; cursor: pointer; }
+.sw[aria-pressed="true"] { outline-color: var(--accent); }
+.slider { display: grid; grid-template-columns: minmax(0, 1fr) 54px; gap: 4px 10px; align-items: center; }
+.slider label { font-size: 13px; display: flex; justify-content: space-between; grid-column: 1 / -1; }
+.slider output { font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; }
+.example { font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); }
+.callout { background: var(--accent-softer); border: 1px solid var(--accent-soft); border-radius: 12px; padding: 10px 12px; font-size: 12.5px; display: grid; gap: 4px; }
+.drop { border: 1.5px dashed var(--line-2); border-radius: 14px; padding: 14px; text-align: center; color: var(--muted); font-size: 12.5px; cursor: pointer; display: grid; gap: 4px; }
+.drop:hover, .drop.over { border-color: var(--accent); color: var(--fg); background: var(--accent-softer); }
+.blist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.blist li { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 12px; padding: 5px 6px 5px 4px; background: var(--raised); }
+.blist li.on { border-color: var(--accent); background: var(--accent-softer); }
+.blist li.off .bn { color: var(--faint); text-decoration: line-through; }
+.blist li.dragover { border-color: var(--accent); border-style: dashed; }
+.grip { cursor: grab; color: var(--faint); padding: 0 4px; user-select: none; font-size: 15px; line-height: 1; }
+.bn { flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; cursor: pointer; padding: 2px; font-weight: 500; font-size: 13px; }
+.addgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.addgrid button { border: 1px dashed var(--line-2); background: transparent; border-radius: 10px; padding: 6px 8px; font-size: 12px; cursor: pointer; text-align: left; }
+.addgrid button:hover { border-color: var(--accent); background: var(--accent-softer); }
+
+/* canvas: what you look at (top) and how you look (floating view bar) */
+.canvas { container-type: inline-size; }
+.cscroll { grid-row: 2; grid-column: 1; }
+.guidebar { grid-row: 3; grid-column: 1; }
+.vtool { grid-row: 2; grid-column: 1; align-self: end; justify-self: center; margin-bottom: 14px; z-index: 6; display: flex; align-items: center; gap: 4px;
+  background: var(--pane); border: 1px solid var(--line-2); border-radius: 999px; padding: 4px; max-width: calc(100% - 24px); overflow-x: auto; scrollbar-width: none; }
+.vtool::-webkit-scrollbar { display: none; }
+.vtool .seg { border-color: transparent; background: var(--raised); flex: none; }
+.vsep { width: 1px; height: 20px; background: var(--line-2); margin: 0 2px; flex: none; }
+.zoom { display: inline-flex; align-items: center; flex: none; }
+.zb { border: 0; background: transparent; height: 30px; min-width: 30px; border-radius: 999px; cursor: pointer; font-variant-numeric: tabular-nums; font-size: 13px; padding: 0 8px; color: var(--fg); flex: none; }
+.zb:hover { background: var(--raised); }
+.zv { min-width: 64px; font-weight: 600; }
+.cbar .chip b { color: var(--warn); }
+.cbar .chip[aria-pressed="true"] b { color: inherit; }
+.tl-short { display: none; }
+@container (max-width: 760px) { .tl-long { display: none; } .tl-short { display: inline; } }
+@container (max-width: 560px) { .pl { display: none; } }
+
+/* guide bar (phones), badges, ⋯ menu */
+.canvas { grid-template-rows: auto minmax(0, 1fr) auto; }
+.guidebar { display: none; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--pane); }
+.guidebar .gb-t { flex: 1; min-width: 0; display: grid; }
+.guidebar .gb-t span { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent-text); font-weight: 600; }
+.guidebar .gb-t b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.has-badge { position: relative; }
+.badge { position: absolute; top: -4px; right: -4px; min-width: 17px; height: 17px; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-size: 10.5px; font-weight: 700; display: grid; place-items: center; padding: 0 4px; border: 2px solid var(--bg); }
+.badge.bad { background: var(--bad); color: #fff; }
+.menu { position: fixed; z-index: 45; top: calc(58px + env(safe-area-inset-top, 0px)); right: max(12px, env(safe-area-inset-right, 0px)); width: min(280px, calc(100vw - 24px)); background: var(--pane); border: 1px solid var(--line-2); border-radius: 16px; padding: 6px; display: grid; gap: 2px; }
+.menu button { border: 0; background: transparent; border-radius: 10px; padding: 9px 10px; text-align: left; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13.5px; }
+.menu button:hover, .menu button:focus-visible { background: var(--raised); }
+.menu button small { color: var(--muted); font-size: 12px; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 2px; }
+
+.hovertag { position: fixed; z-index: 41; pointer-events: none; background: var(--accent); color: var(--accent-fg); font-size: 12px; font-weight: 500; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.lnctl { display: grid; gap: 10px; }
+.lnctl + .lnctl { border-top: 1px solid var(--line); padding-top: 10px; }
+.lnh { font-size: 12.5px; font-weight: 600; }
+
+.req { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+
+/* full screen preview */
+.fs { position: fixed; inset: 0; z-index: 70; background: var(--bg); display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.fs-bar { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; background: var(--pane); border-bottom: 1px solid var(--line);
+  padding: calc(10px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); }
+.fs-title { margin-right: auto; display: grid; min-width: 0; }
+.fs-title b { font-family: var(--f-display); font-size: 15px; }
+.fs-title span { font-size: 12px; color: var(--muted); }
+.fs-keys { font-size: 12px; color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+.fs-body { overflow: auto; overscroll-behavior: contain; background-color: var(--sunk); background-image: radial-gradient(var(--dot) 1px, transparent 1.2px); background-size: 18px 18px;
+  padding: 24px max(24px, env(safe-area-inset-right, 0px)) calc(40px + env(safe-area-inset-bottom, 0px)) max(24px, env(safe-area-inset-left, 0px)); display: grid; justify-items: center; align-content: start; gap: 28px; }
+.fs-item { display: grid; gap: 8px; justify-items: center; }
+.fs-page { position: relative; flex: none; }
+.fs-page > .scaler { position: absolute; top: 0; left: 0; transform-origin: top left; }
+.fs-cap { font-size: 12px; color: var(--muted); }
+.fs .phone { height: min(760px, calc(100dvh - 150px)); }
+.bubble { z-index: 80; }
+
+@media (max-width: 860px) {
+  .fs-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .fs-bar::-webkit-scrollbar { display: none; }
+  .fs-bar > * { flex: none; }
+  .fs-title { display: none; }
+  #fs-close { position: sticky; left: 0; order: -1; z-index: 1; }
+  .fs-body { padding-left: max(12px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+}
+
+/* brand kit */
+.themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.theme { border: 1px solid var(--line); background: var(--raised); border-radius: 12px; padding: 8px; cursor: pointer; display: grid; gap: 6px; text-align: left; font-size: 12px; font-weight: 500; }
+.theme:hover { border-color: var(--accent); }
+.theme .dots { display: flex; gap: 3px; }
+.theme .dots i { width: 14px; height: 14px; border-radius: 999px; border: 1px solid var(--line); }
+details.fold { border: 1px solid var(--line); border-radius: 14px; padding: 2px 12px; }
+details.fold[open] { padding-bottom: 12px; }
+details.fold summary { cursor: pointer; font-weight: 600; font-size: 13px; list-style: none; display: flex; justify-content: space-between; align-items: center; padding: 9px 0; }
+details.fold summary::-webkit-details-marker { display: none; }
+details.fold[open] summary span { transform: rotate(180deg); }
+.fold-b { display: grid; gap: 10px; }
+.asset { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.aimg { width: 44px; height: 44px; border-radius: 10px; border: 1px dashed var(--line-2); display: grid; place-items: center; background: #fff; overflow: hidden; color: #8A98AD; font-size: 16px; }
+.aimg img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.asset b { font-size: 13px; display: block; font-weight: 600; }
+.asset small { font-size: 11.5px; color: var(--muted); display: block; }
+.crow { display: grid; grid-template-columns: minmax(0, 1fr) 44px 28px; gap: 8px; align-items: center; font-size: 13px; }
+.crow input[type="color"] { width: 44px; height: 30px; border: 1px solid var(--line); border-radius: 999px; padding: 2px; background: var(--raised); cursor: pointer; }
+.reset { border: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 999px; width: 28px; height: 28px; font-size: 14px; }
+.reset:hover { background: var(--sunk); color: var(--fg); }
+
+.phone.pdark { background: #000; }
+.pdark .mcard { background: #000; color: #F1F5F9; }
+.pdark .mhero, .pdark .msub { background: #12151C; border-color: rgba(255,255,255,.07); }
+.pdark .mmeta, .pdark .mbigl, .pdark .mteach, .pdark .mca, .pdark .mval small, .pdark .mgrp, .pdark .mfoot2 { color: #94A3B8; }
+.pdark .mbig { color: color-mix(in srgb, var(--navy) 45%, #fff); }
+.pdark .mchip2 { background: color-mix(in srgb, var(--navy) 35%, #12151C); color: #F1F5F9; }
+.pdark .mchip2.strong { background: color-mix(in srgb, var(--navy) 70%, #fff 0%); color: #fff; }
+.pdark .mterms span { background: #1A1E27; color: #CBD5E1; }
+.pdark .mterms b { color: #F1F5F9; }
+.pdark .mcm { color: #CBD5E1; border-top-color: rgba(255,255,255,.07); }
+.pdark .mgrade.low { background: rgba(239,68,68,.15); color: #F87171; }
+
+/* checklist + suggestions */
+.list { display: grid; gap: 6px; }
+.item { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; }
+.item .st { width: 22px; height: 22px; border-radius: 999px; display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.item .st.ok { background: var(--ok-soft); color: var(--ok); }
+.item .st.warn { background: var(--warn-soft); color: var(--warn); }
+.item .st.bad { background: var(--bad-soft); color: var(--bad); }
+.item .st.info { background: var(--accent-soft); color: var(--accent-text); }
+.item b { font-size: 13px; font-weight: 600; display: block; }
+.item small { color: var(--muted); font-size: 12px; display: block; }
+.meter { height: 6px; border-radius: 999px; background: var(--sunk); overflow: hidden; }
+.meter > i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; font-size: 13px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-variant-numeric: tabular-nums; }
+.explainbox { font-family: var(--f-mono); font-size: 12px; background: var(--sunk); border-radius: 12px; padding: 10px 12px; overflow-wrap: anywhere; line-height: 1.6; }
+
+/* canvas */
+.cbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.cbar .row { gap: 6px; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; padding: 2px; }
+.stepper button { border: 0; background: transparent; width: 28px; height: 28px; border-radius: 999px; cursor: pointer; }
+.stepper button:hover { background: var(--sunk); }
+.stepper span { padding: 0 8px; font-weight: 500; font-size: 13px; white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
+.cscroll { background-color: var(--sunk); background-image: radial-gradient(var(--dot) 1px, transparent 1.2px); background-size: 18px 18px; position: relative; }
+.tips { margin: 12px 12px 0; background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; display: flex; gap: 10px 18px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.tips ol { margin: 0; padding: 0; list-style: none; display: flex; gap: 6px 18px; flex-wrap: wrap; flex: 1; }
+.tips li { display: flex; gap: 8px; align-items: center; }
+.tips li i { font-style: normal; width: 20px; height: 20px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-size: 11px; font-weight: 700; }
+.stage { padding: 28px 24px 96px; display: flex; gap: 20px; justify-content: center; align-items: flex-start; }
+.scalebox { flex: none; position: relative; }
+.scaler { transform-origin: top left; position: absolute; top: 0; left: 0; }
+.ref { flex: 0 1 44%; min-width: 0; display: grid; gap: 6px; position: sticky; top: 12px; }
+.ref img { width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.ref span { font-size: 12px; color: var(--muted); }
+.phone { width: 390px; max-width: 100%; height: 760px; border: 10px solid var(--bezel); border-radius: 46px; overflow: hidden; background: #fff; display: grid; grid-template-rows: 26px minmax(0, 1fr); }
+.phone .notch { background: var(--bezel); width: 120px; height: 18px; border-radius: 0 0 12px 12px; justify-self: center; }
+.phone .scroll { overflow: auto; }
+
+/* floating bits */
+.bubble { position: fixed; z-index: 40; max-width: 340px; background: var(--fg); color: var(--bg); border-radius: 12px; padding: 10px 12px; font-size: 12.5px; line-height: 1.5; pointer-events: auto; }
+.bubble .mono { font-size: 11.5px; overflow-wrap: anywhere; }
+.bubble b { font-family: var(--f-display); display: block; margin-bottom: 2px; }
+.bubble .ins-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 6px; }
+.bubble .ins-grid button { border: 1px solid rgba(255,255,255,.25); background: transparent; color: inherit; border-radius: 8px; padding: 5px 7px; font-size: 12px; text-align: left; cursor: pointer; }
+.bubble .ins-grid button:hover { background: rgba(255,255,255,.12); }
+.scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 30; }
+.palette { position: fixed; z-index: 50; top: calc(12vh + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); background: var(--pane); border: 1px solid var(--line-2); border-radius: 18px; overflow: hidden; }
+.palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 14px 16px; font-size: 15px; background: transparent; }
+.palette input:focus { outline: none; }
+.palette ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow: auto; }
+.palette li { padding: 8px 10px; border-radius: 10px; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; }
+.palette li small { color: var(--muted); }
+.palette li[aria-selected="true"] { background: var(--accent-soft); }
+.modal { position: fixed; z-index: 50; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(520px, calc(100vw - 32px)); max-height: calc(100% - 40px); overflow: auto; background: var(--pane); border: 1px solid var(--line-2); border-radius: 20px; padding: 20px; display: grid; gap: 14px; }
+.modal h2 { font-size: 19px; }
+.toast { position: fixed; z-index: 60; left: 50%; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 8px); background: var(--fg); color: var(--bg); padding: 9px 14px 9px 16px; border-radius: 999px; font-size: 13px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; display: flex; gap: 12px; align-items: center; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast button { border: 0; background: transparent; color: var(--accent-text); font-weight: 600; cursor: pointer; padding: 0; }
+
+/* manager */
+.mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; padding: 16px; align-content: start; }
+.tcard { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; display: grid; grid-template-rows: auto 1fr; background: var(--pane); }
+.tcard .thumb { height: 150px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.tcard .tb { padding: 12px; display: grid; gap: 8px; align-content: start; }
+.tcard h3 { font-size: 15px; }
+.tcard.new { border-style: dashed; place-items: center; text-align: center; padding: 24px; cursor: pointer; grid-template-rows: auto; min-height: 260px; color: var(--muted); }
+.tcard.new:hover { border-color: var(--accent); color: var(--fg); background: var(--accent-softer); }
+.vers { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+.vers li { display: flex; justify-content: space-between; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding-top: 4px; }
+.cover { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; padding: 0 16px 16px; }
+.cover div { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; font-size: 12.5px; display: grid; gap: 2px; }
+
+@media (max-width: 1660px) {
+  .brandbox > div, #saved, #openPalette .lbl2, #themeBtn .lbl2 { display: none; }
+  .tplname input { width: 200px; }
+}
+@media (max-width: 1400px) {
+  .steps .lbl { display: none; }
+  .steps button { padding-right: 4px; }
+}
+@media (max-width: 1240px) {
+  .app { grid-template-columns: clamp(280px, 27vw, 330px) minmax(0, 1fr); grid-template-areas: "top top" "rail canvas"; }
+  .insp { position: fixed; z-index: 35; top: calc(10px + env(safe-area-inset-top, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px)); right: max(10px, env(safe-area-inset-right, 0px)); width: min(320px, calc(100vw - 20px)); transform: translateX(calc(100% + 30px)); transition: transform .2s; }
+  .insp.open { transform: none; }
+  .only-md { display: inline-grid !important; }
+  .steps .lbl { display: none; }
+  .steps button { padding-right: 4px; }
+}
+@media (min-width: 1241px) { .only-md { display: none !important; } }
+@media (max-width: 860px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "canvas"; }
+  .rail { position: fixed; z-index: 35; top: calc(10px + env(safe-area-inset-top, 0px)); bottom: calc(10px + env(safe-area-inset-bottom, 0px)); left: max(10px, env(safe-area-inset-left, 0px)); width: min(340px, calc(100vw - 20px)); transform: translateX(calc(-100% - 30px)); transition: transform .2s; }
+  .rail.open { transform: none; }
+  .only-narrow { display: inline-grid !important; }
+  .hide-narrow { display: none !important; }
+  .tplname input { width: 150px; }
+  .steps { margin: 0; order: 5; width: 100%; justify-content: space-between; }
+  .steps button[aria-current="step"] .lbl { display: inline; }
+  .steps button[aria-current="step"] { padding-right: 12px; }
+  #viewSeg, #themeBtn, #undo, #redo, #openInsp { display: none !important; }
+  .top { flex-wrap: wrap; }
+  .tplname { order: 1; }
+  .actions { order: 2; }
+  .cbar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+  .cbar::-webkit-scrollbar { display: none; }
+  .cbar > .row { flex-wrap: nowrap; flex: none; }
+  .guidebar { display: flex; }
+  .tips { display: none !important; }
+  .brandbox, #tplStatus { display: none !important; }
+  .tplname { flex: 1 1 120px; }
+  .tplname input { width: 100%; }
+  .top { gap: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* ── the printed card ──────────────────────────────────────────────────── */
+.card { --ink: #111827; --rule: #1F2937; --navy: #16324F; --band: color-mix(in srgb, var(--navy) 11%, #fff); --band-2: color-mix(in srgb, var(--navy) 17%, #fff); background: #FFFFFF; color: var(--ink); position: relative; padding: 26px 30px; display: grid; gap: 12px; font-size: 11px; line-height: 1.3; }
+.card.portrait { width: 794px; min-height: 1123px; }
+.card.landscape { width: 1123px; min-height: 794px; }
+.card.serif { font-family: "Times New Roman", Tinos, Georgia, serif; }
+.card.sans { font-family: var(--f-body); }
+.card .wm { position: absolute; inset: 0; display: grid; place-items: center; font: 700 120px/1 var(--f-display); color: rgba(22, 50, 79, 0.045); transform: rotate(-24deg); pointer-events: none; letter-spacing: .1em; overflow: hidden; }
+.card .blk { position: relative; border-radius: 4px; }
+.card .crest { color: var(--navy); flex: none; }
+.card .hd.cca { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: center; gap: 12px; }
+.card .cca-l { display: flex; align-items: center; gap: 12px; }
+.card .cca-name { font-size: 19px; font-weight: 700; color: var(--navy); line-height: 1.15; max-width: 230px; }
+.card .tag { font-size: 10px; letter-spacing: .06em; margin-top: 4px; }
+.card .cca-c { text-align: center; font-size: 11.5px; line-height: 1.6; }
+.card .acc { justify-self: end; width: 220px; height: 58px; border: 1.5px dashed #9AA9BC; border-radius: 6px; display: grid; place-items: center; text-align: center; color: #6B7A90; font-size: 11px; }
+.card .hd.gov { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid var(--rule); padding-bottom: 8px; }
+.card .gov-l { line-height: 1.55; font-size: 10.5px; }
+.card .hd.ctr { display: grid; justify-items: center; text-align: center; gap: 2px; border-bottom: 2px solid var(--rule); padding-bottom: 8px; }
+.card .ctr-name { font-size: 20px; font-weight: 700; color: var(--navy); }
+.card .ctr-contacts { font-size: 10px; color: #374151; }
+.card .ttl { text-align: center; font-weight: 700; font-size: 14px; letter-spacing: .04em; padding-bottom: 8px; border-bottom: 3px solid var(--rule); }
+.card .idn { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 30px; font-size: 10.5px; }
+.card .idn > div > span, .card .qual span { font-weight: 700; }
+.card .qual { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 30px; font-size: 10px; border: 1px solid var(--rule); padding: 6px 8px; }
+.card table.res { width: 100%; border-collapse: collapse; font-size: 10px; }
+.card table.res th, .card table.res td { border: 1px solid var(--rule); padding: 3px 4px; }
+.card table.res thead th { background: var(--band); font-weight: 700; text-align: center; }
+.card table.res th small { display: block; font-weight: 400; font-size: 8.5px; }
+.card table.res th.subj, .card table.res td.subj { text-align: left; white-space: nowrap; }
+.card table.res td.n { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card table.res td.an { background: #F7F9FC; }
+.card table.res td.mu { color: #9CA3AF; }
+.card table.res td.bad { color: #B42318; font-weight: 700; }
+.card table.res td.ne, .card table.res th.ne { background: #F1F3F6; font-size: 8.5px; }
+.card table.res td.cmt, .card table.res th.cmt { min-width: 180px; }
+.card table.res td.cmt { font-size: 9.5px; }
+.card table.res td.tch { font-size: 9px; text-transform: uppercase; }
+.card table.res tr.band td { background: var(--band-2); font-weight: 700; }
+.card table.res tr.band i { font-weight: 400; }
+.card table.res tr.sumrow td { background: var(--band); font-weight: 700; }
+.card table.res td.tc { font-size: 9px; font-weight: 400; text-align: left; }
+.card table.res.dense { font-size: 8.4px; }
+.card table.res.dense th, .card table.res.dense td { padding: 2px; }
+.card table.res.dense th small { font-size: 7.5px; }
+.card .dec { border: 1.5px solid var(--rule); padding: 8px 12px; display: flex; gap: 16px; align-items: center; justify-content: space-between; }
+.card .dec.st { justify-content: flex-start; }
+.card .decv { font-weight: 700; }
+.card .gsrow { display: flex; gap: 14px; align-items: stretch; }
+.card table.gs { border-collapse: collapse; flex: 1; font-size: 10px; }
+.card table.gs th, .card table.gs td { border: 1px solid var(--rule); padding: 3px 6px; text-align: center; }
+.card .gs-sigs { display: flex; gap: 18px; }
+.card .sigs { display: flex; gap: 30px; justify-content: space-between; padding-top: 6px; }
+.card .sig { display: grid; gap: 3px; min-width: 150px; font-size: 10px; }
+.card .sigt { font-weight: 700; }
+.card .key { text-align: center; font-size: 10px; }
+.card .panel { border: 1px solid var(--rule); padding: 6px 8px; font-size: 10px; display: grid; gap: 2px; }
+.card .panel .ph { font-weight: 700; font-size: 10px; letter-spacing: .03em; padding: 0; border: 0; display: block; }
+.card .cmts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card .cbox { border: 1px solid var(--rule); padding: 6px 8px; min-height: 52px; font-size: 10px; display: grid; gap: 3px; align-content: start; }
+.card .cbox .ph { padding: 0; border: 0; font-weight: 700; display: block; }
+.card .ver { display: flex; gap: 10px; align-items: center; font-size: 9.5px; }
+.card .ftr { text-align: center; font-size: 9px; }
+.card .note { font-size: 10px; color: #6B7280; font-style: italic; }
+/* styles */
+.card.style-modern { --rule: #B8C4D4; }
+.card.style-modern .ttl { border-bottom-color: var(--navy); color: var(--navy); }
+.card.style-modern table.res thead th { color: var(--navy); }
+.card.style-modern .hd.gov, .card.style-modern .hd.ctr { border-bottom-color: var(--navy); }
+.card.style-compact { font-size: 10px; gap: 8px; padding: 20px 24px; }
+.card.style-compact table.res { font-size: 9px; }
+.card.style-compact table.res th, .card.style-compact table.res td { padding: 2px 3px; }
+/* editing affordances */
+.card.editing [data-edit] { border-radius: 2px; }
+.card.editing [data-edit]:hover { outline: 1px dashed #60A5FA; outline-offset: 1px; cursor: text; }
+.card.editing [contenteditable="true"] { outline: 2px solid #2563EB !important; outline-offset: 2px; background: #fff; cursor: text; }
+.card.editing [data-x] { cursor: help; }
+.card.editing [data-x]:hover { background: #E3ECFB; }
+.card.editing th[data-col] { cursor: pointer; }
+.card.editing th[data-col]:hover { background: color-mix(in srgb, #2563EB 16%, var(--band)); }
+.card [data-col].colsel { background: #D9E6FB !important; }
+.card.editing .blk:hover { outline: 1px dashed #93C5FD; outline-offset: 4px; }
+.card .blk.sel { outline: 2px solid #2563EB !important; outline-offset: 4px; }
+.card .blk.drop-before::before, .card .blk.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 3px; background: #2563EB; border-radius: 3px; }
+.card .blk.drop-before::before { top: -8px; }
+.card .blk.drop-after::after { bottom: -8px; }
+.card .btool { position: absolute; top: -15px; right: 0; display: none; gap: 2px; background: #2563EB; border-radius: 999px; padding: 2px 4px; z-index: 5; align-items: center; font-family: var(--f-body); }
+.card .btool button, .card .btool span { border: 0; background: transparent; color: #fff; width: 22px; height: 22px; border-radius: 999px; cursor: pointer; font-size: 12px; display: grid; place-items: center; padding: 0; }
+.card .btool span { cursor: grab; }
+.card .btool button:hover { background: rgba(255,255,255,.2); }
+.card .btool em { color: #fff; font-style: normal; font-size: 10.5px; padding: 0 6px 0 4px; white-space: nowrap; }
+.card.editing .blk:hover .btool, .card .blk.sel .btool { display: flex; }
+.card .ins { position: absolute; left: 50%; bottom: -17px; transform: translateX(-50%); width: 22px; height: 22px; border-radius: 999px; border: 1px solid #2563EB; background: #fff; color: #2563EB; cursor: pointer; z-index: 4; display: none; font-size: 14px; line-height: 1; padding: 0; }
+.card.editing .blk:hover .ins { display: block; }
+.card.problems td.mu { background: #FFF0C7; }
+.card.problems td.drafted { background: #FFF7DE; }
+.card.problems td.bad { background: #FDE3E1; }
+
+/* ── phone card (learners and parents) ─────────────────────────────────── */
+.mcard { --navy: #16324F; font-family: var(--f-body); color: #111827; background: #F4F6FA; min-height: 100%; font-size: 13px; }
+.mtop { background: var(--navy); color: #fff; padding: 14px 16px 34px; }
+.mschool { font-weight: 700; font-family: var(--f-display); font-size: 16px; }
+.mttl { font-size: 11px; letter-spacing: .08em; opacity: .85; margin-top: 2px; }
+.mhero { background: #fff; margin: -22px 12px 0; border-radius: 16px; padding: 14px; display: grid; gap: 2px; border: 1px solid #E2E8F0; }
+.mlearner { font-weight: 700; font-size: 16px; }
+.mmeta { font-size: 12px; color: #64748B; }
+.mbig { font: 700 40px/1 var(--f-display); color: var(--navy); margin-top: 8px; }
+.mbig small { font-size: 18px; }
+.mbigl { font-size: 12px; color: #64748B; }
+.mchips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.mchip2 { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--navy) 10%, #fff); color: var(--navy); font-weight: 500; }
+.mchip2.strong { background: var(--navy); color: #fff; }
+.mlist { padding: 10px 12px 4px; display: grid; gap: 8px; }
+.mgrp { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: #64748B; font-weight: 600; margin-top: 6px; }
+.msub { background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; padding: 10px 12px; display: grid; gap: 6px; }
+.mrow { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.mname { font-weight: 600; }
+.mteach { font-size: 11px; color: #64748B; }
+.mval { display: flex; align-items: center; gap: 8px; font: 600 18px/1 var(--f-display); white-space: nowrap; }
+.mval small { font-size: 11px; color: #64748B; font-family: var(--f-body); font-weight: 400; }
+.mgrade { min-width: 30px; height: 30px; border-radius: 999px; background: var(--navy); color: #fff; display: grid; place-items: center; font-size: 13px; padding: 0 6px; }
+.mgrade.low { background: #FDE3E1; color: #B42318; }
+.mterms { display: flex; gap: 6px; flex-wrap: wrap; }
+.mterms span { font-size: 11.5px; background: #F1F5F9; border-radius: 999px; padding: 2px 8px; color: #475569; }
+.mterms b { color: #111827; }
+.mfoot { display: flex; gap: 8px; }
+.mca { font-size: 11.5px; color: #64748B; }
+.mcm { margin: 0; font-size: 12.5px; color: #334155; border-top: 1px solid #EEF2F6; padding-top: 6px; }
+.mfoot2 { text-align: center; font-size: 11px; color: #94A3B8; padding: 12px 16px 20px; }
+/* card: always light paper, fits its page, themed by the brand kit */
+.card { color-scheme: light; grid-template-columns: minmax(0, 1fr); color: var(--ink); overflow: hidden; }
+.card > .blk { min-width: 0; }
+.card table, .card th, .card td { color: inherit; }
+.card table.res th small { font-size: .82em !important; }
+.card table.res td.cmt, .card table.res th.cmt { min-width: 15em !important; }
+.card table.res td.tch { font-size: .9em !important; }
+.card .wm { color: var(--navy) !important; }
+.card .ttl { text-align: var(--title-align, center); font-size: var(--title-size, 14px) !important; text-transform: var(--title-case, none); font-family: var(--head-font, inherit); }
+.card .cca-name, .card .ctr-name { font-family: var(--head-font, inherit); }
+.card.striped table.res tbody tr:not(.band):not(.sumrow):nth-child(even) td { background: var(--stripe, color-mix(in srgb, var(--navy) 5%, #fff)); }
+.card.borders-h table.res th, .card.borders-h table.res td { border-left-color: transparent; border-right-color: transparent; }
+.card.borders-none table.res th, .card.borders-none table.res td { border-color: transparent; border-bottom-color: color-mix(in srgb, var(--rule) 30%, #fff); }
+.card .logo-slot { display: inline-flex; }
+.card .logo-img { display: block; max-width: 200px; object-fit: contain; flex: none; }
+.card .acc-img { justify-self: end; max-height: 66px; max-width: 240px; object-fit: contain; }
+.card .sig { position: relative; }
+.card .sig-img { height: 34px; max-width: 160px; object-fit: contain; object-position: left; }
+.card .stamp { position: absolute; right: -12px; top: -10px; width: 74px; height: 74px; object-fit: contain; opacity: .85; pointer-events: auto; }
+.card.editing [data-asset] { cursor: pointer; }
+.card.editing [data-asset]:hover { outline: 1px dashed #60A5FA; outline-offset: 3px; }
+.mcard { color-scheme: light; }
+.mlogo { height: 34px; display: block; margin-bottom: 8px; background: #fff; border-radius: 8px; padding: 3px; }
+/* lines: every rule is a theme value; clickable while editing */
+.card { gap: var(--gap, 12px); }
+.card .ttl, .card .hd.gov, .card .hd.ctr { border-bottom: 0 !important; }
+.card .rl { position: relative; margin-top: 4px; }
+.card .rl::after { content: ""; position: absolute; left: 0; right: 0; top: -7px; bottom: -7px; }
+.card .rl-off { border-top: 0; height: 0; }
+.card.editing .rl-off { border-top: 1px dashed #93C5FD; }
+.card table.res th, .card table.res td { border-width: var(--tb-w, 1px); border-style: var(--tb-style, solid); }
+.card .dec, .card .panel, .card .qual, .card .cbox { border-width: var(--bx-w, 1px); border-style: var(--bx-style, solid); border-radius: var(--bx-r, 0px); }
+.card .dec { border-width: calc(var(--bx-w, 1px) * 1.5); }
+.card table.gs th, .card table.gs td { border-width: var(--bx-w, 1px); border-style: var(--bx-style, solid); }
+.card .rl.lnhov, .card .rl.lnsel { border-top-color: #2563EB !important; }
+.card .rl-off.lnhov, .card .rl-off.lnsel { border-top: 2px dashed #2563EB; }
+.card table.lnhov th, .card table.lnhov td, .card table.lnsel th, .card table.lnsel td { border-color: #2563EB !important; }
+.card [data-lines="box"].lnhov, .card [data-lines="box"].lnsel { border-color: #2563EB !important; }
+.card.lnhover-on { cursor: pointer; }
+/* QR verification */
+.card .ver { display: flex; gap: 12px; align-items: center; font-size: 9.5px; }
+.card .ver-center { justify-content: center; }
+.card .ver-right { flex-direction: row-reverse; text-align: right; }
+.card .ver .qr { flex: none; display: block; }
+.card .ver-t { display: grid; gap: 2px; }
+.card .ver-t > b { font-size: 10.5px; }
+.card .ver-url { font-family: var(--f-mono, ui-monospace, monospace); font-size: 8.5px; color: #374151; overflow-wrap: anywhere; }
+.card .ver-t small { color: #B45309; }
+.mver { margin: 6px 12px 0; background: #fff; border: 1px solid #E2E8F0; border-radius: 14px; padding: 10px 12px; display: flex; gap: 12px; align-items: center; font-size: 12px; }
+.mver .qr { flex: none; border-radius: 6px; }
+.mver div { display: grid; gap: 2px; }
+.mver span { color: #64748B; font-size: 11.5px; }
+.pdark .mver { background: #12151C; border-color: rgba(255,255,255,.07); }
+.pdark .mver span { color: #94A3B8; }
+</style>
+
+<div class="app" id="app" data-view="studio">
+  <header class="top">
+    <button type="button" class="ico only-narrow" id="openRail" aria-label="Open the guide">☰</button>
+    <div class="brandbox">
+      <div class="logo" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div>
+      <div class="hide-narrow"><b>Report Card Studio</b><span id="schoolName">Hillside Academy</span></div>
+    </div>
+    <div class="seg" role="group" aria-label="View" id="viewSeg">
+      <button type="button" data-view="studio">Design</button>
+      <button type="button" data-view="manage">Templates</button>
+    </div>
+    <div class="tplname" id="tplBox"><input type="text" id="tplName" aria-label="Template name"><span class="pill" id="tplStatus"></span></div>
+    <ol class="steps" id="steps" aria-label="Steps"></ol>
+    <div class="actions">
+      <span class="saved hide-narrow" id="saved">Saved</span>
+      <button type="button" class="btn sm" id="themeBtn" title="Light, dark or follow the device" aria-label="Theme"></button>
+      <button type="button" class="ico" id="undo" aria-label="Undo (Ctrl+Z)" title="Undo">↶</button>
+      <button type="button" class="ico" id="redo" aria-label="Redo (Ctrl+Shift+Z)" title="Redo">↷</button>
+      <button type="button" class="btn hide-narrow" id="openPalette" title="Search every action (⌘K)"><span class="lbl2">Search actions</span> <span class="kbd">⌘K</span></button>
+      <button type="button" class="ico only-md has-badge" id="openInsp" aria-label="Open properties and suggestions">⚙<span class="badge" id="inspBadge" hidden></span></button>
+      <button type="button" class="ico only-narrow has-badge" id="moreBtn" aria-label="More" aria-haspopup="menu" aria-expanded="false">⋯<span class="badge" id="moreBadge" hidden></span></button>
+      <button type="button" class="btn pri" id="publishTop">Publish</button>
+    </div>
+  </header>
+
+  <aside class="rail pane" id="rail" aria-label="Guide"></aside>
+
+  <main class="canvas pane" aria-label="Live card">
+    <div class="cbar" id="cbar"></div>
+    <div class="cscroll scroll" id="cscroll">
+      <div class="tips" id="tips" hidden>
+        <ol>
+          <li><i>1</i>Follow the four steps of the guide</li>
+          <li><i>2</i>Click anything on the card to change it</li>
+          <li><i>3</i>Publish when the checklist is all green</li>
+        </ol>
+        <button type="button" class="btn sm" id="tipsOk">Got it</button>
+      </div>
+      <div class="stage" id="stage"></div>
+    </div>
+    <div class="vtool" id="vtool" role="toolbar" aria-label="View"></div>
+    <div class="guidebar" id="guidebar"></div>
+  </main>
+
+  <aside class="insp pane" id="insp" aria-label="Properties"></aside>
+  <section class="manager pane" id="manager" aria-label="Templates" hidden></section>
+</div>
+
+<section class="fs" id="fs" role="dialog" aria-modal="true" aria-label="Full screen preview" hidden><header class="fs-bar" id="fs-bar"></header><div class="fs-body" id="fs-body"></div></section>
+<div class="scrim" id="scrim" hidden></div>
+<div class="menu" id="moreMenu" role="menu" hidden></div>
+<div class="hovertag" id="hovertag" hidden></div>
+<div class="bubble" id="bubble" role="dialog" hidden></div>
+<div class="palette" id="palette" role="dialog" aria-label="Search actions" hidden><input type="text" id="palInput" placeholder="Type an action, e.g. position, landscape, comments…" aria-label="Search actions"><ul id="palList" role="listbox"></ul></div>
+<div class="modal" id="modal" role="dialog" aria-modal="true" hidden></div>
+<input type="file" id="assetFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden aria-label="Choose an image">
+<div class="toast" id="toast" role="status"><span id="toastText"></span><button type="button" id="toastUndo">Undo</button></div>
+
+<script src="engine.js"></script>
+<script src="presets.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script src="render.js"></script>
+<script>
+(() => {
+  "use strict";
+  const E = window.RCEngine, P = window.RCPresets, R = window.RCRender;
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const esc = R.esc;
+  const clone = P.clone;
+
+  const PROGRAMMES = ["Nursery", "Primary", "Lower Secondary", "IGCSE", "A Level", "Software Development L3"];
+  const ACCENTS = [["Navy", "#16324F"], ["Royal", "#1F4FA8"], ["Steel", "#2E4A68"], ["Ink", "#1B2433"], ["Ocean", "#0F4C81"]];
+  const STYLES = { classic: ["Classic", "Serif type, ruled tables", "serif"], modern: ["Modern", "Clean sans, coloured headings", "sans"], compact: ["Compact", "Smaller type, fits more", "sans"] };
+  const STEPS = [
+    { key: 1, label: "Start", title: "Choose a starting card", text: "Pick the closest card. Everything can be changed later." },
+    { key: 2, label: "Marks", title: "How marks are worked out", text: "Plain choices. The card updates as you go." },
+    { key: 3, label: "Design", title: "Make it yours", text: "Style, colour and blocks. Or click anything on the card." },
+    { key: 4, label: "Publish", title: "Check and publish", text: "A short checklist, then one click." },
+  ];
+  const STORE = "rcstudio.v2";
+
+  // ── templates (sample school) ──────────────────────────────────────────────
+  const REQUIRED = new Set(["results_table", "verification"]);
+  const QR_BLOCK = () => ({ id: "bqr" + Math.random().toString(36).slice(2, 6), type: "verification", size: "md", align: "left", text: "Verify this card", show_link: true });
+  /** Every template carries a visible QR verification block (added to older templates on load). */
+  function ensureVerification(def) {
+    const b = def.layout.blocks.find((x) => x.type === "verification");
+    if (!b) { const f = def.layout.blocks.findIndex((x) => x.type === "footer_contacts"); def.layout.blocks.splice(f < 0 ? def.layout.blocks.length : f, 0, QR_BLOCK()); }
+    else { b.hidden = false; if (!b.size) Object.assign(b, { size: "md", align: "left", text: "Verify this card", show_link: true }); }
+    return def;
+  }
+  function prep(def) {
+    ensureVerification(def); def.layout.page.style = def.layout.page.style || (def.layout.page.font === "serif" ? "classic" : "modern"); def.layout.page.accent = def.layout.page.accent || "#16324F"; return def; }
+  function mkTemplate(id, name, presetKey, status, version, bindings, updated) {
+    const def = prep(clone(P.PRESETS[presetKey]));
+    const notes = ["First version", "Weights agreed with the DoS", "Added a comment per subject", "Wording from the head teacher"];
+    return {
+      id, name, status, version, bindings, updated, def, dirty: false,
+      published: status === "draft" ? null : clone(def),
+      versions: status === "draft" ? [] : Array.from({ length: version }, (_, i) => ({ v: i + 1, note: notes[i % notes.length], when: `${(version - i) * 11} days ago`, def: clone(def) })).reverse(),
+    };
+  }
+  function seedTemplates() {
+    return [
+      mkTemplate(1, "Cambridge Primary", "cambridge", "active", 3, ["Primary"], "2 days ago"),
+      mkTemplate(2, "Cambridge Lower Secondary", "cambridge", "draft", 0, ["Lower Secondary"], "today"),
+      mkTemplate(3, "TVET Level 3", "tvet", "active", 2, ["Software Development L3"], "1 week ago"),
+      mkTemplate(4, "Nursery progress card", "normal", "active", 1, ["Nursery"], "3 weeks ago"),
+    ];
+  }
+
+  const S = {
+    view: "studio", step: 1, tplId: 1, templates: seedTemplates(), school: clone(P.SCHOOL),
+    cardView: { kind: "annual" }, studentId: 1, sel: null, zoom: "fit", device: "print", problems: false,
+    compare: false, reference: null, history: [], future: [], savedAt: Date.now(), seen: new Set(), tipsOk: false, smart: null,
+    lastUndoLabel: "", openHistory: null, brandScope: "school", mode: "edit", folds: { assets: true, colours: true, lines: false }, pendingAsset: null, overflow: false,
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORE) || "null");
+    if (saved && saved.v === 2 && Array.isArray(saved.templates)) { saved.templates.forEach((t) => { ensureVerification(t.def); t.versions?.forEach((v) => ensureVerification(v.def)); }); S.templates = saved.templates; S.school = saved.school || S.school; S.tipsOk = !!saved.tipsOk; S.tplId = saved.tplId || 1; }
+  } catch (_) {}
+  let warnedStore = false;
+  function persist() { try { localStorage.setItem(STORE, JSON.stringify({ v: 2, templates: S.templates, school: S.school, tipsOk: S.tipsOk, tplId: S.tplId })); } catch (_) { if (!warnedStore) { warnedStore = true; setTimeout(() => toast("Too large to keep in this browser after closing. It stays while this tab is open."), 2700); } } }
+
+  const tpl = () => S.templates.find((t) => t.id === S.tplId) || S.templates[0];
+  const def = () => tpl().def;
+  const data = () => P.DATASETS[def().dataset];
+  const T = () => def().layout.table;
+  const blocks = () => def().layout.blocks;
+  const laneArr = (l) => (l === "period_annual" ? T().period_annual : T()[["period", "annual", "leading", "trailing"].includes(l) ? l : "summary"]);
+  const periodCount = (annual) => (annual && T().period_annual?.length ? T().period_annual : T().period).length;
+  const compute = (d = def(), v = S.cardView) => E.compute(d, P.DATASETS[d.dataset], v);
+
+  // ── history ───────────────────────────────────────────────────────────────
+  function snapshot() { return JSON.stringify({ def: def(), school: S.school, tplId: S.tplId }); }
+  function restore(snap) { const o = JSON.parse(snap); S.tplId = o.tplId; tpl().def = o.def; S.school = o.school; }
+  function mutate(label, fn, opts = {}) {
+    const before = snapshot();
+    fn();
+    if (snapshot() === before) { renderAll(); return; }
+    S.history.push({ snap: before, label }); if (S.history.length > 100) S.history.shift();
+    S.future = [];
+    const t = tpl(); t.updated = "just now"; if (t.status === "active") t.dirty = true;
+    S.savedAt = Date.now(); persist();
+    if (!opts.silent) renderAll(); else { renderCanvas(); renderBadges(); }
+    if (label && !opts.quiet) toast(label, true);
+  }
+  function undo() { const h = S.history.pop(); if (!h) return; S.future.push({ snap: snapshot(), label: h.label }); restore(h.snap); persist(); renderAll(); toast(`Undone: ${h.label || "change"}`); }
+  function redo() { const h = S.future.pop(); if (!h) return; S.history.push({ snap: snapshot(), label: h.label }); restore(h.snap); persist(); renderAll(); toast(`Redone: ${h.label || "change"}`); }
+
+  let toastTimer;
+  function toast(msg, withUndo) {
+    $("#toastText").textContent = msg;
+    $("#toastUndo").hidden = !withUndo;
+    $("#toast").classList.add("show");
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => $("#toast").classList.remove("show"), 2600);
+  }
+
+  // ── editing helpers ───────────────────────────────────────────────────────
+  function toggleIn(arr, key, on, at) { const i = arr.indexOf(key); if (on && i < 0) arr.splice(at == null ? arr.length : at, 0, key); if (!on && i >= 0) arr.splice(i, 1); }
+  function newBlock(type) {
+    const d = { header: { variant: "centered", show_tagline: true }, title: { termly: "REPORT CARD", annual: "ANNUAL REPORT" }, identity: { fields: ["name", "class", "year"] }, comments: { who: ["class_teacher"] }, signatures: { signatures: ["class_teacher", "principal"] }, decision: { style: "statement" }, grading_scale: { signatures: [] } };
+    return Object.assign({ id: "b" + Math.random().toString(36).slice(2, 8), type }, clone(d[type] || {}));
+  }
+  function setBlockShown(type, on) {
+    let b = blocks().find((z) => z.type === type);
+    if (on && !b) { b = newBlock(type); const i = blocks().findIndex((z) => z.type === "results_table"); blocks().splice(i + 1, 0, b); }
+    if (b) b.hidden = !on;
+  }
+  const shown = (type) => blocks().some((b) => b.type === type && !b.hidden);
+  function setPath(path, text) {
+    if (path.startsWith("school.")) S.school[path.slice(7)] = text;
+    else if (path.startsWith("labels.")) def().layout.labels[path.slice(7)] = text;
+    else if (path.startsWith("group:")) { const g = def().structure.subject_groups.find((z) => z.key === path.slice(6)); if (g) g.label = text; }
+    else if (path.startsWith("block:")) {
+      const [, id, key] = path.split(":"); const b = blocks().find((z) => z.id === id); if (!b) return;
+      if (key.startsWith("field_labels.")) b.field_labels = Object.assign({}, b.field_labels, { [key.slice(13)]: text }); else b[key] = text;
+    }
+  }
+  function balance(i, v) {
+    const cs = def().structure.components; v = Math.max(0, Math.min(100, Math.round(v)));
+    const others = cs.filter((_, j) => j !== i); const rest = others.reduce((a, c) => a + Number(c.weight || 0), 0);
+    cs[i].weight = v; let left = 100 - v;
+    others.forEach((c, k) => { const share = rest > 0 ? (Number(c.weight) / rest) * (100 - v) : (100 - v) / others.length; c.weight = k === others.length - 1 ? left : Math.round(share); left -= c.weight; });
+  }
+  function usePreset(key) {
+    const keep = { style: def().layout.page.style, accent: def().layout.page.accent };
+    const d = prep(clone(P.PRESETS[key]));
+    d.layout.page.accent = keep.accent;
+    if (key === "cambridge") d.layout.page.style = "classic";
+    tpl().def = ensureVerification(d);
+    if (!data().students.some((s) => s.id === S.studentId)) S.studentId = data().students[0].id;
+    S.sel = null;
+  }
+
+  // Smart start: reads a description and applies what it recognises (rules here; AI reading in production).
+  function smartStart(text) {
+    const t = text.toLowerCase(); const did = [];
+    const key = /tvet|module|competen|rtb|camis|level [3-5]/.test(t) ? "tvet" : /cambridge|a\*|igcse|checkpoint|annual/.test(t) ? "cambridge" : "normal";
+    usePreset(key); did.push(`Started from the ${P.PRESETS[key].name} card`);
+    const d = def(), c = d.calculation, tb = d.layout.table;
+    if (/landscape|wide/.test(t)) { d.layout.page.orientation = "landscape"; did.push("Landscape page"); }
+    if (/portrait/.test(t)) { d.layout.page.orientation = "portrait"; did.push("Portrait page"); }
+    if (/no position|without position|no rank/.test(t)) { toggleIn(tb.summary, "position", false); c.rank.enabled = false; did.push("No position"); }
+    else if (/position|rank/.test(t)) { toggleIn(tb.summary, "position", true); c.rank.enabled = true; did.push("Shows the position"); }
+    if (/comment/.test(t)) { toggleIn(tb.trailing, "comment", true, 0); did.push("A comment for each subject"); }
+    if (/class average|class avg/.test(t)) { toggleIn(tb.period, "class_avg", true); did.push("Class average"); }
+    if (/out of 300|sum|add.*terms/.test(t)) { c.annual.op = "sum_of_terms"; did.push("The year adds the terms up"); }
+    if (/average of (the )?terms|mean of/.test(t)) { c.annual.op = "mean_of_terms"; did.push("The year is the average of the terms"); }
+    if (/qr|verify/.test(t)) { did.push("QR verification (always on)"); }
+    if (/modern|clean/.test(t)) { d.layout.page.style = "modern"; d.layout.page.font = "sans"; did.push("Modern style"); }
+    if (/compact|one page|fits/.test(t)) { d.layout.page.style = "compact"; did.push("Compact style"); }
+    return did;
+  }
+
+
+  // ── brand kit (colours, type, logos, signatures) ──────────────────────────
+  const THEME_PRESETS = [
+    ["Navy classic", { accent: "#16324F", rule: "#1F2937", ink: "#111827", body_font: "times", heading_font: "times" }],
+    ["Royal modern", { accent: "#1F4FA8", rule: "#B8C4D4", ink: "#111827", body_font: "inter", heading_font: "grotesk", borders: "h", striped: true }],
+    ["Crimson & gold", { accent: "#9B1C1C", rule: "#5B1A1A", ink: "#1F1414", head_band: "#F6E7C1", group_band: "#FBF1D9", body_font: "source_serif", heading_font: "source_serif" }],
+    ["Forest", { accent: "#1E5631", rule: "#24412E", ink: "#13241A", body_font: "nunito", heading_font: "nunito", striped: true }],
+    ["Ocean", { accent: "#0F4C81", rule: "#33506B", ink: "#0F1B2A", head_band: "#E3EEF8", body_font: "nunito", heading_font: "grotesk" }],
+    ["Minimal", { accent: "#222222", rule: "#BDBDBD", ink: "#1A1A1A", body_font: "inter", heading_font: "inter", borders: "none" }],
+  ];
+  const STYLE_RESET = { head_band: "", group_band: "", stripe: "", borders: "full", striped: false };
+  const COLOR_FIELDS = [["accent", "Main colour", "Crest, school name, headings"], ["ink", "Text", ""], ["rule", "Lines", ""], ["head_band", "Table heading", ""], ["group_band", "Group rows", ""], ["stripe", "Row stripes", "When stripes are on"]];
+  const ASSETS = [["logo", "School logo", "Replaces the crest"], ["accreditation_logo", "Accreditation logo", "Right of the header"], ["signature:class_teacher", "Class teacher's signature", "Image of the signature"], ["signature:principal", "Head's signature", "Principal / head teacher"], ["stamp", "School stamp", "Printed over the head's signature"]];
+  const themeNow = () => R.resolveTheme(def(), S.school);
+  function scopeObj(create) {
+    if (S.brandScope === "card") { if (create && !def().layout.theme) def().layout.theme = {}; return def().layout.theme || {}; }
+    if (create && !S.school.brand) S.school.brand = {};
+    return S.school.brand || {};
+  }
+  const isSet = (k) => Object.prototype.hasOwnProperty.call(scopeObj(false), k);
+  function lum(hex) { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+  function contrast(a, b) { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); }
+  function darken(hex, f) { return "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * f).toString(16).padStart(2, "0")).join(""); }
+  const bandFallback = (k, th) => (k === "head_band" ? mix(th.accent, 0.11) : k === "group_band" ? mix(th.accent, 0.17) : mix(th.accent, 0.05));
+  function mix(hex, a) { return "#" + [1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * a + 255 * (1 - a)).toString(16).padStart(2, "0")).join(""); }
+  function assetOf(key, th) { return key.startsWith("signature:") ? th.signatures[key.slice(10)] : th[key]; }
+
+  function brandPanel() {
+    const th = themeNow();
+    const own = def().layout.theme || {};
+    const nOwn = Object.keys(own).length;
+    const scope = S.brandScope;
+    const reset = (k) => (isSet(k) ? `<button type="button" class="reset" data-unset="${k}" title="${scope === "card" ? "Use the school brand" : "Back to default"}" aria-label="Reset">↺</button>` : `<span></span>`);
+    const fold = (id, title, inner) => `<details class="fold" data-fold="${id}" ${S.folds[id] ? "open" : ""}><summary>${title}<span aria-hidden="true">▾</span></summary><div class="fold-b">${inner}</div></details>`;
+    const fontSel = (id, k, allowSame) => `<select id="${id}" style="width:100%">${allowSame ? `<option value="" ${!th[k] ? "selected" : ""}>Same as text</option>` : ""}${Object.entries(R.FONT_LABELS).map(([v, l]) => `<option value="${v}" ${th[k] === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+    return `
+      <div class="grp"><h3>Brand &amp; look</h3>
+        <div class="seg sm" id="scope"><button type="button" data-v="school" aria-pressed="${scope === "school"}">Whole school</button><button type="button" data-v="card" aria-pressed="${scope === "card"}">This card only</button></div>
+        <p class="hint">${scope === "school" ? "Set once; every card of the school uses it. A card can still change anything for itself." : `Changes here apply to “${esc(tpl().name)}” only. ${nOwn ? `${nOwn} setting${nOwn > 1 ? "s" : ""} differ from the school brand.` : "It follows the school brand."}`}</p>
+        ${scope === "card" && nOwn ? `<button type="button" class="btn sm" id="clearCard">Follow the school brand again</button>` : ""}
+        <div class="themes">${THEME_PRESETS.map(([n, t], i) => `<button type="button" class="theme" data-theme-i="${i}"><span class="dots"><i style="background:${t.accent}"></i><i style="background:${t.head_band || mix(t.accent, 0.11)}"></i><i style="background:${t.rule}"></i></span>${n}</button>`).join("")}</div>
+      </div>
+      ${fold("assets", "Logos, signatures and stamp", `${ASSETS.map(([k, l, h]) => { const v = assetOf(k, th); return `<div class="asset"><div class="aimg">${v ? `<img src="${esc(v)}" alt="">` : "+"}</div><div><b>${l}</b><small>${h}</small></div><div class="row" style="gap:4px"><button type="button" class="btn sm" data-pick="${k}">${v ? "Replace" : "Upload"}</button>${v && isSetAsset(k) ? `<button type="button" class="reset" data-unasset="${k}" aria-label="Remove">×</button>` : ""}</div></div>`; }).join("")}
+        <div class="slider"><label for="b-logoh"><span>Logo size</span></label><input type="range" id="b-logoh" min="32" max="110" step="2" value="${th.logo_height}"><output>${th.logo_height}px</output></div>
+        <p class="hint">PNG, JPG, WebP or SVG. Images are resized automatically. Tip: click a logo or signature line on the card to replace it.</p>`)}
+      ${fold("colours", "Colours", COLOR_FIELDS.map(([k, l, h]) => `<div class="crow"><label for="c-${k}">${l}${h ? `<small class="hint" style="display:block;font-size:11px">${h}</small>` : ""}</label><input type="color" id="c-${k}" value="${th[k] || bandFallback(k, th)}">${reset(k)}</div>`).join(""))}
+      ${fold("type", "Type", `<label class="hint" for="b-bf">Text font</label>${fontSel("b-bf", "body_font")}<label class="hint" for="b-hf">Headings font</label>${fontSel("b-hf", "heading_font", true)}
+        <div class="slider"><label for="b-bs"><span>Text size</span></label><input type="range" id="b-bs" min="8" max="13" step="0.5" value="${th.base_size}"><output>${th.base_size}px</output></div>
+        <div class="slider"><label for="b-ts"><span>Title size</span></label><input type="range" id="b-ts" min="10" max="26" step="1" value="${th.title_size}"><output>${th.title_size}px</output></div>
+        <div class="row"><div class="seg sm" id="b-ta">${["left", "center", "right"].map((v) => `<button type="button" data-v="${v}" aria-pressed="${th.title_align === v}">${v[0].toUpperCase() + v.slice(1)}</button>`).join("")}</div><div class="seg sm" id="b-tc">${[["none", "As typed"], ["uppercase", "CAPS"]].map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${th.title_case === v}">${l}</button>`).join("")}</div></div>`)}
+      ${fold("lines", "Lines and borders", `<p class="hint">Or click any line on the card.</p>` + Object.keys(LINE_DEFS).map((k) => `<div class="lnctl"><b class="lnh">${LINE_DEFS[k].label}</b>${lineControls(k, "r")}</div>`).join(""))}
+      ${fold("table", "Table and page", `<div class="row"><span class="grow">Lines</span><div class="seg sm" id="b-bd">${[["full", "Grid"], ["h", "Rows"], ["none", "Minimal"]].map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${th.borders === v}">${l}</button>`).join("")}</div></div>
+        <label class="tog" for="b-st"><span>Striped rows</span><input type="checkbox" id="b-st" ${th.striped ? "checked" : ""}></label>
+        <div class="slider"><label for="b-gap"><span>Space between blocks</span></label><input type="range" id="b-gap" min="4" max="28" step="1" value="${th.block_gap}"><output>${th.block_gap}px</output></div>
+        <div class="slider"><label for="b-mg"><span>Page margins</span></label><input type="range" id="b-mg" min="10" max="50" step="2" value="${th.margin}"><output>${th.margin}px</output></div>
+        <div class="row"><label class="hint grow" for="b-wm">Watermark<input type="text" id="b-wm" value="${esc(th.watermark)}" maxlength="24" style="width:100%" placeholder="None"></label></div>
+        <div class="slider"><label for="b-wo"><span>Watermark strength</span></label><input type="range" id="b-wo" min="0" max="20" step="1" value="${th.watermark_opacity}"><output>${th.watermark_opacity}%</output></div>`)}`;
+  }
+  function isSetAsset(k) { const o = scopeObj(false); return k.startsWith("signature:") ? !!(o.signatures && o.signatures[k.slice(10)]) : !!o[k]; }
+
+  // live controls: preview while dragging, one undo step when released
+  let liveSnap = null;
+  function live(el, apply, label) {
+    const start = () => { if (!liveSnap) liveSnap = snapshot(); };
+    el.addEventListener("pointerdown", start); el.addEventListener("focus", start); el.addEventListener("keydown", start);
+    el.addEventListener("input", () => { start(); apply(el); const o = el.parentElement.querySelector("output") || el.closest(".slider")?.querySelector("output"); if (o && el.type === "range") o.textContent = el.value + (el.id === "b-wo" ? "%" : "px"); renderCanvas(); });
+    el.addEventListener("change", () => { apply(el); if (liveSnap && liveSnap !== snapshot()) { S.history.push({ snap: liveSnap, label }); S.future = []; S.savedAt = Date.now(); persist(); toast(label, true); } liveSnap = null; renderAll(); });
+  }
+  function bindBrand(root) {
+    const on = (sel, ev, fn) => { const el = $(sel, root); if (el) el.addEventListener(ev, (e) => fn(el, e)); };
+    $$("#scope button", root).forEach((b) => b.addEventListener("click", () => { S.brandScope = b.dataset.v; renderRail(); }));
+    on("#clearCard", "click", () => mutate("This card follows the school brand", () => { def().layout.theme = {}; }));
+    $$("[data-theme-i]", root).forEach((b) => b.addEventListener("click", () => { const [n, t] = THEME_PRESETS[+b.dataset.themeI]; mutate(`${n} theme`, () => Object.assign(scopeObj(true), STYLE_RESET, t)); }));
+    $$("details.fold", root).forEach((d) => d.addEventListener("toggle", () => { S.folds[d.dataset.fold] = d.open; }));
+    $$("[data-pick]", root).forEach((b) => b.addEventListener("click", () => pickAsset(b.dataset.pick)));
+    $$("[data-unasset]", root).forEach((b) => b.addEventListener("click", () => setAsset(b.dataset.unasset, null)));
+    $$("[data-unset]", root).filter((b) => !b.closest(".lnctl")).forEach((b) => b.addEventListener("click", () => mutate(S.brandScope === "card" ? "Uses the school brand" : "Back to default", () => { delete scopeObj(true)[b.dataset.unset]; })));
+    $$(".lnctl", root).forEach(bindThemeControls);
+    COLOR_FIELDS.forEach(([k, l]) => { const el = $(`#c-${k}`, root); if (el) live(el, (x) => (scopeObj(true)[k] = x.value), `${l} changed`); });
+    const rng = (id, k, label) => { const el = $(id, root); if (el) live(el, (x) => (scopeObj(true)[k] = Number(x.value)), label); };
+    rng("#b-logoh", "logo_height", "Logo size changed"); rng("#b-gap", "block_gap", "Spacing changed"); rng("#b-bs", "base_size", "Text size changed"); rng("#b-ts", "title_size", "Title size changed"); rng("#b-mg", "margin", "Margins changed"); rng("#b-wo", "watermark_opacity", "Watermark changed");
+    on("#b-bf", "change", (el) => mutate("Text font changed", () => (scopeObj(true).body_font = el.value)));
+    on("#b-hf", "change", (el) => mutate("Headings font changed", () => (scopeObj(true).heading_font = el.value)));
+    $$("#b-ta button", root).forEach((b) => b.addEventListener("click", () => mutate("Title alignment changed", () => (scopeObj(true).title_align = b.dataset.v))));
+    $$("#b-tc button", root).forEach((b) => b.addEventListener("click", () => mutate("Title case changed", () => (scopeObj(true).title_case = b.dataset.v))));
+    $$("#b-bd button", root).forEach((b) => b.addEventListener("click", () => mutate("Table lines changed", () => (scopeObj(true).borders = b.dataset.v))));
+    on("#b-st", "change", (el) => mutate(el.checked ? "Striped rows" : "Plain rows", () => (scopeObj(true).striped = el.checked)));
+    on("#b-wm", "change", (el) => mutate("Watermark changed", () => (scopeObj(true).watermark = el.value.trim())));
+  }
+
+  // images: checked, resized in the browser, stored as data URLs (production: the school's asset store)
+  function readImage(file, maxW) {
+    return new Promise((resolve, reject) => {
+      if (!file || !/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)) return reject(new Error("Use a PNG, JPG, WebP or SVG image."));
+      const fr = new FileReader();
+      fr.onerror = () => reject(new Error("That file could not be read."));
+      fr.onload = () => {
+        if (file.type === "image/svg+xml") return file.size > 300000 ? reject(new Error("That SVG is over 300 KB.")) : resolve(fr.result);
+        const img = new Image();
+        img.onload = () => {
+          const k = Math.min(1, maxW / img.width);
+          const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          let out = c.toDataURL("image/png"); if (out.length > 400000) out = c.toDataURL("image/webp", 0.9);
+          resolve(out);
+        };
+        img.onerror = () => reject(new Error("That image could not be opened."));
+        img.src = fr.result;
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+  function pickAsset(key) { S.pendingAsset = key; const f = $("#assetFile"); f.value = ""; f.click(); }
+  const ASSET_LABEL = Object.fromEntries(ASSETS.map(([k, l]) => [k, l]));
+  function setAsset(key, url) {
+    mutate(url ? `${ASSET_LABEL[key] || "Image"} ${url ? "updated" : "removed"}` : `${ASSET_LABEL[key] || "Image"} removed`, () => {
+      const o = scopeObj(true);
+      if (key.startsWith("signature:")) { o.signatures = Object.assign({}, o.signatures || {}); if (url) o.signatures[key.slice(10)] = url; else delete o.signatures[key.slice(10)]; }
+      else if (url) o[key] = url; else delete o[key];
+      if (key === "accreditation_logo" && url) { const h = blocks().find((b) => b.type === "header"); if (h) { h.accreditation = true; if (h.variant !== "crest_contacts_accreditation") h.variant = "crest_contacts_accreditation"; } }
+    });
+  }
+
+
+  // ── lines and borders: every rule on the card can be clicked and changed ──
+  const LINE_DEFS = {
+    title_rule: { label: "Line under the title", w: "title_rule_w", style: "title_rule_style", color: "title_rule_color", styles: ["solid", "double", "dashed", "dotted"], max: 8, step: 0.5 },
+    header_rule: { label: "Line under the header", w: "header_rule_w", style: "header_rule_style", color: "header_rule_color", styles: ["solid", "double", "dashed", "dotted"], max: 8, step: 0.5 },
+    table: { label: "Table lines", w: "table_w", style: "table_style", color: "rule", styles: ["solid", "dashed", "dotted"], max: 3, step: 0.25 },
+    box: { label: "Box borders", w: "box_w", style: "box_style", color: "rule", styles: ["solid", "dashed", "dotted"], max: 4, step: 0.25 },
+  };
+  const STYLE_NAMES = { solid: "Solid", double: "Double", dashed: "Dashed", dotted: "Dotted" };
+  function lineWidth(key, th) { const L = LINE_DEFS[key]; let w = th[L.w]; if (key === "header_rule" && w === -1) { const h = blocks().find((b) => b.type === "header"); w = R.headerRuleWidth(h || {}, th); } return w; }
+  function lineControls(key, px) {
+    const L = LINE_DEFS[key], th = themeNow(), w = lineWidth(key, th);
+    const color = L.color === "rule" ? th.rule : th[L.color] || th.rule;
+    const id = (n) => `${px}-${key}-${n}`;
+    return `<div class="slider"><label for="${id("w")}"><span>Thickness${w === 0 ? " · hidden" : ""}</span></label><input type="range" id="${id("w")}" data-th="${L.w}" min="0" max="${L.max}" step="${L.step}" value="${w}"><output>${w}px</output></div>
+      <div class="row"><span class="grow">Style</span><div class="seg sm">${L.styles.map((st) => `<button type="button" data-thv="${L.style}" data-v="${st}" aria-pressed="${th[L.style] === st}">${STYLE_NAMES[st]}</button>`).join("")}</div></div>
+      <div class="crow"><label for="${id("c")}">Colour${L.color === "rule" ? `<small class="hint" style="display:block;font-size:11px">Shared by table and box lines</small>` : ""}</label><input type="color" id="${id("c")}" data-thc="${L.color}" value="${color}">${isSet(L.color) ? `<button type="button" class="reset" data-unset="${L.color}" title="Back to the default colour" aria-label="Reset colour">↺</button>` : "<span></span>"}</div>
+      ${key === "table" ? `<div class="row"><span class="grow">Pattern</span><div class="seg sm">${[["full", "Grid"], ["h", "Rows"], ["none", "Minimal"]].map(([v, l]) => `<button type="button" data-thv="borders" data-v="${v}" aria-pressed="${th.borders === v}">${l}</button>`).join("")}</div></div><label class="tog" for="${id("st")}"><span>Striped rows</span><input type="checkbox" id="${id("st")}" data-thb="striped" ${th.striped ? "checked" : ""}></label>` : ""}
+      ${key === "box" ? `<div class="slider"><label for="${id("r")}"><span>Rounded corners</span></label><input type="range" id="${id("r")}" data-th="box_radius" min="0" max="16" step="1" value="${th.box_radius}"><output>${th.box_radius}px</output></div>` : ""}
+      <div class="row">${w ? `<button type="button" class="btn sm" data-thset="${L.w}" data-val="0">Hide this line</button>` : `<button type="button" class="btn sm" data-unsetmany="${L.w}">Show it again</button>`}${isSet(L.w) || isSet(L.style) ? `<button type="button" class="btn sm ghost" data-unsetmany="${L.w},${L.style}">Default</button>` : ""}</div>`;
+  }
+  function bindThemeControls(root) {
+    $$("input[type=range][data-th]", root).forEach((el) => live(el, (x) => (scopeObj(true)[x.dataset.th] = Number(x.value)), "Line changed"));
+    $$("input[type=color][data-thc]", root).forEach((el) => live(el, (x) => (scopeObj(true)[x.dataset.thc] = x.value), "Line colour changed"));
+    $$("[data-thv]", root).forEach((b) => b.addEventListener("click", () => mutate(`${STYLE_NAMES[b.dataset.v] || b.textContent} lines`, () => (scopeObj(true)[b.dataset.thv] = b.dataset.v))));
+    $$("input[type=checkbox][data-thb]", root).forEach((el) => el.addEventListener("change", () => mutate(el.checked ? "Striped rows" : "Plain rows", () => (scopeObj(true)[el.dataset.thb] = el.checked))));
+    $$("[data-thset]", root).forEach((b) => b.addEventListener("click", () => mutate("Line hidden", () => (scopeObj(true)[b.dataset.thset] = Number(b.dataset.val)))));
+    $$("[data-unsetmany]", root).forEach((b) => b.addEventListener("click", () => mutate("Line back to default", () => { const o = scopeObj(true); b.dataset.unsetmany.split(",").forEach((k) => delete o[k]); })));
+    $$("[data-unset]", root).forEach((b) => b.addEventListener("click", () => mutate("Back to default", () => { delete scopeObj(true)[b.dataset.unset]; })));
+  }
+  // Which line is under the pointer: a rule element, or the edge (±5 px) of a table cell or box.
+  function lineAt(e) {
+    const rl = e.target.closest("#scaler .rl"); if (rl) return { key: rl.dataset.line, el: rl };
+    // Edge zone: 4 px, but never more than a fifth of the element, so the middle of a small box stays the block.
+    const near = (r) => { const tol = Math.min(4, r.width / 5, r.height / 5); return Math.min(Math.abs(e.clientX - r.left), Math.abs(e.clientX - r.right), Math.abs(e.clientY - r.top), Math.abs(e.clientY - r.bottom)) <= tol; };
+    const cell = e.target.closest("#scaler td, #scaler th");
+    if (cell) { const tbl = cell.closest("[data-lines]"); if (tbl && near(cell.getBoundingClientRect())) return { key: tbl.dataset.lines, el: tbl }; }
+    const box = e.target.closest('#scaler [data-lines="box"]');
+    if (box && box.tagName !== "TABLE" && near(box.getBoundingClientRect())) return { key: "box", el: box };
+    return null;
+  }
+  let hoverRaf = 0;
+  function onCanvasHover(e) {
+    if (hoverRaf) return;
+    hoverRaf = requestAnimationFrame(() => {
+      hoverRaf = 0;
+      $$("#scaler .lnhov").forEach((x) => x.classList.remove("lnhov"));
+      const card = $("#scaler .card"); const tag = $("#hovertag");
+      if (!card || S.mode === "preview" || S.device !== "print") { tag.hidden = true; return; }
+      const ln = lineAt(e);
+      card.classList.toggle("lnhover-on", !!ln);
+      if (!ln) { tag.hidden = true; return; }
+      ln.el.classList.add("lnhov");
+      tag.textContent = `${LINE_DEFS[ln.key].label} · click to edit`; tag.hidden = false;
+      tag.style.left = Math.min(innerWidth - tag.offsetWidth - 8, e.clientX + 14) + "px"; tag.style.top = e.clientY + 16 + "px";
+    });
+  }
+
+  // ── suggestions and checklist ─────────────────────────────────────────────
+  function suggestions() {
+    const d = def(), c = d.calculation, tb = T(), out = [];
+    const res = compute();
+    if (c.term_total.op === "weighted_mean") {
+      const w = d.structure.components.reduce((a, k) => a + Number(k.weight || 0), 0);
+      if (Math.abs(w - 100) > 0.001) out.push({ level: "bad", text: `Weights add up to ${w}`, detail: "They must add up to 100.", act: "Balance them", run: () => { const cs = d.structure.components; const sum = w || 1; let left = 100; cs.forEach((k, i) => { k.weight = i === cs.length - 1 ? left : Math.round((Number(k.weight) / sum) * 100); left -= k.weight; }); } });
+    }
+    if (tb.summary.includes("position") && !c.rank.enabled) out.push({ level: "bad", text: "Position shown, ranking off", detail: "The card would print an empty position.", act: "Turn ranking on", run: () => (c.rank.enabled = true) });
+    const cols = 1 + tb.leading.length + periodCount(res.annual) * res.periods.length + (res.annual ? tb.annual.length : 0) + tb.trailing.length;
+    if (d.layout.page.orientation === "portrait" && cols > 15) out.push({ level: "warn", text: `${cols} columns on a portrait page`, detail: "The table gets small. Landscape gives it room.", act: "Use landscape", run: () => (d.layout.page.orientation = "landscape") });
+    if (res.annual && !tb.period_annual && tb.period.some((k) => k.startsWith("comp:"))) out.push({ level: "warn", text: "The year card repeats every part for every term", detail: "Show only the term totals on the year card; term cards keep the parts.", act: "Totals only", run: () => (tb.period_annual = tb.period.filter((k) => ["total", "grade", "class_avg"].includes(k))) });
+    const th = themeNow();
+    if (contrast(th.ink, "#FFFFFF") < 4.5) out.push({ level: "bad", text: "Text colour is hard to read", detail: `Contrast on white paper is ${contrast(th.ink, "#FFFFFF").toFixed(1)}:1; print needs 4.5:1.`, act: "Use dark text", run: () => Object.assign(scopeObj(true), { ink: "#111827" }) });
+    if (contrast(th.accent, "#FFFFFF") < 3) out.push({ level: "warn", text: "Main colour is too light for headings", detail: "School name and headings use it on white.", act: "Darken it", run: () => Object.assign(scopeObj(true), { accent: darken(th.accent, 0.55) }) });
+    if (th.head_band && contrast(th.ink, th.head_band) < 4.5) out.push({ level: "warn", text: "Table heading colour hides the text", detail: "Pick a lighter heading colour.", act: "Reset it", run: () => Object.assign(scopeObj(true), { head_band: "" }) });
+    if (c.decision.mode !== "none" && !shown("decision")) out.push({ level: "warn", text: "Decision is set but not on the card", detail: "Add the decision block so families see it.", act: "Add it", run: () => setBlockShown("decision", true) });
+    if (c.grade.type === "band" && !shown("grading_scale")) out.push({ level: "info", text: "Letters without a grading scale", detail: "Families read letters more easily with the scale.", act: "Add the scale", run: () => setBlockShown("grading_scale", true) });
+    if (!shown("key") && (tb.period.some((k) => k.startsWith("comp:")) || tb.period.includes("class_avg"))) out.push({ level: "info", text: "Abbreviations without a key", detail: "G.R, C.A, FA… are clearer with a key.", act: "Add the key", run: () => setBlockShown("key", true) });
+    if (tb.not_enrolled !== "collapse" && data().students.some((s) => (s.enrolled || []).length < data().terms.length)) out.push({ level: "info", text: "Some learners joined mid-year", detail: "Show one \"Not enrolled\" column instead of empty ones.", act: "Collapse", run: () => (tb.not_enrolled = "collapse") });
+    if (tb.trailing.includes("comment")) {
+      const missing = data().students.filter((s) => data().subjects.some((sub) => !s.comments?.[sub.code])).length;
+      if (missing) out.push({ level: "info", text: `${missing} learners have drafted comments`, detail: "Drafts come from the comment bank. Teachers approve or edit them in the workbench." });
+    }
+    return out;
+  }
+
+  function checklist() {
+    const d = def(), errs = E.validate(d), res = compute();
+    const notAssessed = res.students.reduce((a, s) => a + data().subjects.filter((sub) => (res.annual ? s.annualCells[sub.code] : s.cells[sub.code][res.periods[0]])?.status === "not_assessed").length, 0);
+    const noTeacher = data().subjects.filter((s) => !s.teacher).length;
+    const n = data().students.length; const seen = [...S.seen].filter((id) => data().students.some((s) => s.id === id)).length;
+    return [
+      { ok: errs.length === 0, level: errs.length ? "bad" : "ok", text: errs.length ? "The template has problems" : "The template is valid", detail: errs.join(" ") || "Weights, grades and columns agree." },
+      { ok: notAssessed === 0, level: notAssessed ? "warn" : "ok", text: notAssessed ? `${notAssessed} results not assessed yet` : "Every learner has every result", detail: notAssessed ? "They print as a dash. Turn on Show problems to see them." : "", act: notAssessed ? "Show problems" : null, run: () => { S.problems = true; renderAll(); } },
+      { ok: noTeacher === 0, level: noTeacher ? "warn" : "ok", text: noTeacher ? `${noTeacher} subjects have no teacher` : "Every subject has a teacher", detail: "" },
+      { ok: seen >= Math.min(3, n), level: seen >= Math.min(3, n) ? "ok" : "info", text: `You looked at ${seen} of ${n} learners`, detail: "Look at three or more to spot surprises.", act: "Next learner", run: () => stepLearner(1) },
+      { ok: tpl().bindings.length > 0, level: tpl().bindings.length ? "ok" : "warn", text: tpl().bindings.length ? `Used for ${tpl().bindings.join(", ")}` : "Not used for any programme yet", detail: tpl().bindings.length ? "" : "Pick at least one programme below." },
+    ];
+  }
+
+  // ── diff against the published version ────────────────────────────────────
+  const AREAS = [["structure.components", "Term mark weights"], ["structure.subject_groups", "Subject groups"], ["structure.comments", "Comments"], ["calculation.annual", "How the year is made"], ["calculation.term_total", "How a term mark is made"], ["calculation.grade", "Grades"], ["calculation.overall", "Overall average"], ["calculation.rank", "Ranking"], ["calculation.decision", "Decision"], ["layout.page", "Page style"], ["layout.table", "Table columns"], ["layout.labels", "Wording"], ["layout.blocks", "Blocks on the card"]];
+  function diff() {
+    const pub = tpl().published; if (!pub) return { areas: AREAS.map((a) => a[1]).slice(0, 0), first: true, moved: 0 };
+    const get = (o, p) => p.split(".").reduce((x, k) => x?.[k], o);
+    const areas = AREAS.filter(([p]) => JSON.stringify(get(pub, p)) !== JSON.stringify(get(def(), p))).map((a) => a[1]);
+    let moved = 0;
+    try {
+      const a = E.compute(pub, P.DATASETS[pub.dataset], { kind: "annual" }), b = compute(def(), { kind: "annual" });
+      for (const s of b.students) { const o = a.students.find((z) => z.st.id === s.st.id); if (Math.abs((o?.summary.annual?.pct ?? 0) - (s.summary.annual?.pct ?? 0)) > 0.005) moved++; }
+    } catch (_) {}
+    return { areas, first: false, moved };
+  }
+
+  // ── top bar ───────────────────────────────────────────────────────────────
+  function renderTop() {
+    const t = tpl();
+    $("#app").dataset.view = S.view;
+    $$("#viewSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
+    $("#tplBox").hidden = S.view !== "studio"; $("#steps").hidden = S.view !== "studio";
+    if (document.activeElement !== $("#tplName")) $("#tplName").value = t.name;
+    const st = $("#tplStatus");
+    st.className = "pill " + (t.status === "draft" ? "mute" : t.dirty ? "warn" : "ok");
+    st.textContent = t.status === "draft" ? "Draft" : t.dirty ? `Live v${t.version} · edits not live` : `Live v${t.version}`;
+    $("#steps").innerHTML = STEPS.map((s) => `<li><button type="button" data-step="${s.key}" ${S.step === s.key ? 'aria-current="step"' : ""} class="${s.key < S.step ? "done" : ""}"><span class="n">${s.key < S.step ? "✓" : s.key}</span><span class="lbl">${s.label}</span></button></li>`).join("");
+    $("#undo").disabled = !S.history.length; $("#redo").disabled = !S.future.length;
+    $("#publishTop").hidden = S.view !== "studio";
+    const secs = Math.round((Date.now() - S.savedAt) / 1000);
+    $("#saved").textContent = secs < 5 ? "Saved just now" : `Saved ${secs < 60 ? secs + " s" : Math.round(secs / 60) + " min"} ago`;
+    $("#schoolName").textContent = S.school.name;
+  }
+
+  // ── rail (guide) ──────────────────────────────────────────────────────────
+  function renderRail() {
+    const s = STEPS[S.step - 1];
+    const body = { 1: railStart, 2: railMarks, 3: railDesign, 4: railPublish }[S.step]();
+    const rail = $("#rail"); const prev = $(".scroll", rail)?.scrollTop || 0;
+    rail.innerHTML = `<div class="ph"><span class="eyebrow">Step ${s.key} of 4</span><h2>${esc(s.title)}</h2><p>${esc(s.text)}</p></div>
+      <div class="scroll"><div class="pb">${body}</div></div>
+      <div class="pf"><button type="button" class="btn ghost" id="back" ${S.step === 1 ? "disabled" : ""}>Back</button>${S.step < 4 ? `<button type="button" class="btn pri" id="next">Next: ${STEPS[S.step].label} →</button>` : `<button type="button" class="btn pri" id="pubRail">Publish…</button>`}</div>`;
+    $(".scroll", rail).scrollTop = prev;
+    bindRail(rail);
+    if (S.step === 1) drawThumbs(rail);
+  }
+
+  function railStart() {
+    const cur = def().key;
+    const tiles = Object.values(P.PRESETS).map((p) => `<button type="button" class="tile" data-preset="${p.key}" aria-pressed="${cur === p.key}"><div class="thumb" data-thumb="${p.key}"></div><b>${esc({ cambridge: "Cambridge", tvet: "TVET", normal: "General" }[p.key])}</b><span>${esc({ cambridge: "A* to U, comments per subject, landscape", tvet: "Modules out of their weight, C / NYC", normal: "CW · HW · MD · EOT with positions" }[p.key])}</span></button>`).join("");
+    const chips = ["landscape", "no position", "comment per subject", "class average", "out of 300", "QR verification", "modern", "TVET modules"];
+    return `
+      <div class="grp"><h3>Pick the closest card</h3><div class="tiles c3">${tiles}</div></div>
+      <div class="grp"><h3>Or describe yours <span class="pill mute">Smart start</span></h3>
+        <textarea id="desc" placeholder="e.g. Cambridge annual report, landscape, comment per subject, no position">${esc(S.smart?.text || "")}</textarea>
+        <div class="chips">${chips.map((c) => `<button type="button" class="chip" data-chip="${esc(c)}">+ ${esc(c)}</button>`).join("")}</div>
+        <button type="button" class="btn pri block" id="smartGo">Set it up for me</button>
+        ${S.smart ? `<div class="callout"><b>Done. I set up:</b>${S.smart.did.map((d) => `<span>✓ ${esc(d)}</span>`).join("")}<span class="hint">Everything is still editable. Undo puts it back.</span></div>` : `<p class="hint">Recognises words like landscape, position, comments, class average, out of 300, QR. In production an AI reads a photo of your old card too.</p>`}
+      </div>
+      <div class="grp"><h3>Copy your old card</h3>
+        <label class="drop" id="drop" for="refFile"><b>Drop a photo or PDF page of your current card</b><span>It appears next to the new card so you can match it.</span></label>
+        <input type="file" id="refFile" accept="image/*" hidden>
+        ${S.reference ? `<label class="tog" for="cmp"><span>Show it next to the card</span><input type="checkbox" id="cmp" ${S.compare ? "checked" : ""}></label>` : ""}
+      </div>`;
+  }
+
+  function railMarks() {
+    const d = def(), c = d.calculation;
+    const scaled = c.term_total.op === "sum_scaled";
+    const res = compute(d, { kind: "annual" });
+    const s = res.students.find((z) => z.st.id === S.studentId) || res.students[0];
+    const sub = data().subjects[0];
+    const terms = res.periods.map((t) => s.cells[sub.code][t]).filter((x) => x?.status === "ok");
+    const vals = terms.map((x) => E.fmt(x.total, "auto2"));
+    const ex = {
+      sum_of_terms: `${vals.join(" + ")} = ${E.fmt(terms.reduce((a, x) => a + x.total, 0), "auto2")} / ${terms.reduce((a, x) => a + x.max, 0)}`,
+      mean_of_terms: `(${terms.map((x) => E.fmt(x.pct, "auto1")).join(" + ")}) ÷ ${terms.length} = ${E.fmt(terms.reduce((a, x) => a + x.pct, 0) / (terms.length || 1), "auto2")}%`,
+      weighted_terms: `T1×${c.annual.term_weights?.[1] ?? 1} + T2×${c.annual.term_weights?.[2] ?? 1} + T3×${c.annual.term_weights?.[3] ?? 1}`,
+    };
+    const bandsHtml = c.grade.type === "band" ? `<div class="chips">${[...c.grade.bands].sort((a, b) => b.min - a.min).map((b) => `<span class="chip static">${esc(b.letter)} · ${b.min}+</span>`).join("")}</div>` : `<div class="chips">${Object.entries(c.grade.thresholds).map(([k, v]) => `<span class="chip static">${esc(k)} ≥ ${v}%</span>`).join("")}</div>`;
+    return `
+      <div class="grp"><h3>A term mark</h3>
+        <div class="seg sm" id="m-op"><button type="button" data-v="weighted_mean" aria-pressed="${!scaled}">Weighted parts</button><button type="button" data-v="sum_scaled" aria-pressed="${scaled}">Out of module weight</button></div>
+        ${scaled ? `<p class="hint">Each part is marked out of the module's weight and the parts count the same (TVET).</p>${d.structure.components.map((k) => `<span class="chip static">${esc(k.code)} · ${esc(k.label)}</span>`).join(" ")}` :
+          d.structure.components.map((k, i) => `<div class="slider"><label for="w-${i}"><span>${esc(k.label)} <span class="hint">${esc(k.code)}</span></span></label><input type="range" min="0" max="100" step="5" id="w-${i}" value="${k.weight}"><output for="w-${i}">${k.weight}%</output></div>`).join("") + `<p class="hint">Move one and the others adjust, so they always add up to 100.</p>`}
+      </div>
+      <div class="grp"><h3>The year</h3>
+        <div class="tiles">${[["sum_of_terms", "Add the terms up", "like Cambridge 240 / 300"], ["mean_of_terms", "Average of the terms", "out of 100"], ["weighted_terms", "Weighted terms", "e.g. 30 / 30 / 40"]].map(([v, a, b]) => `<button type="button" class="tile" data-annual="${v}" aria-pressed="${c.annual.op === v}"><b>${a}</b><span>${b}</span>${c.annual.op === v ? `<span class="example">${esc(sub.name)}: ${esc(ex[v])}</span>` : ""}</button>`).join("")}</div>
+        ${c.annual.op === "weighted_terms" ? `<div class="row">${[1, 2, 3].map((n) => `<label class="hint" for="tw-${n}">Term ${n} <input type="number" id="tw-${n}" value="${c.annual.term_weights?.[n] ?? 1}"></label>`).join("")}</div>` : ""}
+        <p class="hint">A term the learner was not enrolled in is left out automatically.</p>
+      </div>
+      <div class="grp"><h3>Grades</h3>
+        <div class="tiles c3">${[["cambridge", "A* to U"], ["general", "A to F"], ["competence", "C / NYC"]].map(([v, a]) => `<button type="button" class="tile" data-bands="${v}" aria-pressed="${v === "competence" ? c.grade.type === "competence" : c.grade.type === "band" && c.grade.band_set === v}"><b>${a}</b></button>`).join("")}</div>
+        ${bandsHtml}
+        ${c.grade.type === "band" ? `<div class="row"><span class="grow">Pass mark</span><input type="number" id="pass" value="${c.grade.pass_mark}"></div>` : Object.keys(c.grade.thresholds).map((k) => `<div class="row"><span class="grow">Pass line, ${esc(k)}</span><input type="number" id="thr-${k}" value="${c.grade.thresholds[k]}"></div>`).join("")}
+      </div>
+      <div class="grp"><h3>Overall average</h3>
+        <div class="seg sm" id="m-overall"><button type="button" data-v="equal" aria-pressed="${c.overall.weighting === "equal"}">Every subject the same</button><button type="button" data-v="by_max" aria-pressed="${c.overall.weighting === "by_max"}">Bigger ones count more</button></div>
+        ${d.structure.subject_groups.map((g, i) => `<label class="tog" for="gc-${i}"><span>${esc(g.label)} counts</span><input type="checkbox" id="gc-${i}" ${g.counts_in_average !== false ? "checked" : ""}></label>`).join("")}
+        <label class="tog" for="rank"><span>Rank learners (position)</span><input type="checkbox" id="rank" ${c.rank.enabled ? "checked" : ""}></label>
+      </div>
+      <div class="grp"><h3>Decision</h3>
+        <div class="seg sm" id="m-dec"><button type="button" data-v="none" aria-pressed="${c.decision.mode === "none"}">None</button><button type="button" data-v="manual" aria-pressed="${c.decision.mode === "manual"}">Teacher chooses</button><button type="button" data-v="rule" aria-pressed="${c.decision.mode === "rule"}">Automatic</button></div>
+        ${c.decision.mode !== "none" ? `<div class="chips">${c.decision.options.map((o, i) => `<span class="chip static">${esc(o)}<button type="button" class="x" data-decdel="${i}" aria-label="Remove ${esc(o)}">×</button></span>`).join("")}</div><div class="row"><input type="text" class="grow" id="decnew" placeholder="Add an option"><button type="button" class="btn sm" id="decadd">Add</button></div>` : ""}
+        ${c.decision.mode === "rule" ? `<p class="hint">First option when ${c.decision.rule === "all_passed" ? "every subject is passed" : `the average reaches ${c.decision.threshold}%`}; otherwise the second.</p>` : ""}
+      </div>`;
+  }
+
+  function railDesign() {
+    const d = def(), pg = d.layout.page;
+    const list = blocks().map((b, i) => `<li draggable="true" data-li="${i}" class="${S.sel?.type === "block" && S.sel.id === b.id ? "on" : ""} ${b.hidden ? "off" : ""}"><span class="grip" aria-hidden="true">⠿</span><button type="button" class="bn" data-bsel="${b.id}">${esc(R.BLOCKS[b.type] || b.type)}</button>${REQUIRED.has(b.type) ? `<span class="req" title="Required on every card">Required</span>` : `<button type="button" class="ico" style="width:26px;height:26px" data-bhide="${i}" aria-label="${b.hidden ? "Show" : "Hide"}">${b.hidden ? "○" : "●"}</button>`}</li>`).join("");
+    const missing = Object.keys(R.BLOCKS).filter((k) => !blocks().some((b) => b.type === k));
+    return `
+      <div class="grp"><h3>Style</h3><div class="tiles c3">${Object.entries(STYLES).map(([k, [a, b]]) => `<button type="button" class="tile" data-style="${k}" aria-pressed="${pg.style === k}"><b>${a}</b><span>${b}</span></button>`).join("")}</div></div>
+      ${brandPanel()}
+      <div class="grp"><h3>Page</h3><div class="seg sm" id="d-or"><button type="button" data-v="portrait" aria-pressed="${pg.orientation === "portrait"}">Portrait</button><button type="button" data-v="landscape" aria-pressed="${pg.orientation === "landscape"}">Landscape</button></div></div>
+      <div class="grp"><h3>On the card <span class="hint">drag to reorder</span></h3><ul class="blist" id="blist">${list}</ul></div>
+      ${missing.length ? `<div class="grp"><h3>Add a block</h3><div class="addgrid">${missing.map((k) => `<button type="button" data-badd="${k}">+ ${esc(R.BLOCKS[k])}</button>`).join("")}</div></div>` : ""}
+      <div class="callout"><b>Tip</b><span>Click any text on the card to rewrite it. Click a column heading to change that column. Hover a block for move, hide and add buttons.</span></div>`;
+  }
+
+  function railPublish() {
+    const items = checklist(); const dd = diff(); const t = tpl();
+    const okN = items.filter((i) => i.ok).length;
+    return `
+      <div class="grp"><h3>Checklist <span class="hint">${okN} of ${items.length}</span></h3><div class="meter"><i style="width:${(okN / items.length) * 100}%"></i></div>
+        <div class="list">${items.map((it, i) => `<div class="item"><span class="st ${it.level}">${it.ok ? "✓" : it.level === "bad" ? "!" : "•"}</span><div><b>${esc(it.text)}</b>${it.detail ? `<small>${esc(it.detail)}</small>` : ""}</div>${it.act ? `<button type="button" class="btn sm" data-check="${i}">${esc(it.act)}</button>` : ""}</div>`).join("")}</div></div>
+      <div class="grp"><h3>What changes for families</h3>
+        ${dd.first ? `<p class="hint">First publish. Every class using this card gets it.</p>` : dd.areas.length ? `<div class="chips">${dd.areas.map((a) => `<span class="chip static">${esc(a)}</span>`).join("")}</div><p class="hint">${dd.moved ? `${dd.moved} learners' annual average changes.` : "No learner's average changes."} Cards already approved keep their version.</p>` : `<p class="hint">Nothing changed since v${t.version}.</p>`}
+      </div>
+      <div class="grp"><h3>Use this card for</h3><div class="chips">${PROGRAMMES.map((p) => { const other = S.templates.find((x) => x.id !== t.id && x.bindings.includes(p)); return `<button type="button" class="chip" data-bind="${esc(p)}" aria-pressed="${t.bindings.includes(p)}" title="${other ? "Now uses " + esc(other.name) : ""}">${esc(p)}${other && !t.bindings.includes(p) ? " ·" : ""}</button>`; }).join("")}</div><p class="hint">A programme uses one card. Picking one here moves it from its current card.</p></div>`;
+  }
+
+  function bindRail(rail) {
+    const on = (sel, ev, fn) => { const el = $(sel, rail); if (el) el.addEventListener(ev, (e) => fn(el, e)); };
+    on("#back", "click", () => goStep(S.step - 1));
+    on("#next", "click", () => goStep(S.step + 1));
+    on("#pubRail", "click", openPublish);
+    // step 1
+    $$("[data-preset]", rail).forEach((b) => b.addEventListener("click", () => mutate(`Started from the ${P.PRESETS[b.dataset.preset].name} card`, () => { usePreset(b.dataset.preset); S.smart = null; })));
+    $$("[data-chip]", rail).forEach((b) => b.addEventListener("click", () => { const ta = $("#desc", rail); ta.value = (ta.value ? ta.value.replace(/[,\s]*$/, "") + ", " : "") + b.dataset.chip; ta.focus(); }));
+    on("#smartGo", "click", () => { const text = $("#desc", rail).value.trim(); if (!text) { toast("Describe your card first, or tap the suggestions"); return; } let did; mutate("Set up from your description", () => { did = smartStart(text); }, { quiet: true }); S.smart = { text, did }; renderRail(); toast(`Set up ${did.length} things`, true); });
+    const drop = $("#drop", rail);
+    if (drop) {
+      const take = (f) => { if (!f || !f.type.startsWith("image/")) { toast("Use an image (PNG or JPG) of the card"); return; } const r = new FileReader(); r.onload = () => { S.reference = r.result; S.compare = true; renderAll(); toast("Your old card is next to the new one"); }; r.readAsDataURL(f); };
+      on("#refFile", "change", (el) => take(el.files[0]));
+      drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+      drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+      drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); take(e.dataTransfer.files[0]); });
+    }
+    on("#cmp", "change", (el) => { S.compare = el.checked; renderCanvas(); });
+    // step 2
+    const c = def().calculation;
+    const seg = (id, fn, label) => $$(`#${id} button`, rail).forEach((b) => b.addEventListener("click", () => mutate(label, () => fn(b.dataset.v))));
+    seg("m-op", (v) => { c.term_total.op = v; const cs = def().structure.components; if (v === "sum_scaled") cs.forEach((k) => (k.weight = 100)); else { let left = 100; cs.forEach((k, i) => { k.weight = i === cs.length - 1 ? left : Math.round(100 / cs.length); left -= k.weight; }); } }, "Term mark method changed");
+    def().structure.components.forEach((k, i) => {
+      const el = $(`#w-${i}`, rail); if (!el) return;
+      el.addEventListener("input", () => { balance(i, Number(el.value)); def().structure.components.forEach((kk, j) => { const o = $(`output[for="w-${j}"]`, rail); const r = $(`#w-${j}`, rail); if (o) o.textContent = kk.weight + "%"; if (r && j !== i) r.value = kk.weight; }); renderCanvas(); });
+      el.addEventListener("change", () => { const w = def().structure.components.map((x) => x.weight); def().structure.components.forEach((x, j) => (x.weight = w[j])); S.history.push({ snap: lastSnap, label: "Weights changed" }); S.future = []; S.savedAt = Date.now(); persist(); renderAll(); toast("Weights changed", true); });
+      el.addEventListener("pointerdown", () => { lastSnap = snapshot(); });
+      el.addEventListener("keydown", () => { lastSnap = lastSnap || snapshot(); });
+    });
+    $$("[data-annual]", rail).forEach((b) => b.addEventListener("click", () => mutate("Year calculation changed", () => (c.annual.op = b.dataset.annual))));
+    [1, 2, 3].forEach((n) => on(`#tw-${n}`, "change", (el) => mutate("Term weights changed", () => (c.annual.term_weights[n] = Number(el.value)))));
+    $$("[data-bands]", rail).forEach((b) => b.addEventListener("click", () => mutate("Grade scale changed", () => {
+      const v = b.dataset.bands;
+      if (v === "competence") { c.grade.type = "competence"; c.grade.thresholds = c.grade.thresholds || { specific: 70, general: 50, complementary: 50 }; }
+      else { c.grade.type = "band"; c.grade.band_set = v; c.grade.bands = clone(P.BANDS[v]); c.grade.pass_mark = c.grade.pass_mark ?? 50; }
+    })));
+    on("#pass", "change", (el) => mutate("Pass mark changed", () => (c.grade.pass_mark = Number(el.value))));
+    Object.keys(c.grade.thresholds || {}).forEach((k) => on(`#thr-${k}`, "change", (el) => mutate("Pass line changed", () => (c.grade.thresholds[k] = Number(el.value)))));
+    seg("m-overall", (v) => (c.overall.weighting = v), "Overall average changed");
+    def().structure.subject_groups.forEach((g, i) => on(`#gc-${i}`, "change", (el) => mutate(el.checked ? `${g.label} counts in the average` : `${g.label} left out of the average`, () => (g.counts_in_average = el.checked))));
+    on("#rank", "change", (el) => mutate(el.checked ? "Ranking on" : "Ranking off", () => { c.rank.enabled = el.checked; toggleIn(T().summary, "position", el.checked); }));
+    seg("m-dec", (v) => { c.decision.mode = v; setBlockShown("decision", v !== "none"); }, "Decision changed");
+    $$("[data-decdel]", rail).forEach((b) => b.addEventListener("click", () => mutate("Option removed", () => c.decision.options.splice(+b.dataset.decdel, 1))));
+    const addOpt = () => { const el = $("#decnew", rail); const v = el.value.trim(); if (v) mutate("Option added", () => c.decision.options.push(v)); };
+    on("#decadd", "click", addOpt); on("#decnew", "keydown", (el, e) => { if (e.key === "Enter") addOpt(); });
+    // step 3
+    const pg = def().layout.page;
+    $$("[data-style]", rail).forEach((b) => b.addEventListener("click", () => mutate(`${STYLES[b.dataset.style][0]} style`, () => { pg.style = b.dataset.style; pg.font = STYLES[b.dataset.style][2]; })));
+    bindBrand(rail);
+    $$("#d-or button", rail).forEach((b) => b.addEventListener("click", () => mutate(b.dataset.v === "landscape" ? "Landscape page" : "Portrait page", () => (pg.orientation = b.dataset.v))));
+    $$("[data-bsel]", rail).forEach((b) => b.addEventListener("click", () => { S.sel = { type: "block", id: b.dataset.bsel }; renderAll(); scrollToBlock(b.dataset.bsel); }));
+    $$("[data-bhide]", rail).forEach((b) => b.addEventListener("click", () => { const blk = blocks()[+b.dataset.bhide]; mutate(blk.hidden ? "Block shown" : "Block hidden", () => (blk.hidden = !blk.hidden)); }));
+    $$("[data-badd]", rail).forEach((b) => b.addEventListener("click", () => { const nb = newBlock(b.dataset.badd); mutate(`${R.BLOCKS[nb.type]} added`, () => blocks().push(nb)); S.sel = { type: "block", id: nb.id }; renderAll(); scrollToBlock(nb.id); }));
+    const bl = $("#blist", rail);
+    if (bl) {
+      let from = null;
+      $$("li", bl).forEach((li) => {
+        li.addEventListener("dragstart", (e) => { from = +li.dataset.li; e.dataTransfer.effectAllowed = "move"; try { e.dataTransfer.setData("text/plain", String(from)); } catch (_) {} });
+        li.addEventListener("dragover", (e) => { e.preventDefault(); li.classList.add("dragover"); });
+        li.addEventListener("dragleave", () => li.classList.remove("dragover"));
+        li.addEventListener("drop", (e) => { e.preventDefault(); const to = +li.dataset.li; if (from == null || from === to) return; mutate("Block moved", () => { const [b] = blocks().splice(from, 1); blocks().splice(to, 0, b); }); });
+      });
+    }
+    // step 4
+    const items = checklist();
+    $$("[data-check]", rail).forEach((b) => b.addEventListener("click", () => items[+b.dataset.check].run?.()));
+    $$("[data-bind]", rail).forEach((b) => b.addEventListener("click", () => {
+      const p = b.dataset.bind, t = tpl();
+      if (t.bindings.includes(p)) { t.bindings = t.bindings.filter((x) => x !== p); toast(`${p} no longer uses this card`); }
+      else { S.templates.forEach((x) => (x.bindings = x.bindings.filter((y) => y !== p))); t.bindings.push(p); toast(`${p} will use this card`); }
+      persist(); renderAll();
+    }));
+  }
+  let lastSnap = null;
+
+  function drawThumbs(root) {
+    $$("[data-thumb]", root).forEach((box) => {
+      const key = box.dataset.thumb; const d = prep(clone(P.PRESETS[key]));
+      const ds = P.DATASETS[d.dataset];
+      const res = E.compute(d, ds, { kind: "annual" });
+      box.innerHTML = `<div>${R.renderCard(d, res, ds.students[0].id, S.school)}</div>`;
+      const inner = box.firstElementChild; const card = inner.firstElementChild;
+      const sc = box.clientWidth / card.offsetWidth; inner.style.transform = `scale(${sc})`;
+    });
+  }
+
+
+  // ── theme: light, dark or follow the device (the viewer's own setting) ────
+  const THEME_KEY = "rcstudio.theme";
+  let themePref = "auto";
+  try { themePref = localStorage.getItem(THEME_KEY) || "auto"; } catch (_) {}
+  const darkMq = matchMedia("(prefers-color-scheme: dark)");
+  function applyTheme() {
+    const root = document.documentElement;
+    if (themePref === "auto") root.removeAttribute("data-theme"); else root.setAttribute("data-theme", themePref);
+    const tl = { auto: ["◐", "Auto"], light: ["☀", "Light"], dark: ["☾", "Dark"] }[themePref];
+    $("#themeBtn").innerHTML = `${tl[0]}<span class="lbl2"> ${tl[1]}</span>`;
+    $("#themeBtn").title = `Theme: ${tl[1]} (click to change)`;
+  }
+  const isDark = () => document.documentElement.getAttribute("data-theme") === "dark" || (!document.documentElement.hasAttribute("data-theme") && darkMq.matches);
+
+  // ── canvas ────────────────────────────────────────────────────────────────
+  function renderCbar() {
+    const d = data(); const s = d.students.find((x) => x.id === S.studentId) || d.students[0];
+    const idx = d.students.indexOf(s);
+    const v = S.cardView.kind === "annual" ? "annual" : "t" + S.cardView.term;
+    const res = compute(); const me = res.students.find((x) => x.st.id === s.id);
+    const cells = d.subjects.map((sub) => (res.annual ? me.annualCells[sub.code] : me.cells[sub.code][res.periods[0]]));
+    const probs = cells.filter((c) => c?.status === "not_assessed").length + (T().trailing.includes("comment") ? d.subjects.filter((sub) => !s.comments?.[sub.code]).length : 0);
+    $("#cbar").innerHTML = `
+      <div class="row">
+        <div class="seg sm" id="cv">${["t1", "t2", "t3", "annual"].map((k) => `<button type="button" data-v="${k}" aria-pressed="${v === k}" title="${k === "annual" ? "Year card" : "Term " + k[1] + " card"}"><span class="tl-long">${k === "annual" ? "Year" : "Term " + k[1]}</span><span class="tl-short">${k === "annual" ? "Year" : "T" + k[1]}</span></button>`).join("")}</div>
+        <div class="stepper" title="Previous / next learner ( [ and ] )"><button type="button" id="prevL" aria-label="Previous learner">‹</button><span>${esc(s.name)} <span class="hint">${idx + 1}/${d.students.length}</span></span><button type="button" id="nextL" aria-label="Next learner">›</button></div>
+      </div>
+      <div class="row">
+        <button type="button" class="chip" id="probs" aria-pressed="${S.problems}" title="Highlight results not assessed yet and drafted comments">⚠ <span class="pl">Problems</span>${probs ? ` <b>${probs}</b>` : ""}</button>
+      </div>`;
+    $$("#cv button").forEach((b) => b.addEventListener("click", () => { S.cardView = b.dataset.v === "annual" ? { kind: "annual" } : { kind: "termly", term: +b.dataset.v[1] }; S.sel = null; renderAll(); }));
+    $("#prevL").addEventListener("click", () => stepLearner(-1));
+    $("#nextL").addEventListener("click", () => stepLearner(1));
+    $("#probs").addEventListener("click", () => { S.problems = !S.problems; renderCanvas(); toast(S.problems ? "Problems highlighted on the card" : "Highlights off"); });
+    renderVtool();
+  }
+  const cardVersion = () => tpl().version + (tpl().dirty || tpl().status === "draft" ? 1 : 0);
+  function zoomLabel() { return `${S.zoom === "fit" ? "Fit " : ""}${Math.round((S.scale || 1) * 100)}%`; }
+  function renderVtool() {
+    const el = $("#vtool"); if (!el) return;
+    const print = S.device !== "phone";
+    el.innerHTML = `<div class="seg sm" id="mode"><button type="button" data-v="edit" aria-pressed="${S.mode !== "preview"}" title="Edit on the card (V)">Edit</button><button type="button" data-v="preview" aria-pressed="${S.mode === "preview"}" title="The card as families see it (V)">Preview</button></div>
+      <span class="vsep"></span>
+      <div class="seg sm" id="dev"><button type="button" data-v="print" aria-pressed="${print}">Print</button><button type="button" data-v="phone" aria-pressed="${!print}">Phone</button></div>
+      ${print ? `<span class="vsep"></span><div class="zoom"><button type="button" class="zb" id="zOut" aria-label="Zoom out" title="Zoom out">−</button><button type="button" class="zb zv" id="zFit" title="Fit the card to the canvas">${zoomLabel()}</button><button type="button" class="zb" id="zIn" aria-label="Zoom in" title="Zoom in">+</button></div>` : ""}
+      <span class="vsep"></span>
+      <button type="button" class="zb" id="fsBtn" aria-label="Full screen preview" title="Full screen preview (F)">⛶</button>`;
+    $$("#mode button").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.v)));
+    $$("#dev button").forEach((b) => b.addEventListener("click", () => { S.device = b.dataset.v; renderCanvas(); }));
+    const step = (d) => { S.zoom = String(Math.round(Math.max(0.25, Math.min(2, (S.scale || 1) + d)) * 100) / 100); fit(); renderVtool(); };
+    $("#zOut")?.addEventListener("click", () => step(-0.1));
+    $("#zIn")?.addEventListener("click", () => step(0.1));
+    $("#zFit")?.addEventListener("click", () => { S.zoom = "fit"; fit(); renderVtool(); });
+    $("#fsBtn").addEventListener("click", () => openFs());
+  }
+  function stepLearner(dir) {
+    const d = data(); const i = d.students.findIndex((x) => x.id === S.studentId);
+    S.studentId = d.students[(i + dir + d.students.length) % d.students.length].id;
+    renderCbar(); renderCanvas(); if (S.step === 4) renderRail(); renderInsp();
+    if (FS.open) renderFs();
+  }
+
+  function renderCanvas() {
+    renderCbar();
+    S.seen.add(S.studentId);
+    $("#tips").hidden = S.tipsOk || S.mode === "preview";
+    const res = compute();
+    const stage = $("#stage");
+    hideBubble();
+    if (S.device === "phone") {
+      stage.innerHTML = `<div class="phone${isDark() ? " pdark" : ""}"><div class="notch"></div><div class="scroll">${R.renderMobile(def(), res, S.studentId, S.school, { version: cardVersion() })}</div></div><div class="ref hide-narrow" style="max-width:300px"><span><b>Phone view for learners and parents.</b> Made from the same template: what you show, hide and rename on the printed card follows here. It follows the phone's light or dark mode.</span></div>`;
+      return;
+    }
+    const editing = S.mode !== "preview";
+    const html = R.renderCard(def(), res, S.studentId, S.school, { selected: editing && S.sel?.type === "block" ? S.sel.id : null, version: tpl().version + (tpl().dirty || tpl().status === "draft" ? 1 : 0) });
+    stage.innerHTML = `${S.compare && S.reference ? `<div class="ref"><img src="${S.reference}" alt="Your current card"><span>Your current card, for comparison</span></div>` : ""}<div class="scalebox" id="scalebox"><div class="scaler" id="scaler">${html}</div></div>`;
+    const card = $("#scaler .card");
+    if (editing) card.classList.add("editing");
+    if (S.problems) card.classList.add("problems");
+    // block tools (edit mode only)
+    if (editing) $$(".blk", card).forEach((sec) => {
+      const b = blocks().find((z) => z.id === sec.dataset.block);
+      sec.insertAdjacentHTML("beforeend", `<div class="btool"><span draggable="true" data-drag="${b.id}" title="Drag to move">⠿</span><em>${esc(R.BLOCKS[b.type] || b.type)}</em><button type="button" data-bt="up" title="Move up">↑</button><button type="button" data-bt="down" title="Move down">↓</button>${REQUIRED.has(b.type) ? "" : `<button type="button" data-bt="hide" title="Hide">◌</button>`}<button type="button" data-bt="set" title="Settings">⚙</button></div><button type="button" class="ins" title="Add a block below">+</button>`);
+    });
+    if (S.sel?.type === "col") $$(`[data-col="${S.sel.lane}:${S.sel.i}"]`, card).forEach((el) => el.classList.add("colsel"));
+    if (S.sel?.type === "line") { const k = S.sel.key; $$(k === "table" ? '[data-lines="table"]' : k === "box" ? '[data-lines="box"]' : `.rl[data-line="${k}"]`, card).forEach((el) => el.classList.add("lnsel")); }
+    S.overflow = R.fitTables(card).length > 0;
+    fit();
+  }
+  function fit() {
+    const card = $("#scaler .card"); if (!card) return;
+    const box = $("#scalebox"), sc = $("#scaler"), stage = $("#stage");
+    const refW = S.compare && S.reference ? stage.clientWidth * 0.44 + 20 : 0;
+    const avail = stage.clientWidth - 48 - refW;
+    const w = card.offsetWidth;
+    const z = S.zoom === "fit" ? Math.min(1.3, Math.max(0.25, avail / w)) : Number(S.zoom);
+    sc.style.transform = `scale(${z})`;
+    box.style.width = w * z + "px";
+    box.style.height = card.offsetHeight * z + "px";
+    S.scale = z;
+    const zv = $("#zFit"); if (zv) zv.textContent = zoomLabel();
+  }
+  function scrollToBlock(id) { const el = $(`#scaler [data-block="${id}"]`); if (el) el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+
+  // inline text editing on the card
+  function startEdit(el) {
+    if (el.isContentEditable) return;
+    const original = el.textContent; let cancelled = false;
+    el.contentEditable = "true"; el.spellcheck = true; el.focus();
+    const r = document.createRange(); r.selectNodeContents(el); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    S.sel = { type: "text", path: el.dataset.edit }; renderInsp();
+    const key = (e) => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } if (e.key === "Escape") { cancelled = true; el.textContent = original; el.blur(); } e.stopPropagation(); };
+    el.addEventListener("keydown", key);
+    el.addEventListener("blur", () => {
+      el.removeEventListener("keydown", key); el.contentEditable = "false";
+      const text = el.textContent.replace(/\s+/g, " ").trim();
+      S.sel = null;
+      if (!cancelled && text && text !== original) mutate("Text changed", () => setPath(el.dataset.edit, text));
+      else renderInsp();
+    }, { once: true });
+  }
+
+  function blockAction(id, act) {
+    const B = blocks(); const i = B.findIndex((z) => z.id === id); if (i < 0) return;
+    if (act === "up" && i > 0) mutate("Block moved up", () => { [B[i - 1], B[i]] = [B[i], B[i - 1]]; });
+    if (act === "down" && i < B.length - 1) mutate("Block moved down", () => { [B[i + 1], B[i]] = [B[i], B[i + 1]]; });
+    if (act === "hide") { if (REQUIRED.has(B[i].type)) { toast(`${R.BLOCKS[B[i].type]} is required on every card`); return; } S.sel = null; mutate(`${R.BLOCKS[B[i].type]} hidden`, () => (B[i].hidden = true)); }
+    if (act === "set") { S.sel = { type: "block", id }; renderAll(); openInspIfNarrow(); }
+  }
+
+  function showBubble(x, y, html) {
+    const b = $("#bubble"); b.innerHTML = html; b.hidden = false;
+    const w = b.offsetWidth, h = b.offsetHeight;
+    b.style.left = Math.max(8, Math.min(innerWidth - w - 8, x - w / 2)) + "px";
+    b.style.top = (y - h - 14 > 8 ? y - h - 14 : y + 18) + "px";
+  }
+  function hideBubble() { $("#bubble").hidden = true; }
+
+  function onCanvasClick(e) {
+    if (S.device !== "print") return;
+    if (S.mode === "preview") {
+      const num = e.target.closest("[data-x]");
+      if (num) showBubble(e.clientX, e.clientY, `<b>How was ${esc(num.textContent || "this")} worked out?</b><div class="mono">${esc(num.dataset.x)}</div>`); else hideBubble();
+      return;
+    }
+    // Double click (detected here: the first click redraws the card, so the browser's dblclick never fires) opens the block.
+    const now = performance.now();
+    if (lastClick && now - lastClick.t < 350 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6 && !e.target.closest("[data-edit], [data-bt], .ins")) {
+      lastClick = null;
+      const blk = document.elementFromPoint(e.clientX, e.clientY)?.closest("#scaler .blk");
+      if (blk) { S.sel = { type: "block", id: blk.dataset.block }; hideBubble(); renderCanvas(); renderInsp(); openInspIfNarrow(); if (S.step === 3) renderRail(); return; }
+    }
+    lastClick = { t: now, x: e.clientX, y: e.clientY };
+    const tool = e.target.closest("[data-bt]");
+    if (tool) { blockAction(tool.closest(".blk").dataset.block, tool.dataset.bt); return; }
+    const ins = e.target.closest(".ins");
+    if (ins) {
+      const at = blocks().findIndex((z) => z.id === ins.closest(".blk").dataset.block) + 1;
+      const missing = Object.keys(R.BLOCKS).filter((k) => !blocks().some((b) => b.type === k && !b.hidden));
+      const r = ins.getBoundingClientRect();
+      showBubble(r.left + r.width / 2, r.top, `<b>Add a block here</b><div class="ins-grid">${missing.map((k) => `<button type="button" data-insert="${k}" data-at="${at}">${esc(R.BLOCKS[k])}</button>`).join("") || "<span>Every block is on the card.</span>"}</div>`);
+      return;
+    }
+    const ln = lineAt(e);
+    if (ln) { S.sel = { type: "line", key: ln.key }; hideBubble(); $("#hovertag").hidden = true; renderCanvas(); renderInsp(); openInspIfNarrow(); return; }
+    const asset = e.target.closest("[data-asset]");
+    if (asset) { hideBubble(); pickAsset(asset.dataset.asset); return; }
+    const th = e.target.closest("th[data-col]");
+    if (th) { const [lane, i] = th.dataset.col.split(":"); S.sel = { type: "col", lane, i: +i }; hideBubble(); renderCanvas(); renderInsp(); openInspIfNarrow(); return; }
+    const ed = e.target.closest("[data-edit]");
+    if (ed && !e.target.closest("[data-x]")) { hideBubble(); startEdit(ed); return; }
+    const num = e.target.closest("[data-x]");
+    if (num) {
+      S.sel = { type: "cell", x: num.dataset.x, text: num.textContent }; renderInsp();
+      showBubble(e.clientX, e.clientY, `<b>How was ${esc(num.textContent || "this")} worked out?</b><div class="mono">${esc(num.dataset.x)}</div>`);
+      return;
+    }
+    const blk = e.target.closest(".blk");
+    if (blk) { S.sel = { type: "block", id: blk.dataset.block }; hideBubble(); renderCanvas(); renderInsp(); if (S.step === 3) renderRail(); return; }
+    S.sel = null; hideBubble(); renderCanvas(); renderInsp();
+  }
+
+  // drag blocks on the card
+  let dragId = null;
+  let lastClick = null;
+  function onDragStart(e) { const h = e.target.closest("[data-drag]"); if (!h) return; dragId = h.dataset.drag; try { e.dataTransfer.setData("text/plain", dragId); e.dataTransfer.setDragImage(h.closest(".blk"), 30, 20); } catch (_) {} }
+  function onDragOver(e) {
+    if (!dragId) return; const blk = e.target.closest("#scaler .blk"); if (!blk) return;
+    e.preventDefault(); $$("#scaler .blk").forEach((b) => b.classList.remove("drop-before", "drop-after"));
+    const r = blk.getBoundingClientRect(); blk.classList.add(e.clientY < r.top + r.height / 2 ? "drop-before" : "drop-after");
+  }
+  function onDrop(e) {
+    if (!dragId) return; const blk = e.target.closest("#scaler .blk"); e.preventDefault();
+    const id = dragId; dragId = null;
+    if (!blk || blk.dataset.block === id) { renderCanvas(); return; }
+    const after = blk.classList.contains("drop-after");
+    mutate("Block moved", () => { const B = blocks(); const from = B.findIndex((z) => z.id === id); const [b] = B.splice(from, 1); let to = B.findIndex((z) => z.id === blk.dataset.block); B.splice(after ? to + 1 : to, 0, b); });
+  }
+
+
+  // ── preview and full screen preview ───────────────────────────────────────
+  function setMode(m) {
+    S.mode = m === "preview" ? "preview" : "edit";
+    if (S.mode === "preview") S.sel = null;
+    renderCanvas(); renderInsp();
+    toast(S.mode === "preview" ? "Preview: the card as families get it" : "Editing on the card");
+  }
+  const FS = { open: false, zoom: "page", all: false, native: false, scale: 1 };
+  function openFs(all) {
+    if (typeof all === "boolean") FS.all = all;
+    FS.open = true; hideBubble(); closeOverlays();
+    $("#fs").hidden = false; renderFs();
+    const el = $("#fs");
+    try { const r = el.requestFullscreen ? el.requestFullscreen() : null; if (r && r.then) r.then(() => { FS.native = true; setTimeout(fitFs, 60); }, () => { FS.native = false; }); } catch (_) { FS.native = false; }
+    $("#fs-close").focus();
+  }
+  function closeFs() {
+    if (!FS.open) return;
+    FS.open = false; $("#fs").hidden = true; hideBubble();
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    FS.native = false; renderCanvas();
+  }
+  function renderFs() {
+    const d = data(); const st = d.students.find((x) => x.id === S.studentId) || d.students[0]; const idx = d.students.indexOf(st);
+    const v = S.cardView.kind === "annual" ? "annual" : "t" + S.cardView.term;
+    const phone = S.device === "phone";
+    const zl = { page: "Whole page", width: "Page width", "1": "100%" };
+    $("#fs-bar").innerHTML = `
+      <div class="fs-title"><b>${esc(tpl().name)}</b><span>${FS.all && !phone ? `All ${d.students.length} learners` : esc(st.name)} · ${v === "annual" ? "Year" : "Term " + v[1]} · ${phone ? "Phone" : "Print"}</span></div>
+      <div class="seg sm" id="fs-cv">${["t1", "t2", "t3", "annual"].map((k) => `<button type="button" data-v="${k}" aria-pressed="${v === k}">${k === "annual" ? "Year" : "Term " + k[1]}</button>`).join("")}</div>
+      ${FS.all && !phone ? "" : `<div class="stepper"><button type="button" id="fs-prev" aria-label="Previous learner">‹</button><span>${esc(st.name)} <span class="hint">${idx + 1}/${d.students.length}</span></span><button type="button" id="fs-next" aria-label="Next learner">›</button></div>`}
+      <div class="seg sm" id="fs-dev"><button type="button" data-v="print" aria-pressed="${!phone}">Print</button><button type="button" data-v="phone" aria-pressed="${phone}">Phone</button></div>
+      ${phone ? "" : `<div class="seg sm" id="fs-zoom">${Object.entries(zl).map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${FS.zoom === k}">${l}</button>`).join("")}</div>
+      <label class="tog" for="fs-all" style="gap:6px"><span class="hint">All learners</span><input type="checkbox" id="fs-all" ${FS.all ? "checked" : ""}></label>`}
+      <span class="fs-keys hide-narrow"><span class="kbd">←</span><span class="kbd">→</span> ${FS.all && !phone ? "card" : "learner"} · <span class="kbd">+</span><span class="kbd">−</span> zoom · <span class="kbd">Esc</span> close</span>
+      <button type="button" class="btn sm" id="fs-close" aria-label="Close full screen preview">✕ Close</button>`;
+    const body = $("#fs-body");
+    const res = compute();
+    if (phone) {
+      body.innerHTML = `<div class="phone${isDark() ? " pdark" : ""}"><div class="notch"></div><div class="scroll">${R.renderMobile(def(), res, st.id, S.school, { version: cardVersion() })}</div></div>`;
+    } else {
+      const list = FS.all ? d.students : [st];
+      body.innerHTML = list.map((x, i) => `<div class="fs-item"><div class="fs-page" data-sid="${x.id}"><div class="scaler">${R.renderCard(def(), res, x.id, S.school, { version: tpl().version + (tpl().dirty || tpl().status === "draft" ? 1 : 0) })}</div></div>${FS.all ? `<div class="fs-cap">${esc(x.name)} · ${i + 1} of ${list.length}</div>` : ""}</div>`).join("");
+    }
+    bindFs(); fitFs();
+  }
+  function fitFs() {
+    if (!FS.open) return;
+    const body = $("#fs-body");
+    const availW = body.clientWidth - 48, availH = body.clientHeight - 48;
+    $$(".fs-page", body).forEach((pg) => {
+      const card = pg.querySelector(".card"); R.fitTables(card);
+      const w = card.offsetWidth, h = card.offsetHeight;
+      let z = FS.zoom === "page" ? Math.min(availW / w, availH / h) : FS.zoom === "width" ? availW / w : Number(FS.zoom);
+      z = Math.max(0.2, Math.min(2.5, z)); FS.scale = z;
+      pg.querySelector(".scaler").style.transform = `scale(${z})`;
+      pg.style.width = w * z + "px"; pg.style.height = h * z + "px";
+    });
+  }
+  // In "All learners", arrows move between cards.
+  function fsPage(dir) {
+    const body = $("#fs-body"); const items = $$(".fs-item", body); if (!items.length) return;
+    const top = body.getBoundingClientRect().top;
+    let cur = items.findIndex((it) => it.getBoundingClientRect().bottom - top > 40);
+    if (cur < 0) cur = items.length - 1;
+    const next = items[Math.max(0, Math.min(items.length - 1, cur + dir))];
+    next.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+  function fsZoom(dir) { FS.zoom = String(Math.round(Math.max(0.2, Math.min(2.5, FS.scale + dir * 0.1)) * 100) / 100); renderFs(); }
+  function bindFs() {
+    const on = (sel, ev, fn) => { const el = $(sel); if (el) el.addEventListener(ev, fn); };
+    $$("#fs-cv button").forEach((b) => b.addEventListener("click", () => { S.cardView = b.dataset.v === "annual" ? { kind: "annual" } : { kind: "termly", term: +b.dataset.v[1] }; renderFs(); }));
+    $$("#fs-dev button").forEach((b) => b.addEventListener("click", () => { S.device = b.dataset.v; renderFs(); }));
+    $$("#fs-zoom button").forEach((b) => b.addEventListener("click", () => { FS.zoom = b.dataset.v; renderFs(); }));
+    on("#fs-prev", "click", () => stepLearner(-1));
+    on("#fs-next", "click", () => stepLearner(1));
+    on("#fs-all", "change", (e) => { FS.all = e.target.checked; renderFs(); $("#fs-body").scrollTop = 0; });
+    on("#fs-close", "click", closeFs);
+  }
+
+  // ── inspector ─────────────────────────────────────────────────────────────
+  function renderInsp() {
+    const insp = $("#insp"); const sel = S.sel;
+    let head, body;
+    if (!sel) {
+      const sg = suggestions();
+      head = `<span class="eyebrow">Properties</span><h2>Nothing selected</h2><p>Click something on the card. Meanwhile, here is what could be better.</p>`;
+      body = `<div class="grp"><h3>Suggestions <span class="pill ${sg.some((s) => s.level === "bad") ? "bad" : sg.length ? "" : "ok"}">${sg.length || "All good"}</span></h3>
+        ${sg.length ? `<div class="list">${sg.map((s, i) => `<div class="item"><span class="st ${s.level}">${s.level === "bad" ? "!" : s.level === "warn" ? "•" : "i"}</span><div><b>${esc(s.text)}</b><small>${esc(s.detail)}</small></div>${s.run ? `<button type="button" class="btn sm" data-sug="${i}">${esc(s.act)}</button>` : ""}</div>`).join("")}</div>${sg.filter((s) => s.run).length > 1 ? `<button type="button" class="btn block" id="sugAll">Apply all ${sg.filter((s) => s.run).length} fixes</button>` : ""}` : `<p class="hint">Nothing to fix. The card is ready to check and publish.</p>`}</div>
+        <div class="grp"><h3>Shortcuts</h3><dl class="kv"><dt><span class="kbd">⌘K</span></dt><dd>Search every action</dd><dt><span class="kbd">⌘Z</span></dt><dd>Undo · <span class="kbd">⇧⌘Z</span> redo</dd><dt><span class="kbd">[</span> <span class="kbd">]</span></dt><dd>Previous / next learner</dd><dt><span class="kbd">F</span></dt><dd>Full screen preview</dd><dt><span class="kbd">⌥↑</span> <span class="kbd">⌥↓</span></dt><dd>Move the selected block</dd><dt><span class="kbd">Del</span></dt><dd>Hide the selected block</dd><dt><span class="kbd">V</span></dt><dd>Preview / edit</dd><dt><span class="kbd">Esc</span></dt><dd>Clear the selection</dd></dl></div>`;
+    } else if (sel.type === "block") {
+      const b = blocks().find((z) => z.id === sel.id);
+      if (!b) { S.sel = null; return renderInsp(); }
+      head = `<span class="eyebrow">Block</span><h2>${esc(R.BLOCKS[b.type])}</h2><p>Changes show on the card straight away.</p>`;
+      body = blockSettings(b) + `<div class="row"><button type="button" class="btn sm" data-ba="up">Move up</button><button type="button" class="btn sm" data-ba="down">Move down</button>${REQUIRED.has(b.type) ? `<span class="req">Required on every card</span>` : `<button type="button" class="btn sm" data-ba="hide">${b.hidden ? "Show" : "Hide"}</button><button type="button" class="btn sm" data-ba="del">Remove</button>`}</div>`;
+    } else if (sel.type === "col") {
+      const arr = laneArr(sel.lane); const key = arr[sel.i];
+      if (key == null) { S.sel = null; return renderInsp(); }
+      const opts = laneOptions(sel.lane);
+      const fmtKey = key.startsWith("comp:") ? "comp" : key;
+      const laneName = { leading: "Before the terms", period: "Every term", period_annual: "Each term, on the year card", annual: "The year", trailing: "After the results", summary: "Rows" }[sel.lane];
+      head = `<span class="eyebrow">Column · ${laneName}</span><h2>${esc(opts.find(([v]) => v === key)?.[1] || key)}</h2><p>${sel.lane === "period" ? "Shown once for each term on the card." : "Shown once."}</p>`;
+      body = `<div class="grp"><h3>Shows</h3><select id="colKey">${opts.map(([v, l]) => `<option value="${v}" ${v === key ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>
+        ${!key.startsWith("comp:") ? `<div class="grp"><h3>Heading</h3><input type="text" id="colLabel" value="${esc(def().layout.labels[key] || "")}"></div>` : ""}
+        ${["total", "pct", "class_avg", "comp"].includes(fmtKey) ? `<div class="grp"><h3>Numbers</h3><div class="seg sm" id="colFmt">${[["auto1", "As entered"], ["fixed1", "1 decimal"], ["fixed2", "2 decimals"]].map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${(T().formats || {})[fmtKey] === v}">${l}</button>`).join("")}</div></div>` : ""}
+        <div class="row"><button type="button" class="btn sm" data-cm="-1" ${sel.i === 0 ? "disabled" : ""}>← Move left</button><button type="button" class="btn sm" data-cm="1" ${sel.i === arr.length - 1 ? "disabled" : ""}>Move right →</button><button type="button" class="btn sm" id="colDel">Remove</button></div>
+        <div class="grp"><h3>Add a column next to it</h3><select id="colAdd"><option value="">Choose…</option>${opts.filter(([v]) => !arr.includes(v)).map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join("")}</select></div>`;
+    } else if (sel.type === "line") {
+      const L = LINE_DEFS[sel.key];
+      head = `<span class="eyebrow">Line</span><h2>${esc(L.label)}</h2><p>Applies to ${S.brandScope === "card" ? "this card only" : "every card of the school"}. Change that in step 3 · Brand &amp; look.</p>`;
+      body = `<div class="lnctl">${lineControls(sel.key, "i")}</div><p class="hint">Hover any line on the card to see what it is; click it to edit.</p>`;
+    } else if (sel.type === "cell") {
+      head = `<span class="eyebrow">Result</span><h2>${esc(sel.text || "Value")}</h2><p>How this number was worked out.</p>`;
+      body = `<div class="explainbox">${esc(sel.x)}</div><p class="hint">Teachers and parents see this same explanation in the workbench and the family app.</p><button type="button" class="btn sm" id="toMarks">Change how marks are worked out</button>`;
+    } else {
+      head = `<span class="eyebrow">Text</span><h2>Editing on the card</h2><p>Type straight on the card.</p>`;
+      body = `<dl class="kv"><dt><span class="kbd">Enter</span></dt><dd>Save</dd><dt><span class="kbd">Esc</span></dt><dd>Cancel</dd></dl>`;
+    }
+    insp.innerHTML = `<div class="ph">${head}</div><div class="scroll"><div class="pb">${body}</div></div>`;
+    bindInsp(insp);
+  }
+
+  function laneOptions(lane) {
+    const comps = def().structure.components.map((k) => [`comp:${k.code}`, `${k.code} · ${k.label}`]);
+    const base = Object.entries(R.METRICS).map(([k, v]) => [k, v.name]);
+    return lane === "period" || lane === "period_annual" ? [...comps, ...base] : lane === "annual" ? base : lane === "leading" ? Object.entries(R.LEADING) : lane === "trailing" ? Object.entries(R.TRAILING) : Object.entries(R.SUMMARY);
+  }
+
+  function blockSettings(b) {
+    const tg = (id, label, on) => `<label class="tog" for="${id}"><span>${label}</span><input type="checkbox" id="${id}" ${on ? "checked" : ""}></label>`;
+    switch (b.type) {
+      case "header": return `<div class="grp"><h3>Layout</h3><div class="tiles">${[["crest_contacts_accreditation", "Crest · contacts · accreditation"], ["government", "National header (TVET)"], ["centered", "Centred crest"]].map(([v, l]) => `<button type="button" class="tile" data-hv="${v}" aria-pressed="${b.variant === v}"><b>${l}</b></button>`).join("")}</div></div>${tg("hAcc", "Accreditation logo", b.accreditation)}${tg("hTag", "Motto", b.show_tagline)}<div class="row"><button type="button" class="btn sm" data-pick="logo">Replace school logo</button><button type="button" class="btn sm" data-pick="accreditation_logo">Accreditation logo</button></div><p class="hint">Colours, fonts and the rest of the look are in step 3 · Brand &amp; look.</p>
+        <div class="grp"><h3>School details</h3>${["name", "tagline", "phone", "email", "website", "district", "head_name"].map((k) => `<input type="text" id="sch-${k}" value="${esc(S.school[k])}" aria-label="${k}" placeholder="${k}">`).join("")}<p class="hint">In Amashuri these come from the school profile, shared by every app.</p></div>`;
+      case "title": return `<div class="grp"><h3>Term cards</h3><input type="text" id="tT" value="${esc(b.termly)}"></div><div class="grp"><h3>Annual card</h3><input type="text" id="tA" value="${esc(b.annual)}"></div>`;
+      case "identity": { const labels = { ...R.FIELD_LABELS, ...(b.field_labels || {}) }; return `<div class="grp"><h3>Learner details shown</h3>${Object.keys(R.FIELD_LABELS).map((f) => tg(`if-${f}`, esc(labels[f]), b.fields.includes(f))).join("")}<p class="hint">Rename a label by clicking it on the card.</p></div>`; }
+      case "results_table": return `<div class="grp"><h3>On the year card, each term shows</h3><div class="seg sm" id="rtPA"><button type="button" data-v="all" aria-pressed="${!T().period_annual}">Same as term cards</button><button type="button" data-v="totals" aria-pressed="${!!T().period_annual}">Totals only</button></div><p class="hint">Totals only keeps the year card readable on a portrait page.</p></div>${tg("rtB", "Group bands (Core, Non core…)", T().group_bands)}<div class="grp"><h3>Learner not enrolled in a term</h3><div class="seg sm" id="rtNE"><button type="button" data-v="collapse" aria-pressed="${T().not_enrolled === "collapse"}">One column</button><button type="button" data-v="blank" aria-pressed="${T().not_enrolled === "blank"}">Keep, blank</button></div></div><div class="callout"><span>Click a column heading on the card to change, move or remove that column.</span></div>`;
+      case "decision": return `<div class="grp"><h3>Look</h3><div class="seg sm" id="dS"><button type="button" data-v="checkboxes" aria-pressed="${b.style === "checkboxes"}">Checkboxes</button><button type="button" data-v="statement" aria-pressed="${b.style === "statement"}">Statement</button></div></div><button type="button" class="btn sm" id="toMarks">Change the options</button>`;
+      case "grading_scale": case "signatures": return `<div class="grp"><h3>Signatures</h3>${Object.keys(R.ROLE_LABELS).map((r) => tg(`sg-${r}`, R.ROLE_LABELS[r], (b.signatures || []).includes(r))).join("")}</div>`;
+      case "verification": {
+        const v = R.verifyInfo({ data: data(), R: compute(), s: compute().students.find((x) => x.st.id === S.studentId), school: S.school, version: tpl().version + 1 });
+        return `<div class="callout"><b>Required on every card</b><span>Scanning opens the school's verification page for this exact card and version. If a card is reopened after approval, its old code reports it as replaced.</span></div>
+          <div class="grp"><h3>Size</h3><div class="seg sm" id="qrS">${[["sm", "Small"], ["md", "Medium"], ["lg", "Large"]].map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${(b.size || "md") === k}">${l}</button>`).join("")}</div></div>
+          <div class="grp"><h3>Position</h3><div class="seg sm" id="qrA">${[["left", "Left"], ["center", "Centre"], ["right", "Right"]].map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${(b.align || "left") === k}">${l}</button>`).join("")}</div></div>
+          <div class="grp"><h3>Heading</h3><input type="text" id="qrT" value="${esc(b.text || "Verify this card")}" maxlength="60"></div>
+          ${tg("qrL", "Print the link under the code", b.show_link !== false)}
+          <div class="grp"><h3>This learner's code</h3><div class="explainbox">${esc(v.code)}<br>${esc(v.url)}</div><p class="hint">Example address. In Amashuri it is the card's verification link on the school's domain.</p></div>`;
+      }
+      case "comments": return `<div class="grp"><h3>Who comments</h3>${["class_teacher", "head_teacher"].map((r) => tg(`cw-${r}`, R.ROLE_LABELS[r], (b.who || []).includes(r))).join("")}</div>`;
+      default: return `<p class="hint">This block fills itself from the results and settings.</p>`;
+    }
+  }
+
+  function bindInsp(insp) {
+    const on = (sel, ev, fn) => { const el = $(sel, insp); if (el) el.addEventListener(ev, (e) => fn(el, e)); };
+    const sg = suggestions();
+    $$("[data-sug]", insp).forEach((b) => b.addEventListener("click", () => { const s = sg[+b.dataset.sug]; mutate(s.act, s.run); }));
+    on("#sugAll", "click", () => mutate("Applied all fixes", () => sg.forEach((s) => s.run?.())));
+    on("#toMarks", "click", () => goStep(2));
+    $$("[data-pick]", insp).forEach((b) => b.addEventListener("click", () => pickAsset(b.dataset.pick)));
+    $$(".lnctl", insp).forEach(bindThemeControls);
+    const sel = S.sel;
+    if (sel?.type === "block") {
+      const b = blocks().find((z) => z.id === sel.id);
+      $$("[data-ba]", insp).forEach((btn) => btn.addEventListener("click", () => {
+        const a = btn.dataset.ba;
+        if (a === "del") { S.sel = null; mutate(`${R.BLOCKS[b.type]} removed`, () => blocks().splice(blocks().indexOf(b), 1)); }
+        else if (a === "hide") mutate(b.hidden ? "Block shown" : "Block hidden", () => (b.hidden = !b.hidden));
+        else blockAction(b.id, a);
+      }));
+      $$("[data-hv]", insp).forEach((t) => t.addEventListener("click", () => mutate("Header layout changed", () => (b.variant = t.dataset.hv))));
+      on("#hAcc", "change", (el) => mutate(el.checked ? "Accreditation logo on" : "Accreditation logo off", () => (b.accreditation = el.checked)));
+      on("#hTag", "change", (el) => mutate("Motto changed", () => (b.show_tagline = el.checked)));
+      ["name", "tagline", "phone", "email", "website", "district", "head_name"].forEach((k) => on(`#sch-${k}`, "change", (el) => mutate("School details saved", () => (S.school[k] = el.value))));
+      on("#tT", "change", (el) => mutate("Title changed", () => (b.termly = el.value)));
+      on("#tA", "change", (el) => mutate("Title changed", () => (b.annual = el.value)));
+      Object.keys(R.FIELD_LABELS).forEach((f) => on(`#if-${f}`, "change", (el) => mutate("Learner details changed", () => toggleIn(b.fields, f, el.checked))));
+      on("#rtB", "change", (el) => mutate("Group bands changed", () => (T().group_bands = el.checked)));
+      $$("#rtPA button", insp).forEach((t) => t.addEventListener("click", () => mutate(t.dataset.v === "all" ? "Year card shows every column" : "Year card shows term totals", () => { if (t.dataset.v === "all") delete T().period_annual; else T().period_annual = T().period.filter((k) => ["total", "grade", "class_avg"].includes(k)); })));
+      $$("#rtNE button", insp).forEach((t) => t.addEventListener("click", () => mutate("Not-enrolled display changed", () => (T().not_enrolled = t.dataset.v))));
+      $$("#dS button", insp).forEach((t) => t.addEventListener("click", () => mutate("Decision look changed", () => (b.style = t.dataset.v))));
+      $$("#qrS button", insp).forEach((t) => t.addEventListener("click", () => mutate("QR size changed", () => (b.size = t.dataset.v))));
+      $$("#qrA button", insp).forEach((t) => t.addEventListener("click", () => mutate("QR position changed", () => (b.align = t.dataset.v))));
+      on("#qrT", "change", (el) => mutate("QR heading changed", () => (b.text = el.value.trim() || "Verify this card")));
+      on("#qrL", "change", (el) => mutate(el.checked ? "Link printed" : "Link hidden", () => (b.show_link = el.checked)));
+      Object.keys(R.ROLE_LABELS).forEach((r) => on(`#sg-${r}`, "change", (el) => mutate("Signatures changed", () => { b.signatures = b.signatures || []; toggleIn(b.signatures, r, el.checked); })));
+      ["class_teacher", "head_teacher"].forEach((r) => on(`#cw-${r}`, "change", (el) => mutate("Comments changed", () => { b.who = b.who || []; toggleIn(b.who, r, el.checked); })));
+    }
+    if (sel?.type === "col") {
+      const arr = laneArr(sel.lane);
+      on("#colKey", "change", (el) => mutate("Column changed", () => { arr[sel.i] = el.value; if (el.value === "position") def().calculation.rank.enabled = true; }));
+      on("#colLabel", "change", (el) => mutate("Heading changed", () => (def().layout.labels[arr[sel.i]] = el.value)));
+      $$("#colFmt button", insp).forEach((t) => t.addEventListener("click", () => mutate("Number format changed", () => { const k = arr[sel.i].startsWith("comp:") ? "comp" : arr[sel.i]; T().formats = T().formats || {}; T().formats[k] = t.dataset.v; })));
+      $$("[data-cm]", insp).forEach((t) => t.addEventListener("click", () => { const j = sel.i + +t.dataset.cm; mutate("Column moved", () => { [arr[sel.i], arr[j]] = [arr[j], arr[sel.i]]; }); S.sel = { ...sel, i: j }; renderAll(); }));
+      on("#colDel", "click", () => { S.sel = null; mutate("Column removed", () => arr.splice(sel.i, 1)); });
+      on("#colAdd", "change", (el) => { if (!el.value) return; mutate("Column added", () => { arr.splice(sel.i + 1, 0, el.value); if (el.value === "position") def().calculation.rank.enabled = true; }); });
+    }
+  }
+  function openInspIfNarrow() { if (matchMedia("(max-width: 1240px)").matches) { $("#insp").classList.add("open"); $("#scrim").hidden = false; } }
+
+  // ── manager ───────────────────────────────────────────────────────────────
+  function renderManager() {
+    const m = $("#manager");
+    const cards = S.templates.map((t) => {
+      const st = t.status === "draft" ? ["mute", "Draft"] : t.status === "archived" ? ["mute", "Archived"] : t.dirty ? ["warn", `Live v${t.version} · edits not live`] : ["ok", `Live v${t.version}`];
+      return `<article class="tcard"><div class="thumb" data-mthumb="${t.id}"></div><div class="tb">
+        <div class="row"><h3 class="grow">${esc(t.name)}</h3><span class="pill ${st[0]}">${st[1]}</span></div>
+        <div class="chips">${t.bindings.length ? t.bindings.map((b) => `<span class="chip static">${esc(b)}</span>`).join("") : `<span class="hint">Not used by any programme</span>`}</div>
+        <span class="hint">Edited ${esc(t.updated)}</span>
+        <div class="row"><button type="button" class="btn sm pri" data-open="${t.id}">Open</button><button type="button" class="btn sm" data-dup="${t.id}">Duplicate</button>${t.versions.length ? `<button type="button" class="btn sm ghost" data-hist="${t.id}">History (${t.versions.length})</button>` : ""}<button type="button" class="btn sm ghost" data-arch="${t.id}">${t.status === "archived" ? "Restore" : "Archive"}</button></div>
+        ${S.openHistory === t.id ? `<ul class="vers">${t.versions.map((v) => `<li><span><b>v${v.v}</b> · ${esc(v.note)} · <span class="hint">${esc(v.when)}</span></span><button type="button" class="btn sm" data-restore="${t.id}:${v.v}">Restore</button></li>`).join("")}</ul>` : ""}
+      </div></article>`;
+    }).join("");
+    const coverage = PROGRAMMES.map((p) => { const t = S.templates.find((x) => x.bindings.includes(p) && x.status !== "archived"); return `<div><b>${esc(p)}</b>${t ? `<span>${esc(t.name)}</span>` : `<span class="hint" style="color:var(--warn)">No card yet · uses the school default</span>`}</div>`; }).join("");
+    m.innerHTML = `<div class="ph"><span class="eyebrow">Templates</span><h2>Report cards for ${esc(S.school.name)}</h2><p>One card per programme. Edits stay in draft until you publish; approved cards keep the version they were approved with.</p></div>
+      <div class="scroll"><div class="mgrid">${cards}<button type="button" class="tcard new" id="newTpl"><div><b style="font-size:28px;display:block">+</b><b>New card</b><br><span class="hint">Starts at step 1 with a ready-made card</span></div></button></div>
+      <div class="ph" style="border-top:1px solid var(--line)"><h2 style="font-size:15px">Which programme uses which card</h2></div><div class="cover" style="padding-top:12px">${coverage}</div>
+      <div style="padding:0 16px 20px"><button type="button" class="btn sm ghost" id="resetDemo">Reset the sample data</button></div></div>`;
+    $$("[data-mthumb]", m).forEach((box) => {
+      const t = S.templates.find((x) => x.id === +box.dataset.mthumb); const ds = P.DATASETS[t.def.dataset];
+      box.innerHTML = `<div>${R.renderCard(t.def, E.compute(t.def, ds, { kind: "annual" }), ds.students[0].id, S.school)}</div>`;
+      const inner = box.firstElementChild; inner.style.transform = `scale(${box.clientWidth / inner.firstElementChild.offsetWidth})`;
+    });
+    $$("[data-open]", m).forEach((b) => b.addEventListener("click", () => { S.tplId = +b.dataset.open; S.view = "studio"; S.step = tpl().status === "draft" ? 1 : 3; S.sel = null; S.history = []; S.future = []; persist(); renderAll(); }));
+    $$("[data-dup]", m).forEach((b) => b.addEventListener("click", () => { const src = S.templates.find((x) => x.id === +b.dataset.dup); const id = Math.max(...S.templates.map((x) => x.id)) + 1; S.templates.push({ id, name: `Copy of ${src.name}`, status: "draft", version: 0, bindings: [], updated: "just now", def: clone(src.def), dirty: false, published: null, versions: [] }); persist(); renderManager(); toast(`Made a draft copy of ${src.name}`); }));
+    $$("[data-hist]", m).forEach((b) => b.addEventListener("click", () => { S.openHistory = S.openHistory === +b.dataset.hist ? null : +b.dataset.hist; renderManager(); }));
+    $$("[data-arch]", m).forEach((b) => b.addEventListener("click", () => { const t = S.templates.find((x) => x.id === +b.dataset.arch); const was = t.status; t.status = was === "archived" ? (t.versions.length ? "active" : "draft") : "archived"; if (t.status === "archived") t.bindings = []; persist(); renderManager(); toast(t.status === "archived" ? `${t.name} archived` : `${t.name} restored`); }));
+    $$("[data-restore]", m).forEach((b) => b.addEventListener("click", () => { const [id, v] = b.dataset.restore.split(":").map(Number); S.tplId = id; const ver = tpl().versions.find((x) => x.v === v); S.view = "studio"; S.step = 4; mutate(`Restored v${v} as a draft change`, () => (tpl().def = ensureVerification(clone(ver.def)))); }));
+    $("#newTpl").addEventListener("click", () => { const id = Math.max(...S.templates.map((x) => x.id)) + 1; S.templates.push({ id, name: "New report card", status: "draft", version: 0, bindings: [], updated: "just now", def: prep(clone(P.PRESETS.cambridge)), dirty: false, published: null, versions: [] }); S.tplId = id; S.view = "studio"; S.step = 1; S.history = []; S.future = []; persist(); renderAll(); toast("New card created. Pick a start."); });
+    $("#resetDemo").addEventListener("click", () => { S.templates = seedTemplates(); S.school = clone(P.SCHOOL); S.tplId = 1; S.history = []; S.future = []; try { localStorage.removeItem(STORE); } catch (_) {} renderAll(); toast("Sample data reset"); });
+  }
+
+  // ── publish ───────────────────────────────────────────────────────────────
+  function openPublish() {
+    const t = tpl(), dd = diff(), items = checklist(), blockers = items.filter((i) => i.level === "bad");
+    const m = $("#modal");
+    m.innerHTML = `<h2>Publish ${esc(t.name)} v${t.version + 1}</h2>
+      ${blockers.length ? `<div class="item"><span class="st bad">!</span><div><b>Fix this first</b><small>${blockers.map((b) => esc(b.detail || b.text)).join(" ")}</small></div><span></span></div>` : ""}
+      <dl class="kv"><dt>Used for</dt><dd>${t.bindings.length ? esc(t.bindings.join(", ")) : "No programme yet"}</dd><dt>Changes</dt><dd>${dd.first ? "First version" : dd.areas.length ? esc(dd.areas.join(", ")) : "None"}</dd><dt>Averages</dt><dd>${dd.first ? "–" : dd.moved ? `${dd.moved} learners' annual average changes` : "No change"}</dd><dt>Approved cards</dt><dd>Keep their version. Drafts use v${t.version + 1}.</dd></dl>
+      <label class="hint" for="pubNote">What changed (for the history)<input type="text" id="pubNote" style="width:100%" placeholder="e.g. Comment per subject, landscape"></label>
+      <div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost" id="pubCancel">Cancel</button><button type="button" class="btn pri" id="pubGo" ${blockers.length ? "disabled" : ""}>Publish v${t.version + 1}</button></div>`;
+    m.hidden = false; $("#scrim").hidden = false; $("#pubNote").focus();
+    $("#pubCancel").addEventListener("click", closeOverlays);
+    $("#pubGo").addEventListener("click", () => {
+      t.version += 1; t.status = "active"; t.dirty = false; t.published = clone(t.def); t.updated = "just now";
+      t.versions.unshift({ v: t.version, note: $("#pubNote").value.trim() || "Published from the studio", when: "just now", def: clone(t.def) });
+      persist(); closeOverlays(); renderAll(); toast(`Published v${t.version}. New drafts use it from now on.`);
+    });
+  }
+
+  // ── command palette ───────────────────────────────────────────────────────
+  function commands() {
+    const d = def(), tb = T(), c = d.calculation;
+    const flip = (name, isOn, fn) => ({ name: `${isOn ? "Hide" : "Show"} ${name}`, hint: isOn ? "on now" : "off now", run: () => mutate(`${name} ${isOn ? "hidden" : "shown"}`, fn) });
+    return [
+      flip("position", tb.summary.includes("position"), () => { const on = !tb.summary.includes("position"); toggleIn(tb.summary, "position", on); c.rank.enabled = on; }),
+      flip("class average", tb.period.includes("class_avg"), () => { const on = !tb.period.includes("class_avg"); toggleIn(tb.period, "class_avg", on); toggleIn(tb.annual, "class_avg", on); if (tb.period_annual) toggleIn(tb.period_annual, "class_avg", on); }),
+      flip("comment per subject", tb.trailing.includes("comment"), () => toggleIn(tb.trailing, "comment", !tb.trailing.includes("comment"), 0)),
+      flip("subject teacher", tb.trailing.includes("teacher"), () => toggleIn(tb.trailing, "teacher", !tb.trailing.includes("teacher"))),
+      flip("conduct", tb.summary.includes("conduct"), () => toggleIn(tb.summary, "conduct", !tb.summary.includes("conduct"))),
+      flip("grading scale", shown("grading_scale"), () => setBlockShown("grading_scale", !shown("grading_scale"))),
+      flip("accreditation logo", !!blocks().find((b) => b.type === "header")?.accreditation, () => { const h = blocks().find((b) => b.type === "header"); if (h) h.accreditation = !h.accreditation; }),
+      { name: d.layout.page.orientation === "portrait" ? "Switch to landscape" : "Switch to portrait", hint: "page", run: () => mutate("Orientation changed", () => (d.layout.page.orientation = d.layout.page.orientation === "portrait" ? "landscape" : "portrait")) },
+      ...Object.entries(STYLES).map(([k, [n]]) => ({ name: `${n} style`, hint: "design", run: () => mutate(`${n} style`, () => { d.layout.page.style = k; d.layout.page.font = STYLES[k][2]; }) })),
+      { name: "Year: add the terms up", hint: "marks", run: () => mutate("Year calculation changed", () => (c.annual.op = "sum_of_terms")) },
+      { name: "Year: average of the terms", hint: "marks", run: () => mutate("Year calculation changed", () => (c.annual.op = "mean_of_terms")) },
+      ...Object.values(P.PRESETS).map((p) => ({ name: `Start from ${p.name}`, hint: "replaces the settings", run: () => mutate(`Started from the ${p.name} card`, () => usePreset(p.key)) })),
+      ...STEPS.map((s) => ({ name: `Go to step ${s.key}: ${s.label}`, hint: "guide", run: () => goStep(s.key) })),
+      { name: "Preview (no editing)", hint: "V", run: () => setMode("preview") },
+      { name: "Edit on the card", hint: "V", run: () => setMode("edit") },
+      { name: "Full screen preview", hint: "F", run: () => openFs(false) },
+      { name: "Full screen preview: all learners", hint: "class pack", run: () => { S.device = "print"; openFs(true); } },
+      ...[["sm", "Small"], ["md", "Medium"], ["lg", "Large"]].map(([k, l]) => ({ name: `QR code: ${l.toLowerCase()}`, hint: "verification", run: () => mutate("QR size changed", () => { const b = blocks().find((x) => x.type === "verification"); if (b) b.size = k; }) })),
+      { name: "Phone preview", hint: "view", run: () => { S.device = "phone"; renderCanvas(); } },
+      { name: "Print preview", hint: "view", run: () => { S.device = "print"; renderCanvas(); } },
+      { name: "Show problems", hint: "check", run: () => { S.problems = true; renderCanvas(); } },
+      { name: "Apply all suggested fixes", hint: "smart", run: () => { const sg = suggestions(); mutate("Applied all fixes", () => sg.forEach((s) => s.run?.())); } },
+      { name: "Publish…", hint: "", run: openPublish },
+      { name: "Open the templates list", hint: "manage", run: () => { S.view = "manage"; renderAll(); } },
+    ];
+  }
+  let palSel = 0, palItems = [];
+  function openPalette() { closeOverlays(); $("#palette").hidden = false; $("#scrim").hidden = false; $("#palInput").value = ""; palSel = 0; renderPalette(); $("#palInput").focus(); }
+  function renderPalette() {
+    const q = $("#palInput").value.toLowerCase().trim();
+    palItems = commands().filter((c) => !q || q.split(/\s+/).every((w) => c.name.toLowerCase().includes(w)));
+    palSel = Math.min(palSel, Math.max(0, palItems.length - 1));
+    $("#palList").innerHTML = palItems.map((c, i) => `<li role="option" data-i="${i}" aria-selected="${i === palSel}"><span>${esc(c.name)}</span><small>${esc(c.hint)}</small></li>`).join("") || `<li>No action matches "${esc(q)}"</li>`;
+  }
+  function runPal(i) { const c = palItems[i]; if (!c) return; closeOverlays(); c.run(); }
+
+  function closeOverlays() { closeMenu(); $("#palette").hidden = true; $("#modal").hidden = true; $("#scrim").hidden = true; $("#rail").classList.remove("open"); $("#insp").classList.remove("open"); hideBubble(); }
+
+
+  // ── guidance on small screens: guide bar, badges, ⋯ menu ─────────────────
+  function renderGuidebar() {
+    const st = STEPS[S.step - 1];
+    $("#guidebar").innerHTML = `<div class="gb-t"><span>Step ${st.key} of 4</span><b>${esc(st.title)}</b></div><button type="button" class="btn sm" id="gbOpen">Open guide</button>${S.step < 4 ? `<button type="button" class="btn sm pri" id="gbNext">Next →</button>` : `<button type="button" class="btn sm pri" id="gbPub">Publish…</button>`}`;
+    $("#gbOpen").addEventListener("click", () => { $("#rail").classList.add("open"); $("#scrim").hidden = false; });
+    $("#gbNext")?.addEventListener("click", () => goStep(S.step + 1));
+    $("#gbPub")?.addEventListener("click", openPublish);
+  }
+  function renderBadges() {
+    const sg = suggestions(); const n = sg.length; const bad = sg.some((x) => x.level === "bad");
+    for (const id of ["#inspBadge", "#moreBadge"]) { const el = $(id); el.hidden = !n; el.textContent = n; el.classList.toggle("bad", bad); }
+  }
+  function openMenu() {
+    const m = $("#moreMenu"); const n = suggestions().length;
+    const tl = { auto: "Auto", light: "Light", dark: "Dark" }[themePref];
+    m.innerHTML = `
+      <button type="button" role="menuitem" data-m="view">${S.view === "manage" ? "Design this card" : "All templates"}<small>${S.view === "manage" ? "Studio" : "Manage"}</small></button>
+      <button type="button" role="menuitem" data-m="insp">Properties &amp; suggestions<small>${n ? n + " to look at" : "All good"}</small></button>
+      <button type="button" role="menuitem" data-m="fs">Full screen preview<small>F</small></button>
+      <hr>
+      <button type="button" role="menuitem" data-m="undo" ${S.history.length ? "" : "disabled"}>Undo<small>${esc(S.history.at(-1)?.label || "")}</small></button>
+      <button type="button" role="menuitem" data-m="redo" ${S.future.length ? "" : "disabled"}>Redo</button>
+      <button type="button" role="menuitem" data-m="theme">Theme<small>${tl}</small></button>
+      <button type="button" role="menuitem" data-m="search">Search actions<small>⌘K</small></button>`;
+    m.hidden = false; $("#moreBtn").setAttribute("aria-expanded", "true");
+    m.querySelector("button").focus();
+  }
+  function closeMenu() { $("#moreMenu").hidden = true; $("#moreBtn").setAttribute("aria-expanded", "false"); }
+
+  // ── navigation and render ─────────────────────────────────────────────────
+  function goStep(n) { S.step = Math.max(1, Math.min(4, n)); if (S.step === 2 || S.step === 3) S.device = "print"; closeOverlays(); renderAll(); }
+  function renderAll() {
+    renderTop();
+    if (S.view === "manage") { $("#manager").hidden = false; renderManager(); return; }
+    $("#manager").hidden = true;
+    renderRail(); renderCanvas(); renderInsp(); renderGuidebar(); renderBadges();
+  }
+
+  // ── events ────────────────────────────────────────────────────────────────
+  $$("#viewSeg button").forEach((b) => b.addEventListener("click", () => { S.view = b.dataset.view; closeOverlays(); renderAll(); }));
+  $("#steps").addEventListener("click", (e) => { const b = e.target.closest("[data-step]"); if (b) goStep(+b.dataset.step); });
+  $("#tplName").addEventListener("change", (e) => { const v = e.target.value.trim(); if (v) { tpl().name = v; persist(); toast("Name saved"); renderTop(); } });
+  $("#undo").addEventListener("click", undo); $("#redo").addEventListener("click", redo); $("#toastUndo").addEventListener("click", undo);
+  $("#openPalette").addEventListener("click", openPalette);
+  $("#publishTop").addEventListener("click", openPublish);
+  $("#openRail").addEventListener("click", () => { $("#rail").classList.add("open"); $("#scrim").hidden = false; });
+  $("#openInsp").addEventListener("click", () => { $("#insp").classList.add("open"); $("#scrim").hidden = false; });
+  $("#scrim").addEventListener("click", closeOverlays);
+  $("#moreBtn").addEventListener("click", (e) => { e.stopPropagation(); $("#moreMenu").hidden ? openMenu() : closeMenu(); });
+  document.addEventListener("click", (e) => { if (!$("#moreMenu").hidden && !e.target.closest("#moreMenu, #moreBtn")) closeMenu(); });
+  $("#moreMenu").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-m]"); if (!b || b.disabled) return; const m = b.dataset.m; closeMenu();
+    if (m === "view") { S.view = S.view === "manage" ? "studio" : "manage"; renderAll(); }
+    if (m === "insp") { $("#insp").classList.add("open"); $("#scrim").hidden = false; }
+    if (m === "fs") openFs();
+    if (m === "undo") undo();
+    if (m === "redo") redo();
+    if (m === "theme") $("#themeBtn").click();
+    if (m === "search") openPalette();
+  });
+  $("#themeBtn").addEventListener("click", () => {
+    themePref = { auto: "light", light: "dark", dark: "auto" }[themePref];
+    try { localStorage.setItem(THEME_KEY, themePref); } catch (_) {}
+    applyTheme(); renderCanvas(); toast({ auto: "Theme follows your device", light: "Light theme", dark: "Dark theme" }[themePref]);
+  });
+  darkMq.addEventListener?.("change", () => { if (themePref === "auto") renderCanvas(); });
+  $("#assetFile").addEventListener("change", (e) => {
+    const key = S.pendingAsset; const f = e.target.files[0]; if (!key || !f) return;
+    readImage(f, key.startsWith("signature:") || key === "stamp" ? 520 : 820).then((url) => setAsset(key, url)).catch((err) => toast(err.message));
+  });
+  $("#tipsOk").addEventListener("click", () => { S.tipsOk = true; persist(); $("#tips").hidden = true; });
+  $("#stage").addEventListener("click", onCanvasClick);
+  $("#stage").addEventListener("mousemove", onCanvasHover);
+  $("#stage").addEventListener("mouseleave", () => { $("#hovertag").hidden = true; $$("#scaler .lnhov").forEach((x) => x.classList.remove("lnhov")); });
+
+  $("#stage").addEventListener("dragstart", onDragStart);
+  $("#stage").addEventListener("dragover", onDragOver);
+  $("#stage").addEventListener("drop", onDrop);
+  $("#stage").addEventListener("dragend", () => { dragId = null; $$("#scaler .blk").forEach((b) => b.classList.remove("drop-before", "drop-after")); });
+  $("#cscroll").addEventListener("scroll", hideBubble, { passive: true });
+  $("#fs-body").addEventListener("scroll", hideBubble, { passive: true });
+  $("#fs-body").addEventListener("click", (e) => { const num = e.target.closest("[data-x]"); if (num) showBubble(e.clientX, e.clientY, `<b>How was ${esc(num.textContent || "this")} worked out?</b><div class="mono">${esc(num.dataset.x)}</div>`); else hideBubble(); });
+  $("#bubble").addEventListener("click", (e) => { const b = e.target.closest("[data-insert]"); if (!b) return; const nb = newBlock(b.dataset.insert); const at = +b.dataset.at; hideBubble(); mutate(`${R.BLOCKS[nb.type]} added`, () => { const ex = blocks().findIndex((z) => z.type === nb.type); if (ex >= 0) { const [old] = blocks().splice(ex, 1); old.hidden = false; blocks().splice(Math.min(at, blocks().length), 0, old); } else blocks().splice(at, 0, nb); }); });
+  $("#palInput").addEventListener("input", () => { palSel = 0; renderPalette(); });
+  $("#palInput").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); palSel = Math.min(palItems.length - 1, palSel + 1); renderPalette(); }
+    if (e.key === "ArrowUp") { e.preventDefault(); palSel = Math.max(0, palSel - 1); renderPalette(); }
+    if (e.key === "Enter") { e.preventDefault(); runPal(palSel); }
+  });
+  $("#palList").addEventListener("click", (e) => { const li = e.target.closest("[data-i]"); if (li) runPal(+li.dataset.i); });
+  document.addEventListener("keydown", (e) => {
+    const mod = e.metaKey || e.ctrlKey; const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+    if (!$("#moreMenu").hidden && e.key === "Escape") { closeMenu(); $("#moreBtn").focus(); return; }
+    if (FS.open) {
+      if (e.key === "Escape") { e.preventDefault(); closeFs(); return; }
+      if (typing) return;
+      const pack = FS.all && S.device !== "phone";
+      if (e.key === "ArrowRight" || e.key === "]") { e.preventDefault(); pack ? fsPage(1) : stepLearner(1); }
+      else if (e.key === "ArrowLeft" || e.key === "[") { e.preventDefault(); pack ? fsPage(-1) : stepLearner(-1); }
+      else if (e.key === "+" || e.key === "=") { e.preventDefault(); fsZoom(1); }
+      else if (e.key === "-" || e.key === "_") { e.preventDefault(); fsZoom(-1); }
+      else if (e.key === "0") { FS.zoom = "page"; renderFs(); }
+      else if (e.key.toLowerCase() === "p") { S.device = S.device === "phone" ? "print" : "phone"; renderFs(); }
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); $("#palette").hidden ? openPalette() : closeOverlays(); return; }
+    if (e.key === "Escape") { if (!$("#palette").hidden || !$("#modal").hidden || !$("#scrim").hidden) closeOverlays(); else if (S.sel) { S.sel = null; renderCanvas(); renderInsp(); } return; }
+    if (typing) return;
+    if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+    if (e.key === "[") stepLearner(-1);
+    if (e.key === "]") stepLearner(1);
+    if (S.sel?.type === "block") {
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); blockAction(S.sel.id, e.key === "ArrowUp" ? "up" : "down"); return; }
+      if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); blockAction(S.sel.id, "hide"); return; }
+    }
+    if (!mod && e.key.toLowerCase() === "f") { e.preventDefault(); openFs(); }
+    if (!mod && e.key.toLowerCase() === "v") setMode(S.mode === "preview" ? "edit" : "preview");
+  });
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && FS.open && FS.native) closeFs(); else if (FS.open) setTimeout(fitFs, 60); });
+  let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { fitFs(); fit(); if (S.view === "studio" && S.step === 1) drawThumbs($("#rail")); }, 80); });
+  setInterval(() => { if (S.view === "studio") { const secs = Math.round((Date.now() - S.savedAt) / 1000); $("#saved").textContent = secs < 5 ? "Saved just now" : `Saved ${secs < 60 ? secs + " s" : Math.round(secs / 60) + " min"} ago`; } }, 10000);
+
+  if (!data().students.some((s) => s.id === S.studentId)) S.studentId = data().students[0].id;
+  applyTheme();
+  renderAll();
+})();
+</script>

@@ -1,0 +1,22 @@
+/** Report Card Studio shell: pages, actions and the extension points other Studio features use. */
+export { default as StudioPage } from "./StudioPage";
+export { default as StudioShell } from "./StudioShell";
+export { default as StudioEntry, OLD_SETTINGS_HREF } from "./StudioEntry";
+export { StudioActionsContext, useStudioActions } from "./actionsContext";
+export type { StudioActions, StudioEditOptions } from "./actionsContext";
+export { StudioResultProvider, useLiveResult } from "./resultContext";
+export { useCardInputs } from "./useCardInputs";
+export { createRegistry } from "./createRegistry";
+export type { Registry } from "./createRegistry";
+export { stepRegistry, registerStep, useSteps } from "./stepRegistry";
+export type { StudioStep, StudioStepProps } from "./stepRegistry";
+export { inspectorRegistry, registerInspectorPanel, panelsFor } from "./inspectorRegistry";
+export type { InspectorPanel, InspectorPanelProps, PanelHeader, PanelTarget } from "./inspectorRegistry";
+export { canvasClickRegistry, registerCanvasClickHandler, blockToolbarRegistry, registerBlockToolbarItem } from "./canvasRegistry";
+export type { BlockToolbarItem, CanvasClickContext, CanvasClickHandler, CanvasHit, CanvasHitKind } from "./canvasRegistry";
+export { managerCardActions, managerSections, registerManagerCardAction, registerManagerSection } from "./managerRegistry";
+export type { ManagerCardAction, ManagerContext, ManagerSection } from "./managerRegistry";
+export { moveBlock, dropBlock, hideBlock, removeBlock, insertBlock, isRequiredBlock } from "./blockActions";
+export { registerDefaultSteps } from "./defaultSteps";
+export { registerDefaultPanels } from "./defaultPanels";
+export { STEP_STRINGS } from "./stepStrings";

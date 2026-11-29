@@ -4,6 +4,7 @@ import { C, F, cardArt, collect, drawWatermark, exact, logoPath, type CardArt, t
 import { NORMAL_MARGIN, drawNormalCard } from "./reportCardPdfNormal";
 import { TVET_MARGIN, drawTvetCard } from "./reportCardPdfTvet";
 import { EMPTY_LETTERHEAD, MM, hasFooter, letterheadFrame, stampLetterhead, type LetterheadOptions } from "./documentLetterhead";
+import { ImageLoader, drawPreparedCard, prepareStudioDocument, renderStudioDocumentPdf, studioPageOptions, type StudioDocPdfOptions } from "./reportCardPdf";
 
 export { exact, isIssued, logoPath, verificationUrl, type PdfOptions } from "./reportCardPdfCommon";
 
@@ -18,6 +19,9 @@ export { exact, isIssued, logoPath, verificationUrl, type PdfOptions } from "./r
  * A school with a document footer (documentLetterhead.ts) gets it under every
  * card. The card keeps its own masthead, so the letterhead's header is left
  * out; a card that filled one page still does (see drawCard).
+ *
+ * A document built from a published Studio template (it carries `studio`)
+ * is drawn by the block renderer in services/reportCardPdf instead.
  */
 
 const isTvet = (doc: ReportCardDocument) => doc.builder === "tvet" && !!doc.tvet;
@@ -54,7 +58,9 @@ export function drawCard(pdf: PDFKit.PDFDocument, doc: ReportCardDocument, art: 
   pdf.restore();
 }
 
-export async function renderReportCardPdf(doc: ReportCardDocument, opts: PdfOptions): Promise<Buffer> {
+export async function renderReportCardPdf(doc: ReportCardDocument, opts: PdfOptions | StudioDocPdfOptions): Promise<Buffer> {
+  const studio = await prepareStudioDocument(doc, opts);
+  if (studio) return renderStudioDocumentPdf(doc, studio, opts);
   const art = await cardArt(doc, opts);
   // No footer set: the card is exactly what it was.
   const lh = hasFooter(opts.letterhead) ? opts.letterhead! : null;
@@ -99,25 +105,20 @@ export function rankOrder(docs: ReportCardDocument[]): ReportCardDocument[] {
 const STATUS_LABEL: Record<string, string> = { draft: "Draft", reviewed: "Reviewed", approved: "Approved", published: "Published" };
 const COVER_ROW = 24;
 const COVER_HEAD = 22;
-const COVER_FIRST_TOP = 262; // y where the first page's ranking rows start
 const COVER_NEXT_TOP = 70;
 const COVER_BOTTOM = 52; // room for the note and the page footer
-
-/** Rows per cover page; the cover's page count decides each card's page number. */
-function coverPages(n: number, pageH: number, coverBottom = COVER_BOTTOM): number {
-  const first = Math.floor((pageH - coverBottom - COVER_FIRST_TOP - COVER_HEAD) / COVER_ROW);
-  const next = Math.floor((pageH - coverBottom - COVER_NEXT_TOP - COVER_HEAD) / COVER_ROW);
-  return n <= first ? 1 : 1 + Math.ceil((n - first) / next);
-}
 
 /**
  * Every report card of a class in one PDF: a ranking summary cover (position,
  * average, grade, competent modules, status and the page of each card), then
  * each student's card on its own page, in ranking order.
  */
-export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], meta: ClassPackMeta, opts: PdfOptions): Promise<Buffer> {
+export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], meta: ClassPackMeta, opts: PdfOptions | StudioDocPdfOptions): Promise<Buffer> {
   const docs = rankOrder(docsIn);
   const arts = await Promise.all(docs.map((d) => cardArt(d, opts)));
+  // Studio documents: images loaded once for the whole pack.
+  const loader = new ImageLoader((opts as StudioDocPdfOptions).getAssetBytes);
+  const studio = await Promise.all(docs.map((d) => prepareStudioDocument(d, opts, loader)));
   const pdf = new PDFDocument({
     size: "A4",
     margin: 30,
@@ -141,8 +142,9 @@ export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], me
     const frame: LetterheadOptions = { header: false, sideMm: M / MM };
     const reserve = hasFooter(lh) ? letterheadFrame(pdf, lh, frame).bottom : 0;
     const coverBottom = Math.max(COVER_BOTTOM, reserve + 24);
-    const nCover = coverPages(docs.length, pageH, coverBottom);
-    const pageOf = (i: number) => nCover + i + 1;
+    /** The cover's "Page" cells, filled in when every card's first page is known. */
+    const pageCells: Array<{ page: number; x: number; y: number; w: number; card: number }> = [];
+    const cardStart: number[] = [];
     const tvet = docs.some((d) => d.builder === "tvet" && d.tvet);
 
     /** The note on the page line of every page from `from` (0-based) to the current one. */
@@ -303,7 +305,8 @@ export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], me
             .fillColor(st === "published" ? "#05603A" : issued ? C.navy : C.muted)
             .text(STATUS_LABEL[st] ?? st, px, mid + 1, { width: pw, align: "center", lineBreak: false });
         } else if (c.key === "page") {
-          pdf.font(F.bold).fontSize(7.6).fillColor(C.navy).text(String(pageOf(i)), x, mid, { width: c.w, align: "center", lineBreak: false });
+          // Written once the cards are drawn: a card may take more than one page.
+          pageCells.push({ page: pageIndex(), x, y: mid, w: c.w, card: i });
         }
         x += c.w;
       }
@@ -327,15 +330,22 @@ export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], me
 
     // ── One card per page ──────────────────────────────────────────────
     docs.forEach((d, i) => {
-      pdf.addPage();
+      const prepared = studio[i];
+      pdf.addPage(prepared ? studioPageOptions(prepared.def) : undefined);
       const first = pageIndex();
+      cardStart[i] = first;
       pdf.addNamedDestination(`card-${i + 1}`);
-      drawCard(pdf, d, arts[i], reserve);
+      if (prepared) drawPreparedCard(pdf, prepared, { reserve });
+      else drawCard(pdf, d, arts[i], reserve);
       footer(
         `${meta.class_name} · ${meta.term} ${meta.academic_year} · ${d.summary.position != null ? `Position ${d.summary.position} of ${d.summary.position_of ?? docs.length}` : "Not ranked"}`,
         first,
       );
     });
+    for (const cell of pageCells) {
+      pdf.switchToPage(cell.page);
+      pdf.font(F.bold).fontSize(7.6).fillColor(C.navy).text(String(cardStart[cell.card] + 1), cell.x, cell.y, { width: cell.w, align: "center", lineBreak: false });
+    }
     stampLetterhead(pdf, lh, { ...frame, note: (page) => notes[page - 1] });
   });
 }

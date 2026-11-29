@@ -8,6 +8,8 @@ import ReportCardTemplatesPage, { validateTvetOptions } from "../pages/ReportCar
 import { DEFAULT_TVET_OPTIONS, ReportCardWorkflowApi, type ReportCardScheme } from "../services/reportCardWorkflowApi";
 
 vi.mock("react-toastify", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+// These tests cover the old page, which schools see while the Report Card Studio is off.
+vi.mock("../features/reportCardStudio/hooks/useStudioStatus", () => ({ useStudioStatus: () => ({ status: { enabled: false, can_manage: false, can_view: false }, loading: false }) }));
 // The school's weights inside each category (its own panel; not under test here).
 vi.mock("../services/reportCardApi", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../services/reportCardApi")>();

@@ -23,6 +23,7 @@
  */
 import axios from "axios";
 import type { Request } from "express";
+import { fixJpegColorSpace } from "./reportCardPdf/jpeg";
 import { getSchoolProfile, type SchoolProfile } from "./schoolProfile";
 
 // ─── Measurements (mm), the same as the client and MIS ─────────────────────
@@ -248,7 +249,12 @@ export function stampLetterhead(pdf: PDFKit.PDFDocument, lh: Letterhead, opts: L
   const range = pdf.bufferedPageRange();
   const pages = range.count;
   // Opened once, so every page points at the same image instead of carrying its own copy.
-  const open = (img: LetterheadImage | null) => (img ? (pdf as any).openImage(img.data) : null);
+  const open = (img: LetterheadImage | null) => {
+    if (!img) return null;
+    const opened = (pdf as any).openImage(img.data);
+    fixJpegColorSpace(opened, img.data); // pdfkit 0.19 embeds colour JPEGs as grey otherwise
+    return opened;
+  };
   const headerImage = opts.header === false ? null : open(lh.header);
   const footerImage = open(lh.footer);
   for (let i = 0; i < pages; i++) {

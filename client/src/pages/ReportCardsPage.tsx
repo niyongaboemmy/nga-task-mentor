@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { ArrowRight, CalendarDays, Check, ClipboardCheck, ClipboardList, Clock, Eye, FileCheck2, RefreshCw, Search, Send, Settings2, ShieldCheck, Users, LayoutTemplate } from "lucide-react";
 import PageHeader from "../components/ui/PageHeader";
@@ -11,6 +11,12 @@ import TermYearSelect from "../components/ReportCard/TermYearSelect";
 import { useTermYearSelector } from "../hooks/useTermYearSelector";
 import { STATUS_META, type ReportCardStatus } from "../services/reportCardApi";
 import { ReportCardWorkflowApi, apiMessage, type CallerCan, type CycleRow } from "../services/reportCardWorkflowApi";
+import { ClassCompletenessChip, useDataEntryFlag } from "../features/reportCardDataEntry";
+import { ClassTemplateChip, useClassTemplates } from "../features/reportCardStudio/cycle";
+import { MY_COMMENTS_STRINGS } from "./myCommentsStrings";
+
+/** The cycle id, once the cycles endpoint returns it (data entry completeness needs it). */
+const cycleIdOf = (r: CycleRow): number | null => (r.cycle as { id?: number } | null)?.id ?? null;
 
 /**
  * Report cards, class by class: every class group with this term's progress
@@ -72,6 +78,7 @@ function due(iso?: string | null): { text: string; overdue: boolean } | null {
 
 export default function ReportCardsPage() {
   const sel = useTermYearSelector();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState<CycleRow[] | null>(null);
   const [can, setCan] = useState<CallerCan | null>(null);
@@ -81,6 +88,9 @@ export default function ReportCardsPage() {
   const filter = (params.get("filter") as Filter) || "all";
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Report Card Studio: the template + version each class uses (only while the Studio is on).
+  const studioFlag = useDataEntryFlag();
+  const classTemplates = useClassTemplates((rows ?? []).map((r) => r.class_group_id), studioFlag.enabled);
 
   const load = useCallback(async () => {
     if (!sel.term || !sel.academicYear) return;
@@ -102,6 +112,23 @@ export default function ReportCardsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Reminder Hub links: /report-cards?cycle=<id>&missing=1 -> that class's "Data to complete" grid.
+  const cycleParam = Number(params.get("cycle")) || null;
+  useEffect(() => {
+    if (!cycleParam || !rows) return;
+    const row = rows.find((r) => cycleIdOf(r) === cycleParam);
+    const next = new URLSearchParams(params);
+    next.delete("cycle");
+    next.delete("missing");
+    if (!row) {
+      setParams(next, { replace: true });
+      toast.info("That report cycle is not in the selected term. Pick its term to open it.");
+      return;
+    }
+    const missing = params.get("missing") === "1" ? "&missing=1" : "";
+    navigate(`/report-cards/${row.class_group_id}?term=${encodeURIComponent(sel.term)}&year=${encodeURIComponent(sel.academicYear)}&tab=data&entry=grid${missing}`, { replace: true });
+  }, [cycleParam, rows, params, setParams, navigate, sel.term, sel.academicYear]);
 
   const shown = useMemo(() => {
     const list = (rows ?? []).filter((r) => !q.trim() || `${r.name} ${r.program_name ?? ""}`.toLowerCase().includes(q.trim().toLowerCase()));
@@ -164,6 +191,14 @@ export default function ReportCardsPage() {
             <Button variant="secondary" size="sm" onClick={() => void load()} loading={loading} aria-label="Refresh">
               <RefreshCw className="h-4 w-4" />
             </Button>
+            {studioFlag.enabled && rows?.some((r) => r.i_teach) ? (
+              <Link
+                to="/report-cards/my-comments"
+                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-1.5 text-sm font-medium text-text-primary-light hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:border-panel-line dark:text-text-primary-dark dark:hover:bg-panel-raised"
+              >
+                {MY_COMMENTS_STRINGS.link}
+              </Link>
+            ) : null}
             {can?.approve && (
               <Link
                 to="/report-cards/settings"
@@ -406,6 +441,13 @@ export default function ReportCardsPage() {
                     </dd>
                   </div>
                 </dl>
+
+                <ClassCompletenessChip cycleId={cycleIdOf(r)} onOpen={() => navigate(`${url}&tab=data`)} className="mt-3" />
+                {studioFlag.enabled ? (
+                  <div className="relative z-10 mt-2 flex min-w-0">
+                    <ClassTemplateChip value={classTemplates.map.get(r.class_group_id)} loading={classTemplates.loading} />
+                  </div>
+                ) : null}
 
                 <Link
                   to={ctaUrl}

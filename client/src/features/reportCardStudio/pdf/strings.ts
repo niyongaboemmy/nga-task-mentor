@@ -1,0 +1,22 @@
+/** User-facing strings of the Studio PDF export (one module, for later translation). */
+export const PDF_EXPORT_STRINGS = {
+  button: "Export PDF",
+  menuLabel: "Export as PDF",
+  thisCard: "This card",
+  thisCardHint: "The learner shown on the canvas",
+  wholeClass: "Whole class",
+  wholeClassHint: "One PDF with every learner's card",
+  group: "Export",
+  cmdCard: "Export this card as PDF",
+  cmdClass: "Export the whole class as PDF",
+  preparingCard: "Preparing the PDF…",
+  preparingPack: (total: number, done: number) => `Preparing ${total} cards… ${done}/${total}`,
+  preparingPackUnknown: "Preparing the class PDF…",
+  readyCard: "PDF downloaded",
+  readyPack: (n: number) => `Class PDF downloaded (${n} cards)`,
+  failed: "The PDF could not be exported",
+  cut: "The PDF stopped part way. Nothing was saved.",
+  retry: "Retry",
+  needClass: "Pick a class for the preview first: the PDF uses its real learners.",
+  busy: "A PDF is already being prepared.",
+} as const;

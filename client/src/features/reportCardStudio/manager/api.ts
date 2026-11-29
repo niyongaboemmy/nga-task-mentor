@@ -1,0 +1,277 @@
+/**
+ * Client for the manager / versions / bindings / coverage / publish
+ * endpoints, typed against the server's own responses
+ * (routes/reportCardTemplates.ts). Responses are normalised here so the UI
+ * also copes with the older client wire shape (TemplateDetail with a
+ * nested `template`). Every call throws StudioApiError.
+ */
+import axios from "../../../utils/axiosConfig";
+import type { TemplateDefinition } from "../../../vendor/report-card-engine";
+import { call } from "../api/errors";
+import type { TemplateDetail as StoreDetail, TemplateLive, TemplateSummary } from "../api/types";
+import type {
+  BindingsResult,
+  CoverageResult,
+  CycleClass,
+  DryRunBody,
+  DryRunResult,
+  ManagerTemplate,
+  PublishResult,
+  RestoreResult,
+  StudioFlags,
+  TemplateBinding,
+  ThumbSummary,
+  ValidateResult,
+  VersionDetail,
+  VersionRow,
+  WireDetail,
+  WirePreset,
+} from "./types";
+
+const BASE = "/report-card-templates";
+
+type Loose = Record<string, unknown>;
+const obj = (v: unknown): Loose => (v && typeof v === "object" ? (v as Loose) : {});
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && v.trim() && Number.isFinite(Number(v)) ? Number(v) : null);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : v instanceof Date ? v.toISOString() : null);
+const isDefinition = (v: unknown): v is TemplateDefinition => !!v && typeof v === "object" && !!(v as Loose).layout && !!(v as Loose).structure;
+const cleanEtag = (v: unknown): string | null => (typeof v === "string" && v ? v.replace(/^W\//, "").replace(/"/g, "") : null);
+const ifMatch = (etag: string | null | undefined) => (etag ? { headers: { "If-Match": etag } } : {});
+
+function bindingsOf(v: unknown): TemplateBinding[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((b) => {
+    const o = obj(b);
+    const scope = (o.scope as TemplateBinding["scope"]) || "tenant";
+    return {
+      scope,
+      scope_id: scope === "tenant" ? null : num(o.scope_id),
+      card_kind: (o.card_kind as TemplateBinding["card_kind"]) || "any",
+      label: str(o.label),
+    };
+  });
+}
+
+/** One list row or detail, in either wire shape, as the manager shows it. */
+export function toManagerTemplate(raw: unknown): ManagerTemplate {
+  const r = obj(raw);
+  // Older shape: { template: {...}, draft, live }
+  const t = r.template && typeof r.template === "object" && !("layout" in obj(r.template)) ? { ...obj(r.template), draft: r.draft, live: r.live } : r;
+  const live = obj(t.live);
+  const liveVersion = num(live.version) ?? num(t.current_version);
+  const by = t.draft_updated_by;
+  const thumbRaw = t.thumbnail;
+  const draftDef = isDefinition(t.draft) ? t.draft : null;
+  const liveDef = isDefinition(live.definition) ? live.definition : null;
+  return {
+    id: num(t.id) ?? 0,
+    name: str(t.name) ?? "",
+    preset_of: str(t.preset_of),
+    status: (t.status as ManagerTemplate["status"]) || "draft",
+    liveVersion,
+    liveVersionId: num(live.version_id) ?? num(t.current_version_id),
+    publishedAt: str(live.published_at),
+    dirty: typeof t.draft_dirty === "boolean" ? t.draft_dirty : !!t.has_unpublished_edits,
+    bindings: bindingsOf(t.bindings),
+    updatedAt: str(t.updated_at),
+    draftUpdatedAt: str(t.draft_updated_at),
+    draftUpdatedByName: str(t.draft_updated_by_name) ?? (by && typeof by === "object" ? str(obj(by).name) : null),
+    thumbnailDef: isDefinition(thumbRaw) ? thumbRaw : (draftDef ?? liveDef),
+    thumbnail: thumbRaw && !isDefinition(thumbRaw) && typeof thumbRaw === "object" ? (thumbRaw as ThumbSummary) : null,
+  };
+}
+
+/** A detail in the server's flat shape, whichever shape arrived. */
+export function toWireDetail(raw: unknown, headerEtag?: unknown): WireDetail {
+  const r = obj(raw);
+  const nested = r.template && typeof r.template === "object" ? obj(r.template) : null;
+  const t = nested ? { ...nested, draft: r.draft, live: r.live, etag: r.etag } : r;
+  const live = t.live ? obj(t.live) : null;
+  return {
+    id: num(t.id) ?? 0,
+    name: str(t.name) ?? "",
+    preset_of: str(t.preset_of),
+    status: (t.status as WireDetail["status"]) || "draft",
+    draft: isDefinition(t.draft) ? t.draft : null,
+    etag: cleanEtag(t.etag) ?? cleanEtag(headerEtag),
+    draft_updated_at: str(t.draft_updated_at),
+    draft_updated_by: num(t.draft_updated_by) ?? (t.draft_updated_by && typeof t.draft_updated_by === "object" ? num(obj(t.draft_updated_by).id) : null),
+    draft_updated_by_name: str(t.draft_updated_by_name) ?? (t.draft_updated_by && typeof t.draft_updated_by === "object" ? str(obj(t.draft_updated_by).name) : null),
+    draft_dirty: typeof t.draft_dirty === "boolean" ? t.draft_dirty : !!t.has_unpublished_edits,
+    live:
+      live && isDefinition(live.definition)
+        ? {
+            version_id: num(live.version_id) ?? 0,
+            version: num(live.version) ?? 0,
+            definition: live.definition,
+            note: str(live.note),
+            engine_version: str(live.engine_version) ?? "",
+            published_at: str(live.published_at) ?? "",
+            published_by: num(live.published_by),
+            published_by_name: str(live.published_by_name),
+          }
+        : null,
+    bindings: bindingsOf(t.bindings),
+    brand: { theme: (obj(obj(t.brand).theme) as WireDetail["brand"]["theme"]) ?? {}, etag: str(obj(t.brand).etag) },
+    assets: (obj(t.assets) as Record<string, string>) ?? {},
+    created_at: str(t.created_at),
+    updated_at: str(t.updated_at),
+    removed_bindings: r.removed_bindings ? bindingsOf(r.removed_bindings) : undefined,
+  };
+}
+
+/** The Studio store's TemplateSummary for a detail (used after publish / restore). */
+export function toStoreSummary(d: WireDetail, previous?: TemplateSummary | null): TemplateSummary {
+  return {
+    id: d.id,
+    name: d.name,
+    preset_of: d.preset_of,
+    status: d.status,
+    current_version_id: d.live?.version_id ?? null,
+    current_version: d.live?.version ?? null,
+    has_unpublished_edits: d.draft_dirty,
+    bindings: d.bindings,
+    versions_count: Math.max(previous?.versions_count ?? 0, d.live?.version ?? 0),
+    updated_at: d.updated_at ?? new Date().toISOString(),
+    draft_updated_at: d.draft_updated_at,
+    draft_updated_by: d.draft_updated_by != null ? { id: d.draft_updated_by, name: d.draft_updated_by_name ?? "" } : null,
+    thumbnail: d.draft ?? d.live?.definition ?? null,
+  };
+}
+
+export const toStoreLive = (d: WireDetail): TemplateLive | null =>
+  d.live ? { version_id: d.live.version_id, version: d.live.version, definition: d.live.definition, published_at: d.live.published_at } : null;
+
+/** The Studio store's TemplateDetail (for templateLoaded after a restore). */
+export const toStoreDetail = (d: WireDetail, previous?: TemplateSummary | null): StoreDetail | null =>
+  d.draft ? { template: toStoreSummary(d, previous), draft: d.draft, live: toStoreLive(d), etag: d.etag ?? "" } : null;
+
+function versionRow(raw: unknown): VersionRow {
+  const v = obj(raw);
+  const by = v.published_by;
+  return {
+    id: num(v.id) ?? 0,
+    version: num(v.version) ?? 0,
+    note: str(v.note),
+    engine_version: str(v.engine_version) ?? "",
+    sha256: str(v.sha256) ?? str(v.definition_sha256),
+    published_by_name: str(v.published_by_name) ?? (by && typeof by === "object" ? str(obj(by).name) : null),
+    published_at: str(v.published_at) ?? "",
+    live: !!v.live,
+  };
+}
+
+export const managerApi = {
+  flags: () => call(async () => (await axios.get<StudioFlags>(`${BASE}/flags`)).data),
+
+  list: (opts: { archived?: boolean } = {}) =>
+    call(async () => {
+      const res = await axios.get<{ templates: unknown[] }>(BASE, { params: opts.archived ? { archived: 1 } : undefined });
+      return (res.data.templates || []).map(toManagerTemplate);
+    }),
+
+  get: (id: number) =>
+    call(async () => {
+      const res = await axios.get<unknown>(`${BASE}/${id}`);
+      return toWireDetail(res.data, res.headers?.etag);
+    }),
+
+  create: (body: { from: string; name: string }) =>
+    call(async () => {
+      const res = await axios.post<unknown>(BASE, body);
+      return toWireDetail(res.data, res.headers?.etag);
+    }),
+
+  presets: () => call(async () => ((await axios.get<{ presets: WirePreset[] }>(`${BASE}/presets`)).data.presets || []).filter((p) => isDefinition(p.definition))),
+
+  versions: (id: number) => call(async () => ((await axios.get<{ versions: unknown[] }>(`${BASE}/${id}/versions`)).data.versions || []).map(versionRow)),
+
+  version: (id: number, v: number) => call(async () => (await axios.get<VersionDetail>(`${BASE}/${id}/versions/${v}`)).data),
+
+  restore: (id: number, v: number, etag: string | null) =>
+    call(async () => {
+      const res = await axios.post<unknown>(`${BASE}/${id}/versions/${v}/restore`, {}, ifMatch(etag));
+      const r = obj(res.data);
+      // Older shape: the detail itself.
+      if (!r.detail) {
+        const detail = toWireDetail(r, res.headers?.etag);
+        return { etag: detail.etag ?? "", previous: { definition: null, etag: null }, detail } satisfies RestoreResult;
+      }
+      const detail = toWireDetail(r.detail);
+      const prev = obj(r.previous);
+      return {
+        etag: cleanEtag(r.etag) ?? detail.etag ?? "",
+        previous: { definition: isDefinition(prev.definition) ? prev.definition : null, etag: cleanEtag(prev.etag) },
+        detail,
+      } satisfies RestoreResult;
+    }),
+
+  /** Put a whole definition back into the draft (Undo of a restore). */
+  saveDraft: (id: number, definition: TemplateDefinition, etag: string | null) =>
+    call(async () => {
+      const res = await axios.patch<{ etag?: string }>(`${BASE}/${id}/draft`, { definition }, ifMatch(etag));
+      return { etag: cleanEtag(res.data?.etag) ?? cleanEtag(res.headers?.etag) ?? "" };
+    }),
+
+  putBindings: (id: number, bindings: TemplateBinding[]) =>
+    call(async () => {
+      const body = { bindings: bindings.map((b) => ({ scope: b.scope, scope_id: b.scope === "tenant" ? null : b.scope_id, card_kind: b.card_kind })) };
+      const r = obj((await axios.put<unknown>(`${BASE}/${id}/bindings`, body)).data);
+      return {
+        bindings: bindingsOf(r.bindings),
+        moved: Array.isArray(r.moved) ? (r.moved as BindingsResult["moved"]) : [],
+        previous: bindingsOf(r.previous),
+      } satisfies BindingsResult;
+    }),
+
+  archive: (id: number) =>
+    call(async () => {
+      const r = obj((await axios.post<unknown>(`${BASE}/${id}/archive`)).data);
+      return toWireDetail(r.template && !r.id ? { ...obj(r.template), removed_bindings: r.removed_bindings } : r);
+    }),
+
+  unarchive: (id: number, bindings?: TemplateBinding[]) =>
+    call(async () => {
+      const body = bindings?.length ? { bindings: bindings.map((b) => ({ scope: b.scope, scope_id: b.scope_id, card_kind: b.card_kind })) } : {};
+      const r = obj((await axios.post<unknown>(`${BASE}/${id}/unarchive`, body)).data);
+      return toWireDetail(r.template && !r.id ? r.template : r);
+    }),
+
+  /** School brand kit with signed URLs for its images (thumbnails). */
+  brand: () =>
+    call(async () => {
+      const r = obj((await axios.get<unknown>(`${BASE}/brand`)).data);
+      return { theme: obj(r.theme) as WireDetail["brand"]["theme"], assets: obj(r.assets) as Record<string, string> };
+    }),
+
+  coverage: () => call(async () => (await axios.get<CoverageResult>(`${BASE}/coverage`)).data),
+
+  /** Classes of a term with their report cycle (names, programme, open cycle). */
+  cycles: (term: string, academicYear: string) =>
+    call(async () => {
+      const res = await axios.get<{ data?: { classes?: CycleClass[] } }>("/report-cycles", { params: { term, academic_year: academicYear } });
+      return res.data?.data?.classes ?? [];
+    }),
+
+  validate: (id: number, definition?: TemplateDefinition) =>
+    call(async () => (await axios.post<ValidateResult>(`${BASE}/${id}/validate`, definition ? { definition } : {})).data),
+
+  dryRun: (id: number, body: DryRunBody) => call(async () => (await axios.post<DryRunResult>(`${BASE}/${id}/dry-run`, body)).data),
+
+  publish: (id: number, note: string | null, etag: string | null) =>
+    call(async () => {
+      const res = await axios.post<unknown>(`${BASE}/${id}/publish`, note ? { note } : {}, ifMatch(etag));
+      const r = obj(res.data);
+      const detail = toWireDetail(r.detail ?? r.template ?? r, res.headers?.etag);
+      const v = r.version && typeof r.version === "object" ? obj(r.version) : null;
+      return {
+        version_id: num(r.version_id) ?? num(v?.id) ?? detail.live?.version_id ?? 0,
+        version: (v ? num(v.version) : num(r.version)) ?? detail.live?.version ?? 0,
+        unchanged: !!r.unchanged,
+        areas: Array.isArray(r.areas) ? (r.areas as string[]) : [],
+        detail,
+      } satisfies PublishResult;
+    }),
+};
+
+export type ManagerApi = typeof managerApi;
