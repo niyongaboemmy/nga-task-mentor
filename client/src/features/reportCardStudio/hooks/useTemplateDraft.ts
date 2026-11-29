@@ -101,8 +101,11 @@ export function useTemplateDraft(): TemplateDraftApi {
         retry.current[c] = setTimeout(() => void save(c), RETRY_DELAYS_MS[n - 1]);
         return;
       }
-      // Out of retries: keep the change on this device and wait for the network.
-      dispatch(A.saveOffline({ channel: c }));
+      // Out of retries: keep the change on this device. Only a browser that is really offline is
+      // "Offline" (and syncs on the "online" event); online, the server could not be reached, so say
+      // that and leave Retry (a later edit saves again too).
+      if (browserOffline) dispatch(A.saveOffline({ channel: c }));
+      else dispatch(A.saveFailed({ channel: c, error: err.message }));
       const doc = get().doc;
       if (doc && st.templateId != null)
         await offlineQueue.put({
@@ -115,7 +118,7 @@ export function useTemplateDraft(): TemplateDraftApi {
           theme: c === "brand" ? doc.brand : undefined,
           at: new Date().toISOString(),
         });
-      notify.sticky(T.save.offline, { id: OFFLINE_TOAST, actionLabel: T.save.retryNow, onAction: () => retryAll() });
+      notify.sticky(browserOffline ? T.save.offline : T.save.unreachable, { id: OFFLINE_TOAST, actionLabel: T.save.retryNow, onAction: () => retryAll() });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dispatch, get],

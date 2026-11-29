@@ -52,6 +52,7 @@ export const STUDIO_STRINGS = {
     savedAgo: (s: string) => `Saved · ${s} ago`,
     retrying: "Not saved, retrying",
     offline: "Offline: changes kept on this device",
+    unreachable: "Can't reach the server. Your changes are kept on this device.",
     error: "Not saved",
     conflict: "Someone else saved",
     readOnly: "Read only",

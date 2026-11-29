@@ -128,7 +128,11 @@ describe("useTemplateDraft debounce and If-Match", () => {
 });
 
 describe("useTemplateDraft retries and offline", () => {
-  it("retries after 2, 5 and 15 s, then keeps the change on this device", async () => {
+  // navigator.onLine as the browser reports it (jsdom says online by default).
+  const setOnline = (on: boolean) => Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => on });
+  afterEach(() => setOnline(true));
+
+  it("retries after 2, 5 and 15 s, then keeps the change on this device and says the server can't be reached", async () => {
     api.saveDraft.mockRejectedValue(network());
     const { store } = setup();
     rename(store, "Offline edit");
@@ -147,14 +151,29 @@ describe("useTemplateDraft retries and offline", () => {
     await advance(RETRY_DELAYS_MS[2] + 10);
     expect(api.saveDraft).toHaveBeenCalledTimes(4);
 
-    expect(store.getState().studio.save.status).toBe("offline");
+    // The browser is online, so this is not "Offline": the server could not be reached (e.g. a CORS
+    // preflight refused). The change is still kept on this device, and Retry is offered.
+    expect(store.getState().studio.save.status).toBe("error");
     expect(queue.put).toHaveBeenCalledWith(
       expect.objectContaining({ key: "pending.t7", templateId: 7, channel: "draft", name: "Offline edit", etag: "etag-1" }),
     );
-    expect(toasts.sticky).toHaveBeenCalledWith(T.save.offline, expect.objectContaining({ actionLabel: T.save.retryNow }));
-    // no more automatic attempts while offline
+    expect(toasts.sticky).toHaveBeenCalledWith(T.save.unreachable, expect.objectContaining({ actionLabel: T.save.retryNow }));
+    expect(toasts.sticky).not.toHaveBeenCalledWith(T.save.offline, expect.anything());
+    // no more automatic attempts until the user retries or edits again
     await advance(60_000);
     expect(api.saveDraft).toHaveBeenCalledTimes(4);
+  });
+
+  it("a browser that is really offline keeps the change at once and says Offline", async () => {
+    setOnline(false);
+    api.saveDraft.mockRejectedValue(network());
+    const { store } = setup();
+    rename(store, "Kept offline");
+    await advance(AUTOSAVE_DEBOUNCE_MS + 10);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    expect(store.getState().studio.save.status).toBe("offline");
+    expect(queue.put).toHaveBeenCalledWith(expect.objectContaining({ key: "pending.t7", name: "Kept offline" }));
+    expect(toasts.sticky).toHaveBeenCalledWith(T.save.offline, expect.objectContaining({ actionLabel: T.save.retryNow }));
   });
 
   it("edits while retrying do not reset the backoff", async () => {
@@ -171,12 +190,13 @@ describe("useTemplateDraft retries and offline", () => {
   });
 
   it("back online: syncs what was kept, clears the queue and says so", async () => {
+    setOnline(false);
     api.saveDraft.mockRejectedValue(network());
     const { store } = setup();
     rename(store, "Kept");
     await advance(AUTOSAVE_DEBOUNCE_MS + 10);
-    for (const d of RETRY_DELAYS_MS) await advance(d + 10);
     expect(store.getState().studio.save.status).toBe("offline");
+    setOnline(true);
 
     api.saveDraft.mockReset();
     api.saveDraft.mockResolvedValue({ etag: "etag-9", draft_updated_at: "2026-11-29T08:10:00Z" });
