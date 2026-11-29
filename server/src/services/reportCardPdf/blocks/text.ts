@@ -103,8 +103,8 @@ export function boxed(ctx: Ctx, inner: (x: number, w: number) => Laid, padYPx: n
 export const within = (ctx: Ctx, x: number, width: number): Ctx => ({ ...ctx, x, width });
 
 export function qualification(_b: Block, ctx: Ctx): Laid | null {
-  const q = ctx.data.qualification;
-  if (!q) return note(ctx, S.noQualification);
+  // PDFs are real cards: no editor hint, the box prints with empty values when nothing is known.
+  const q = ctx.data.qualification ?? {};
   const pairs: Array<[string, string]> = [
     [S.qualificationTitle, q.title || ""],
     [S.trade, q.trade || ""],

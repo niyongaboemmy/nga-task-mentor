@@ -6,6 +6,7 @@ import { compute, type CohortData, type CohortStudent, type CohortSubject, type 
 import { engineV2Mode, normalStored, overlay, schemeGroupLabel, tvetStored, type EngineAdapterContext, type EngineCohortMember } from "../reportCardEngineAdapter";
 import { currentTenantOrNull } from "../../vendor/nga-tenancy";
 import type { ReportCardDocument } from "../reportCardDocument";
+import { qualificationOf } from "../reportCardDocument";
 import { sliceResultForStudent } from "../reportCardPdf/document";
 import type { SchoolDetails, StudioDocPayload } from "../reportCardPdf/types";
 import { getSchoolProfile } from "../schoolProfile";
@@ -107,6 +108,38 @@ function subjectsOf(def: TemplateDefinition, docs: Doc[], memberSubjectIds: Set<
     subjects.push({ code, name: s?.name ?? code, group: groupKey(def, s?.group ?? null, s?.category), teacher: s?.teacher ?? undefined, weight: s?.weight ?? undefined });
   }
   return { subjects, codeOf };
+}
+
+/**
+ * The qualification box of a class (TVET header): the legacy document's own block when it has one
+ * (TVET schools; school overrides already applied), else the same rule the legacy builder uses
+ * (qualificationOf: grade RQF level, "Year n" or "Level n" in the class name, "Level <n>" title)
+ * completed from the school profile. Without it the card printed the editor hint
+ * "This class has no qualification details".
+ */
+async function qualificationFor(doc: Doc, req: Request | null): Promise<CohortData["qualification"]> {
+  const legacy = (doc as { qualification?: { rqf_level: string | null; trade: string | null; title: string | null; sector: string | null } }).qualification ?? null;
+  let base = legacy;
+  type QualProfile = { trade?: string | null; qualification_title?: string | null; sector?: string | null };
+  let profile: QualProfile | null = null;
+  if (!base || !base.title || !base.trade || !base.sector) {
+    try {
+      profile = ((await getSchoolProfile(req)).profile as QualProfile | null | undefined) ?? null;
+    } catch {
+      profile = null;
+    }
+  }
+  if (!base) {
+    const subjects = (doc.groups ?? []).flatMap((g) => g.subjects ?? []);
+    base = qualificationOf(subjects, doc.student.program_name ?? profile?.trade ?? null, doc.student.class_name, doc.student.grade_name, null);
+  }
+  const q = {
+    title: base.title || profile?.qualification_title || undefined,
+    trade: base.trade || profile?.trade || undefined,
+    rqf: base.rqf_level || undefined,
+    sector: base.sector || profile?.sector || undefined,
+  };
+  return q.title || q.trade || q.rqf || q.sector ? q : undefined;
 }
 
 async function schoolDetails(req: Request | null): Promise<SchoolDetails | null> {
@@ -294,6 +327,7 @@ export async function attachStudioPayloads(req: Request | null, docs: Map<number
         class_name: firstDoc.student.class_name ?? undefined,
         year: firstDoc.card.academic_year,
         program: firstDoc.student.program_name ?? undefined,
+        qualification: await qualificationFor(firstDoc, req),
       };
       const R = compute(def, data, annual ? { kind: "annual" } : { kind: "termly", term: current });
       const groupOfCode = new Map(subjects.map((x) => [x.code, x.group]));

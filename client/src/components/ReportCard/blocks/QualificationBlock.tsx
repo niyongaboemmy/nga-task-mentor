@@ -4,8 +4,9 @@ import { CARD_STRINGS as S } from "./strings";
 
 /** TVET qualification box (title, trade, RQF level, sector). */
 export default function QualificationBlock({ ctx }: BlockRendererProps) {
-  const q = ctx.data.qualification;
-  if (!q) return <div className="note">{S.noQualification}</div>;
+  // The hint is for the Studio editor; a real card keeps the box (labels, empty values).
+  if (!ctx.data.qualification && ctx.editing) return <div className="note">{S.noQualification}</div>;
+  const q = ctx.data.qualification ?? {};
   return (
     <div data-lines="box" className={`qual${lineClass(ctx.selection, "box")}`}>
       <div>
