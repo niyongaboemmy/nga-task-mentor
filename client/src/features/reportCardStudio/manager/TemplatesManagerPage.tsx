@@ -11,7 +11,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Plus, Settings2 } from "lucide-react";
+import { ArrowLeft, Plus, Settings2 } from "lucide-react";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { useTheme } from "../../../contexts/ThemeContext";
 import { toStudioError } from "../api/errors";
@@ -160,6 +160,9 @@ export default function TemplatesManagerPage({ canManage: canManageProp, oldSett
         <div className="grid gap-4" aria-busy={loading}>
           <header className="rcs-row items-end justify-between gap-3">
             <div className="grid gap-1">
+              <Link to="/report-cards" className="rcs-btn sm ghost mb-1 w-fit no-underline" aria-label={M.backToReportCards}>
+                <ArrowLeft size={15} aria-hidden="true" /> {M.reportCards}
+              </Link>
               <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">{M.eyebrow}</span>
               <h1 className="flex items-center gap-2 text-xl font-semibold">
                 {M.title} <InfoTip term="draft_live" />

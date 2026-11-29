@@ -7,6 +7,7 @@ export const STUDIO_STRINGS = {
   studioName: "Report Card Studio",
   design: "Design",
   templates: "Templates",
+  backToTemplates: "Back to templates",
   oldSettings: "Old settings",
   templateName: "Template name",
   status: {

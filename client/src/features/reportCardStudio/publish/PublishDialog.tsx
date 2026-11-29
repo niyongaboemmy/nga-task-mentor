@@ -32,7 +32,6 @@ import { useStudioPublishing } from "./useStudioPublishing";
 import { PUBLISH_STRINGS as P } from "./strings";
 
 export const NOTE_MAX = 240;
-const CLOSE_AFTER_MS = 1100;
 
 type Phase = "saving" | "checking" | "ready" | "publishing" | "done";
 
@@ -139,7 +138,6 @@ export default function PublishDialog({ onClose, autoDryRun = true }: PublishDia
       setPublished({ version: res.version });
       setPhase("done");
       notify.success(P.published(res.version));
-      setTimeout(finish, CLOSE_AFTER_MS);
     } catch (e) {
       const err = toStudioError(e);
       setPhase("ready");
@@ -197,6 +195,7 @@ export default function PublishDialog({ onClose, autoDryRun = true }: PublishDia
           <p className="text-sm font-semibold" role="status">
             {P.published(published?.version ?? next)}
           </p>
+          <p className="rcs-hint max-w-[42ch] text-center">{P.publishedNext}</p>
         </FadeIn>
       ) : (
         <>
@@ -329,9 +328,21 @@ export default function PublishDialog({ onClose, autoDryRun = true }: PublishDia
 
       <div className="rcs-row justify-end">
         {phase === "done" ? (
-          <Btn variant="pri" onClick={finish}>
-            {P.close}
-          </Btn>
+          <>
+            <Btn variant="ghost" onClick={finish}>
+              {P.keepEditing}
+            </Btn>
+            <Btn
+              variant="pri"
+              onClick={() => {
+                finish();
+                actions.goTemplates();
+              }}
+              autoFocus
+            >
+              {P.backToTemplates}
+            </Btn>
+          </>
         ) : (
           <>
             <Btn variant="ghost" onClick={onClose} disabled={phase === "publishing"}>

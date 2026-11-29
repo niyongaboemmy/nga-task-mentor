@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, Menu, MoreHorizontal, Monitor, Moon, Redo2, SlidersHorizontal, Sun, Undo2 } from "lucide-react";
+import { Check, Menu, MoreHorizontal, Monitor, Moon, Redo2, SlidersHorizontal, Sun, Undo2, ArrowLeft } from "lucide-react";
 import { shallowEqual } from "react-redux";
 import Tooltip from "../../../components/ui/Tooltip";
 import { useStudio } from "../store/hooks";
@@ -10,7 +10,7 @@ import { useStudioActions } from "./actionsContext";
 import { useSteps } from "./stepRegistry";
 import { useLiveResult } from "./resultContext";
 import InfoTip from "../ui/InfoTip";
-import { Btn, IconButton, Kbd, Pill, Seg } from "../ui/controls";
+import { Btn, IconButton, Kbd, Pill } from "../ui/controls";
 import { PdfExportButton } from "../pdf";
 import { STUDIO_STRINGS as T } from "../ui/strings";
 
@@ -142,9 +142,12 @@ export default function TopBar({ themePref, onCycleTheme, onOpenMenu, menuOpen }
           <span>{schoolName || T.product}</span>
         </div>
       </div>
-      <span className="rcs-hide-narrow">
-        <Seg label={T.studioName} value="design" options={[{ value: "design", label: T.design }, { value: "templates", label: T.templates }]} onChange={(v) => v === "templates" && actions.goTemplates()} />
-      </span>
+      <Tooltip label={T.backToTemplates} side="bottom">
+        <button type="button" className="rcs-btn sm rcs-back" aria-label={T.backToTemplates} onClick={actions.goTemplates}>
+          <ArrowLeft size={15} aria-hidden="true" />
+          <span className="rcs-back-lbl">{T.templates}</span>
+        </button>
+      </Tooltip>
       <div className="rcs-name">
         <NameField />
         <span className="rcs-hide-narrow inline-flex items-center gap-1">
