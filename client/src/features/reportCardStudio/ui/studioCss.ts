@@ -115,11 +115,29 @@ export const STUDIO_CSS = `
 .rcs-kv dd { margin:0; font-variant-numeric:tabular-nums; }
 .rcs-explain { font-family:var(--f-mono); font-size:12px; background:var(--sunk); border-radius:12px; padding:10px 12px; overflow-wrap:anywhere; line-height:1.6; }
 .rcs-tiles { display:grid; gap:8px; grid-template-columns:repeat(3,minmax(0,1fr)); }
-.rcs-tile { border:1px solid var(--line); background:var(--raised); color:var(--fg); border-radius:999px; padding:10px 14px; text-align:center; justify-items:center; cursor:pointer; display:grid; gap:4px; align-content:start; min-width:0; font:inherit; }
-/* A tile that carries a card thumbnail is a picture card, not a pill: the thumbnail fills the width and the corners follow it
-   (documented exemption to the rounded-full button rule, like the manager's "New card" tile). */
-.rcs-tile:has(.rcs6-thumb) { border-radius:18px; padding:8px; justify-items:stretch; }
+/* Selection tiles are cards, not pills: a pill shape clips multi-line text into a circle. Action buttons stay rounded-full. */
+.rcs-tile { border:1px solid var(--line); background:var(--raised); color:var(--fg); border-radius:14px; padding:10px 12px; text-align:left; justify-items:stretch; cursor:pointer; display:grid; gap:4px; align-content:start; min-width:0; font:inherit; transition:border-color .15s, background .15s; }
+.rcs-tile:has(.rcs6-thumb) { border-radius:18px; padding:8px; }
+.rcs-tile:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .rcs-tile:hover { border-color:var(--line-2); }
+/* New card: the three starting cards (live preview on a soft sheet, title, hint, tags, ✓ when selected). */
+.rcs-starts { display:grid; gap:12px; grid-template-columns:repeat(3,minmax(0,1fr)); }
+@media (max-width:640px) { .rcs-starts { grid-template-columns:minmax(0,1fr); } }
+.rcs-start { position:relative; display:flex; flex-direction:column; min-width:0; padding:0; text-align:left; font:inherit; color:var(--fg); background:var(--raised); border:1px solid var(--line); border-radius:18px; overflow:hidden; cursor:pointer; transition:border-color .15s, background .15s, transform .15s; }
+.rcs-start:hover { border-color:var(--line-2); transform:translateY(-2px); }
+.rcs-start:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.rcs-start[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-softer); }
+.rcs-start:disabled { opacity:.6; cursor:default; transform:none; }
+.rcs-start-preview { position:relative; display:block; height:150px; padding:14px 16px 0; background:var(--sunk); border-bottom:1px solid var(--line); overflow:hidden; }
+.rcs-start-preview .rcs-thumb { height:100%; border:1px solid var(--line); border-bottom:0; border-radius:10px 10px 0 0; }
+.rcs-start-check { position:absolute; top:10px; right:10px; width:24px; height:24px; border-radius:999px; background:var(--accent); color:#fff; display:grid; place-items:center; }
+.rcs-start-body { display:grid; gap:6px; padding:12px 14px 14px; }
+.rcs-start-title { font-size:14px; font-weight:600; line-height:1.3; }
+.rcs-start-hint { font-size:12px; line-height:1.45; color:var(--muted); display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.rcs-start-tags { display:flex; flex-wrap:wrap; gap:4px; }
+.rcs-start-tags > span { font-size:11px; line-height:1; padding:4px 8px; border-radius:999px; border:1px solid var(--line); background:var(--sunk); color:var(--muted); }
+.rcs-start[aria-pressed="true"] .rcs-start-tags > span { border-color:transparent; background:var(--accent-soft); color:var(--accent-text); }
+@media (prefers-reduced-motion: reduce) { .rcs-start, .rcs-tile { transition:none; } .rcs-start:hover { transform:none; } }
 .rcs-tile[aria-pressed="true"] { border-color:var(--accent); background:var(--accent-softer); }
 .rcs-tile b { font-size:13px; }
 .rcs-tile span { font-size:11.5px; color:var(--muted); }

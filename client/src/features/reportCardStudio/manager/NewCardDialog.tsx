@@ -4,7 +4,7 @@
  * it (V20: 3-120 characters, unique). Opens the new card at step 1.
  */
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Check, Loader2 } from "lucide-react";
 import { PRESET_KEYS, presetDefinition } from "../../../vendor/report-card-engine";
 import type { TemplateDefinition } from "../../../vendor/report-card-engine";
 import { toStudioError } from "../api/errors";
@@ -23,11 +23,20 @@ interface StartOption {
   from: string;
   title: string;
   hint: string;
+  tags: string[];
   def: TemplateDefinition | null;
 }
 
-const builtIn = (): StartOption[] =>
-  PRESET_KEYS.map((k) => ({ from: `preset:${k}`, title: M.newDialog.presetNames[k] ?? k, hint: M.newDialog.presetHints[k] ?? "", def: presetDefinition(k) }));
+/** The engine's own preset when the server sends none (or an older server without definitions). */
+const presetDef = (key: string): TemplateDefinition | null => ((PRESET_KEYS as readonly string[]).includes(key) ? presetDefinition(key as (typeof PRESET_KEYS)[number]) : null);
+const option = (key: string, from: string, name: string, def: TemplateDefinition | null): StartOption => ({
+  from,
+  title: M.newDialog.presetNames[key] ?? name,
+  hint: M.newDialog.presetHints[key] ?? "",
+  tags: M.newDialog.presetTags[key] ?? [],
+  def: def ?? presetDef(key),
+});
+const builtIn = (): StartOption[] => PRESET_KEYS.map((k) => option(k, `preset:${k}`, k, null));
 
 export default function NewCardDialog({ templates, onClose, onCreated }: { templates: ManagerTemplate[]; onClose: () => void; onCreated: (d: WireDetail) => void }) {
   const [presets, setPresets] = useState<StartOption[] | null>(null);
@@ -43,7 +52,7 @@ export default function NewCardDialog({ templates, onClose, onCreated }: { templ
       .presets()
       .then((list) => {
         if (!live) return;
-        setPresets(list.length ? list.map((p) => ({ from: p.from || `preset:${p.key}`, title: M.newDialog.presetNames[p.key] ?? p.name, hint: M.newDialog.presetHints[p.key] ?? "", def: p.definition })) : builtIn());
+        setPresets(list.length ? list.map((p) => option(p.key, p.from || `preset:${p.key}`, p.name, p.definition)) : builtIn());
       })
       .catch(() => {
         if (!live) return;
@@ -77,21 +86,39 @@ export default function NewCardDialog({ templates, onClose, onCreated }: { templ
     }
   };
 
-  const tile = (o: StartOption) => (
-    <button key={o.from} type="button" className="rcs-tile !p-0 overflow-hidden text-left" aria-pressed={from === o.from} onClick={() => setFrom(o.from)} disabled={busy}>
-      {o.def ? <TemplateThumb id={0} def={o.def} stamp={null} className="!h-[110px]" /> : null}
-      <span className="grid gap-0.5 p-2.5">
-        <b>{o.title}</b>
-        {o.hint ? <span>{o.hint}</span> : null}
-      </span>
-    </button>
-  );
+  const tile = (o: StartOption) => {
+    const on = from === o.from;
+    return (
+      <button key={o.from} type="button" className="rcs-start" aria-pressed={on} onClick={() => setFrom(o.from)} disabled={busy}>
+        <span className="rcs-start-preview">
+          {o.def ? <TemplateThumb id={0} def={o.def} stamp={null} /> : null}
+          {on ? (
+            <span className="rcs-start-check" aria-hidden="true">
+              <Check size={14} strokeWidth={3} />
+            </span>
+          ) : null}
+        </span>
+        <span className="rcs-start-body">
+          <span className="rcs-start-title">{o.title}</span>
+          {o.hint ? <span className="rcs-start-hint">{o.hint}</span> : null}
+          {o.tags.length ? (
+            <span className="rcs-start-tags">
+              {o.tags.map((t) => (
+                <span key={t}>{t}</span>
+              ))}
+            </span>
+          ) : null}
+          {on ? <span className="sr-only">{M.newDialog.selected}</span> : null}
+        </span>
+      </button>
+    );
+  };
 
   return (
     <StudioDialog label={M.newDialog.title} onClose={busy ? () => undefined : onClose} wide>
       <h2>{M.newDialog.title}</h2>
       <div aria-busy={!presets}>
-        {presets ? <div className="rcs-tiles">{presets.map((p) => tile(p))}</div> : showSkeleton ? <RowsSkeleton rows={3} /> : <div style={{ minHeight: 132 }} />}
+        {presets ? <div className="rcs-starts">{presets.map((p) => tile(p))}</div> : showSkeleton ? <RowsSkeleton rows={3} /> : <div style={{ minHeight: 248 }} />}
         <span className="sr-only" role="status" aria-live="polite">
           {presets ? "" : M.newDialog.loading}
         </span>

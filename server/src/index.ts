@@ -166,7 +166,15 @@ const appCors = cors({
     // Safe Exam Browser adds these to every request (lockdown_browser).
     "X-SafeExamBrowser-ConfigKeyHash",
     "X-SafeExamBrowser-RequestHash",
+    // Report Card Studio saves drafts and the brand kit with If-Match (optimistic concurrency).
+    // Without it here the preflight fails, the PATCH never leaves the browser, and the Studio
+    // reported every save as "Offline" although the user was online.
+    "If-Match",
+    "If-None-Match",
   ],
+  // Response headers the browser hides from scripts unless exposed: the Studio reads the template
+  // ETag after a save and the card count of a class-pack PDF.
+  exposedHeaders: ["ETag", "X-Card-Count", "Content-Disposition"],
 });
 
 // Project previews (GET /api/tmcode/preview/:token/*) run in a sandboxed

@@ -69,6 +69,12 @@ export const MANAGER_STRINGS = {
       tvet: "FA, CA and IA with Competent / Not Yet Competent",
       cambridge: "Three terms and the year, A* to U",
     } as Record<string, string>,
+    presetTags: {
+      normal: ["Termly", "Letters A to F", "Positions"],
+      tvet: ["Modules", "C / NYC", "Out of weight"],
+      cambridge: ["Annual", "A* to U", "Comments"],
+    } as Record<string, string[]>,
+    selected: "Selected",
     copyFrom: "Or copy one of your cards",
     nameLabel: "Name",
     defaultName: "New report card",
