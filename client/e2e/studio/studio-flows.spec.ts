@@ -387,3 +387,63 @@ test.describe("Viewer (REPORT_CARDS_APPROVE only)", () => {
     await expect(toasts(page).filter({ hasText: /read.only|can't|cannot/i })).toHaveCount(0);
   });
 });
+
+test.describe("Starting cards", () => {
+  async function openNewCard(page: import("@playwright/test").Page) {
+    await page.goto("/taskmentor/report-cards/templates");
+    await expect(page.getByRole("heading", { name: "Hillside termly card" })).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: /New card/ }).first().click();
+    const dlg = page.getByRole("dialog");
+    await expect(dlg.getByRole("heading", { name: "Choose a starting card" })).toBeVisible();
+    await expect(dlg.getByText("Level 4 module card")).toBeVisible();
+    return dlg;
+  }
+  const createBody = (mock: { calls: Array<{ method: string; path: string; body: unknown }> }) =>
+    mock.calls.find((c) => c.method === "POST" && c.path === "/report-card-templates")?.body as { from?: string } | undefined;
+
+  test("lists every school card, the shared library and blank; a blank card sends from blank", async ({ page }) => {
+    const mock = await mockStudio(page);
+    const dlg = await openNewCard(page);
+    for (const t of defaultTemplates()) await expect(dlg.getByText(t.name, { exact: true })).toBeVisible();
+    await expect(dlg.getByText("Shared by Lakeview College")).toBeVisible();
+    await dlg.getByRole("button", { name: /Blank/i }).first().click();
+    await dlg.getByRole("button", { name: /^Create/ }).click();
+    await expect(page).toHaveURL(/\/report-cards\/templates\/\d+$/, { timeout: 20_000 });
+    expect(createBody(mock)?.from).toBe("blank");
+  });
+
+  test("a library card with an example: uploads the reference, and the example sits above the view bar", async ({ page }) => {
+    const mock = await mockStudio(page);
+    await page.goto("/taskmentor/report-cards/templates/13");
+    await expect(card(page)).toBeVisible({ timeout: 30_000 });
+    const example = await card(page).screenshot();
+    const dlg = await openNewCard(page);
+    await dlg.getByRole("button", { name: /Level 4 module card/ }).first().click();
+    await dlg.locator('input[type="file"]').setInputFiles({ name: "current-card.png", mimeType: "image/png", buffer: example });
+    await dlg.getByRole("button", { name: /^Create/ }).click();
+    await expect(card(page)).toBeVisible({ timeout: 20_000 });
+    expect(createBody(mock)?.from).toBe("library:1");
+    await expect.poll(() => mock.calls.some((c) => c.method === "POST" && /\/reference$/.test(c.path))).toBe(true);
+    await dismissHints(page);
+    const cmp = page.getByRole("button", { name: /Hide the example|Show the example next to the card/ }).first();
+    if ((await cmp.getAttribute("aria-pressed")) !== "true") await cmp.click();
+    await expect(page.locator(".rcs6-ref")).toBeVisible();
+    const panel = (await page.locator(".rcs6-ref").boundingBox())!;
+    const bar = (await page.locator(".rcs-vtool").boundingBox())!;
+    expect(panel.y + panel.height).toBeLessThanOrEqual(bar.y);
+  });
+
+  test("AI suggestions from the stored example apply the ticked changes", async ({ page }) => {
+    const mock = await mockStudio(page);
+    mock.templates.get(11)!.reference = { asset_id: 950, url: "http://localhost:5001/api/report-card-templates/assets/950?sig=x", mime: "image/png", name: "current-card.png" };
+    await page.goto("/taskmentor/report-cards/templates/11");
+    await expect(card(page)).toBeVisible({ timeout: 30_000 });
+    await dismissHints(page);
+    const btn = page.getByRole("button", { name: /Suggest settings/ });
+    expect((await btn.boundingBox())!.height).toBeLessThan(80);
+    await btn.click();
+    await expect(page.getByText("Use a dark blue accent")).toBeVisible();
+    await page.getByRole("button", { name: /^Apply/ }).click();
+    await expect(toasts(page).first()).toBeVisible();
+  });
+});

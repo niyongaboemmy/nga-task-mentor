@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from "react";
-import { AlertTriangle, ChevronLeft, ChevronRight, Maximize2, Minus, Plus } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Columns2, Maximize2, Minus, Plus } from "lucide-react";
 import { TopProgressBar } from "../../../components/ui/Skeleton";
 import { useStudio } from "../store/hooks";
 import type { CardKey } from "../store/studioSlice";
@@ -10,6 +10,9 @@ import CardCanvas from "./CardCanvas";
 import InfoTip from "../ui/InfoTip";
 import { Btn, Seg } from "../ui/controls";
 import { STUDIO_STRINGS as T } from "../ui/strings";
+import { notify } from "../ui/notify";
+import { studioSession, useStudioSession } from "../canvas/session";
+import { REFERENCE_STRINGS as R } from "../reference/strings";
 
 const TIPS_KEY = "rcstudio.tipsOk";
 const DEFAULT_TERMS = [1, 2, 3];
@@ -96,6 +99,36 @@ function CanvasBar() {
   );
 }
 
+/** Show / hide the reference example beside the card (only when the template has one). */
+function CompareToggle() {
+  const has = useStudioSession((s) => s.reference != null);
+  const compare = useStudioSession((s) => s.compare);
+  if (!has) return null;
+  const label = compare ? R.compareOn : R.compareOff;
+  return (
+    <>
+      <span className="rcs-vsep" />
+      <button
+        type="button"
+        className="rcs-zb"
+        style={{ display: "inline-flex", alignItems: "center" }}
+        aria-pressed={compare}
+        aria-label={label}
+        title={label}
+        onClick={() => {
+          studioSession.setCompare(!compare);
+          notify.info(compare ? R.hidden : R.shown, { id: "rcs-ref-compare" });
+        }}
+      >
+        <Columns2 size={14} aria-hidden="true" />
+        <span className="rcs-hide-narrow" style={{ marginLeft: 4 }}>
+          {R.compare}
+        </span>
+      </button>
+    </>
+  );
+}
+
 function ViewBar() {
   const actions = useStudioActions();
   const mode = useStudio((s) => s.view.mode);
@@ -145,6 +178,7 @@ function ViewBar() {
           </div>
         </>
       ) : null}
+      <CompareToggle />
       <span className="rcs-vsep" />
       <button type="button" className="rcs-zb" aria-label={T.canvas.fullScreen} title={T.canvas.fullScreenHint} onClick={() => actions.openFullScreen(false)}>
         <Maximize2 size={14} aria-hidden="true" />

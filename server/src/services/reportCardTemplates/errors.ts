@@ -37,6 +37,8 @@ export type StudioErrorCode =
   | "NOT_REQUIRED"
   | "AI_DISABLED"
   | "AI_UNAVAILABLE"
+  | "AI_NEEDS_IMAGE"
+  | "NOT_PUBLISHED"
   | "RATE_LIMITED"
   | "INTERNAL";
 

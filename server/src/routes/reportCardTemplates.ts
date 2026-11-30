@@ -58,6 +58,10 @@ import { ASSET_KIND_LABEL, NOTIFY_MESSAGES, STUDIO_MESSAGES } from "../services/
 import { actorName } from "../utils/reportCardAccess";
 import { cardSchool } from "../services/reportCardTemplates/school";
 import { OnboardingSchema, getOnboarding, saveOnboarding } from "../services/reportCardTemplates/onboarding";
+import { canManageLibrary, deleteLibraryItem, listLibrary, publishToLibrary, updateLibraryItem } from "../services/reportCardTemplates/library";
+import { MAX_REFERENCE_BYTES, deleteReference, uploadReference } from "../services/reportCardTemplates/reference";
+import { aiSuggestAvailable, suggestFromReference } from "../services/reportCardTemplates/referenceSuggest";
+import { REFERENCE_MESSAGES } from "../services/reportCardTemplates/strings";
 
 /**
  * Report Card Studio API: /api/report-card-templates (plan §6).
@@ -67,8 +71,11 @@ import { OnboardingSchema, getOnboarding, saveOnboarding } from "../services/rep
  *   GET    /flags                         studio on/off, engine mode, what the caller may do
  *   PUT    /flags                         turn the Studio on/off (MANAGE)
  *   GET    /                              templates (?archived=1 includes archived)
- *   POST   /                              create { from: "preset:<key>" | "template:<id>", name }
+ *   POST   /                              create { from: "preset:<key>" | "template:<id>" | "library:<id>" | "blank", name }
  *   GET    /presets                       built-in presets
+ *   GET    /library                       shared starting cards (primary school's database) + can_manage
+ *   POST   /library                       { template_id, name?, description?, tags? } copy a live version in (library managers)
+ *   PATCH  /library/:id | DELETE /library/:id   edit | soft delete (library managers)
  *   GET    /coverage                      class groups x the template each resolves to
  *   GET    /resolve                       ?student_id&term&year | ?class_group_id [&card_kind]
  *   GET    /class-templates               ?class_group_ids=1,2,3: the template + version each class's term and year cards use (staff)
@@ -87,6 +94,8 @@ import { OnboardingSchema, getOnboarding, saveOnboarding } from "../services/rep
  *   GET    /:id/versions | GET /:id/versions/:v | POST /:id/versions/:v/restore
  *   PUT    /:id/bindings                  { bindings: [{ scope, scope_id, card_kind }] }
  *   POST   /:id/archive | POST /:id/unarchive { bindings? }
+ *   POST   /:id/reference | DELETE /:id/reference   reference example (multipart: file; PNG/JPEG/WebP/PDF <= 10 MB)
+ *   POST   /:id/reference/suggest         AI reads the reference example: { suggestion: { preset, orientation, changes, notes? } }
  *   GET    /:id/sample                    ?class_group_id&term&year (term: name or number)
  *   POST   /:id/pdf                       { scope: card|class, class_group_id?, term?, year?, view?, definition?, student_id? }
  *                                         preview PDF; class packs stream with X-Card-Count
@@ -119,8 +128,10 @@ const uploadLimiter = limited(60 * 60 * 1000, 20, userKey);
 const dryRunLimiter = limited(60 * 60 * 1000, 30, userKey);
 const pdfLimiter = limited(60 * 60 * 1000, 40, userKey);
 const eventsLimiter = limited(60 * 60 * 1000, 120, userKey);
+const suggestLimiter = limited(60 * 60 * 1000, 10, userKey);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_ASSET_BYTES + 1, files: 1, fields: 4 } });
+const referenceUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_REFERENCE_BYTES + 1, files: 1, fields: 4 } });
 
 /** If-Match without quotes / weak prefix. */
 const ifMatch = (req: Request): string | null => {
@@ -179,6 +190,16 @@ const SampleQuery = z.object({
   term: z.string().trim().max(50).optional(),
   year: z.string().trim().max(20).optional(),
 });
+const Tags = z.array(z.string().trim().min(1).max(24)).max(6);
+const LibraryPublishSchema = z.object({
+  template_id: z.coerce.number().int().positive(),
+  name: z.string().trim().min(3).max(120).optional(),
+  description: z.string().trim().max(300).optional().nullable(),
+  tags: Tags.optional(),
+});
+const LibraryPatchSchema = z
+  .object({ name: z.string().trim().min(3).max(120).optional(), description: z.string().trim().max(300).optional().nullable(), tags: Tags.optional() })
+  .refine((b) => b.name !== undefined || b.description !== undefined || b.tags !== undefined, { message: "Send name, description or tags." });
 const AssetFields = z.object({ kind: z.enum(ASSET_KINDS as [string, ...string[]]), role: z.string().trim().max(32).optional().nullable() });
 
 // ─── Assets by signed URL (no session: <img> tags carry no Authorization) ───
@@ -243,6 +264,8 @@ router.get(
       engine_v2: engineV2Mode(),
       can_view: perms.has("REPORT_CARDS_APPROVE") || perms.has(MANAGE),
       can_manage: perms.has(MANAGE),
+      can_manage_library: canManageLibrary(req),
+      ai_suggest_available: perms.has(MANAGE) ? await aiSuggestAvailable(req) : false,
     });
   }),
 );
@@ -301,6 +324,44 @@ router.post(
 );
 
 router.get("/presets", canView, handle("loading presets", async (_req, res) => res.json({ presets: presetList() })));
+
+// ─── Starting library (shared by every school; stored in the primary school's database) ───
+
+router.get(
+  "/library",
+  canView,
+  handle("loading the starting library", async (req, res) => {
+    res.json({ items: await listLibrary(), can_manage: canManageLibrary(req) });
+  }),
+);
+
+router.post(
+  "/library",
+  canView,
+  handle("adding the card to the library", async (req, res) => {
+    const body = parse(LibraryPublishSchema, req.body);
+    const out = await publishToLibrary(req, body);
+    res.status(201).json({ item: out.item, updated: out.updated, removed_assets: out.removed_assets });
+  }),
+);
+
+router.patch(
+  "/library/:id(\\d+)",
+  canView,
+  handle("editing the library card", async (req, res) => {
+    const body = parse(LibraryPatchSchema, req.body);
+    res.json({ item: await updateLibraryItem(req, idParam(req), body) });
+  }),
+);
+
+router.delete(
+  "/library/:id(\\d+)",
+  canView,
+  handle("removing the library card", async (req, res) => {
+    await deleteLibraryItem(req, idParam(req));
+    res.json({ id: idParam(req), deleted: true });
+  }),
+);
 
 const ClassTemplatesQuery = z.object({
   class_group_ids: z
@@ -400,7 +461,8 @@ router.get(
   canView,
   handle("listing images", async (req, res) => {
     const where: any = {};
-    if (req.query.kind && ASSET_KINDS.includes(String(req.query.kind) as any)) where.kind = String(req.query.kind);
+    // Reference examples belong to their template (GET /:id), not to the brand images.
+    where.kind = req.query.kind && ASSET_KINDS.includes(String(req.query.kind) as any) ? String(req.query.kind) : { [Op.ne]: "reference" };
     const rows = await ReportCardAsset.findAll({ where, order: [["created_at", "DESC"]], limit: 200 });
     res.json({ assets: rows.map(assetJson) });
   }),
@@ -626,6 +688,44 @@ router.post(
       console.error(`[report-card-studio] class pack failed: ${e instanceof Error ? e.message : String(e)}`);
       res.destroy(e instanceof Error ? e : undefined);
     }
+  }),
+);
+
+// ─── Reference example ───────────────────────────────────────────────────────
+
+router.post(
+  "/:id(\\d+)/reference",
+  canManage,
+  uploadLimiter,
+  (req: Request, res: Response, next: NextFunction) =>
+    referenceUpload.single("file")(req, res, (err: any) => {
+      if (!err) return next();
+      if (err?.code === "LIMIT_FILE_SIZE") return res.status(413).json({ code: "TOO_LARGE", message: REFERENCE_MESSAGES.tooLarge(MAX_REFERENCE_BYTES / 1024 / 1024) });
+      return res.status(400).json({ code: "VALIDATION", message: err?.message ?? "The upload could not be read." });
+    }),
+  handle("uploading the reference example", async (req, res) => {
+    const file = (req as any).file as Express.Multer.File | undefined;
+    if (!file?.buffer) throw new StudioError(400, "VALIDATION", REFERENCE_MESSAGES.required, [{ path: "file", message: "required" }]);
+    const reference = await uploadReference(req, idParam(req), { buffer: file.buffer, name: file.originalname });
+    res.status(201).json({ reference });
+  }),
+);
+
+router.delete(
+  "/:id(\\d+)/reference",
+  canManage,
+  handle("removing the reference example", async (req, res) => {
+    const out = await deleteReference(req, idParam(req));
+    res.json({ ...out, deleted: true });
+  }),
+);
+
+router.post(
+  "/:id(\\d+)/reference/suggest",
+  canManage,
+  suggestLimiter,
+  handle("reading the reference example", async (req, res) => {
+    res.json({ suggestion: await suggestFromReference(req, idParam(req)) });
   }),
 );
 

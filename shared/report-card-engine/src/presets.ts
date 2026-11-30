@@ -301,6 +301,71 @@ export function presetDefinition(key: PresetKey): TemplateDefinition {
   return def;
 }
 
+/** Key of the blank starting card (not a preset: PRESET_KEYS stays the three presets). */
+export const BLANK_KEY = "blank";
+
+/**
+ * A minimal valid card to build from scratch: header, title, identity, one
+ * Total column (100 %), a results table, the QR verification block and the
+ * contacts footer. Passes validate() with no blockers.
+ */
+export function blankDefinition(): TemplateDefinition {
+  return prepareDefinition({
+    key: BLANK_KEY,
+    name: "Blank card",
+    structure: {
+      components: [{ code: "TOT", label: "Total", weight: 100, reads: ["CW", "HW", "MD", "EOT", "FA", "CA", "IA"] }],
+      subject_groups: [{ key: "core", label: "Subjects", counts_in_average: true }],
+      comments: { per_subject: false, per_term: false, class_teacher: false, head_teacher: false },
+    },
+    calculation: {
+      term_total: { op: "weighted_mean", scale_to: 100 },
+      annual: { op: "mean_of_terms", term_weights: { 1: 1, 2: 1, 3: 1 } },
+      grade: { type: "band", bands: clone(BANDS.general), band_set: "general", pass_mark: 50 },
+      overall: { weighting: "equal" },
+      rank: { enabled: false },
+      decision: { mode: "none", on: "annual", options: ["Promoted", "Repeat"], rule: "average_at_least", threshold: 50 },
+    },
+    layout: {
+      page: { size: "A4", orientation: "portrait", font: "sans" },
+      table: {
+        leading: [],
+        period: ["total", "grade"],
+        annual: ["total", "grade"],
+        trailing: [],
+        summary: ["overall"],
+        group_bands: false,
+        not_enrolled: "collapse",
+        formats: { total: "fixed1", pct: "fixed1", class_avg: "fixed1", overall: "fixed1", comp: "fixed1" },
+      },
+      labels: {
+        total: "Total",
+        grade: "Grade",
+        class_avg: "Class avg",
+        pct: "%",
+        max: "Max",
+        weight: "W",
+        comment: "Comment",
+        teacher: "Teacher",
+        overall: "Average",
+        totals: "Totals",
+        position: "Position",
+        conduct: "Conduct",
+        subjects: "Subject",
+        annual: "Year",
+      },
+      blocks: [
+        { id: "b1", type: "header", variant: "crest_contacts_accreditation", accreditation: false, show_tagline: true },
+        { id: "b2", type: "title", termly: "REPORT CARD", annual: "ANNUAL REPORT" },
+        { id: "b3", type: "identity", fields: ["name", "class", "registration", "year"] },
+        { id: "b4", type: "results_table" },
+        { id: "b5", type: "verification", size: "md", align: "left", text: "Verify this card", show_link: true },
+        { id: "b6", type: "footer_contacts" },
+      ],
+    },
+  });
+}
+
 // ─── sample classes (invented learners) ─────────────────────────────────────
 
 /** Deterministic pseudo-random numbers (LCG) for the sample classes. */

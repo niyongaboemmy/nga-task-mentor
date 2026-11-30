@@ -30,8 +30,9 @@ function OverlayApp() {
   const loaded = useStudio((s) => s.doc != null);
   const compare = useStudioSession((s) => s.compare);
   const hasPhoto = useStudioSession((s) => s.reference != null);
-  const wide = useMediaQuery("(min-width: 861px)");
-  const show = loaded && compare && hasPhoto && device === "print" && !fullScreen && wide;
+  const narrow = useMediaQuery("(max-width: 860px)");
+  // Wide: beside the print view. Narrow: the example takes the card's place (any view) until "Show the card".
+  const show = loaded && compare && hasPhoto && !fullScreen && (narrow || device === "print");
   return (
     <>
       <Phase6Styles />

@@ -10,8 +10,10 @@ import {
   type BindingScope,
 } from "../../models/ReportCardTemplate.models";
 import {
+  BLANK_KEY,
   ENGINE_VERSION,
   PRESET_KEYS,
+  blankDefinition,
   presetDefinition,
   suggestions,
   type PresetKey,
@@ -26,6 +28,8 @@ import { invalidateResolution, placementFor, resolveForPlacement } from "./resol
 import { notify } from "./notifications";
 import { usersWithPermission, userNames } from "./people";
 import { NOTIFY_MESSAGES, STUDIO_MESSAGES } from "./strings";
+import { libraryItem } from "./library";
+import { referenceFor } from "./reference";
 
 /**
  * Templates, versions and bindings (plan §6). Publishing, restoring and
@@ -126,10 +130,11 @@ export async function listTemplates(opts: { includeArchived?: boolean } = {}) {
 
 export async function templateDetail(id: number) {
   const t = await loadTemplate(id);
-  const [live, bindings, brand] = await Promise.all([
+  const [live, bindings, brand, reference] = await Promise.all([
     liveVersion(t),
     ReportCardTemplateBinding.findAll({ where: { template_id: t.id } }),
     getBrand(),
+    referenceFor(t.id),
   ]);
   const names = await userNames([t.draft_updated_by ?? 0, live?.published_by ?? 0]);
   return {
@@ -158,6 +163,7 @@ export async function templateDetail(id: number) {
     bindings: bindings.map(bindingJson),
     brand: { theme: brand.theme, etag: brand.etag },
     assets: assetUrlMap(brand.theme, t.draft_definition?.layout?.theme, live?.definition?.layout?.theme),
+    reference,
     created_at: t.created_at,
     updated_at: t.updated_at,
   };
@@ -170,9 +176,18 @@ export async function createTemplate(req: Request, input: { from: string; name: 
   await assertNameFree(name);
   let definition: TemplateDefinition;
   let presetOf: string | null = null;
-  const m = /^(preset|template):([a-z0-9]+)$/i.exec(String(input.from ?? "").trim());
+  const from = String(input.from ?? "").trim();
+  const m = from.toLowerCase() === BLANK_KEY ? ([from, BLANK_KEY, ""] as const) : /^(preset|template|library):([a-z0-9]+)$/i.exec(from);
   if (!m) throw new StudioError(400, "VALIDATION", STUDIO_MESSAGES.unknownSource, [{ path: "from", message: STUDIO_MESSAGES.unknownSource }]);
-  if (m[1].toLowerCase() === "preset") {
+  if (m[1].toLowerCase() === BLANK_KEY) {
+    definition = blankDefinition();
+    presetOf = BLANK_KEY;
+  } else if (m[1].toLowerCase() === "library") {
+    // The shared library lives in the primary school's database (library.ts); its cards carry no asset references.
+    const item = await libraryItem(Number(m[2]));
+    definition = parseDefinition(JSON.parse(JSON.stringify(item.definition)));
+    presetOf = item.preset_of;
+  } else if (m[1].toLowerCase() === "preset") {
     const key = m[2].toLowerCase() as PresetKey;
     if (!PRESET_KEYS.includes(key)) throw new StudioError(400, "VALIDATION", STUDIO_MESSAGES.unknownSource, [{ path: "from", message: STUDIO_MESSAGES.unknownSource }]);
     definition = presetDefinition(key);

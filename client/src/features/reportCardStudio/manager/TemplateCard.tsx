@@ -2,10 +2,11 @@
  * One template in the manager: live thumbnail, status (flips with a
  * cross-fade when it changed since the manager last showed it, e.g. after
  * a publish in the Studio), the programmes that use it, who edited it
- * when, and Open / Duplicate / History / Where used / Archive or Restore.
+ * when, and Open / Duplicate / History / Where used / Archive or Restore,
+ * plus Publish to library for library managers.
  */
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Copy, History, Loader2, MapPin } from "lucide-react";
+import { Archive, ArchiveRestore, Copy, History, Library, Loader2, MapPin } from "lucide-react";
 import { toStudioError } from "../api/errors";
 import { Btn } from "../ui/controls";
 import { FadeIn } from "../ui/motion";
@@ -38,9 +39,11 @@ export interface TemplateCardProps {
   onChanged: (next: ManagerTemplate | null) => void;
   /** Why the draft can't be replaced right now (unsaved Studio edits), or null. */
   restoreGuard: (id: number) => string | null;
+  /** Shown for library managers on templates with a live version. */
+  onPublishLibrary?: (t: ManagerTemplate) => void;
 }
 
-export default function TemplateCard({ t, index, templates, dir, ctx, extra, onOpen, onChanged, restoreGuard }: TemplateCardProps) {
+export default function TemplateCard({ t, index, templates, dir, ctx, extra, onOpen, onChanged, restoreGuard, onPublishLibrary }: TemplateCardProps) {
   const edited = useRelativeTime(t.draftUpdatedAt ?? t.updatedAt);
   const [busy, setBusy] = useState<"dup" | "arch" | null>(null);
   const [shown, setShown] = useState<ManagerTemplate>(() => lastSeen.get(t.id) ?? t);
@@ -180,6 +183,11 @@ export default function TemplateCard({ t, index, templates, dir, ctx, extra, onO
               <Btn size="sm" variant="ghost" onClick={() => void (archived ? unarchive() : archive())} disabled={!!busy} aria-busy={busy === "arch"}>
                 {busy === "arch" ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : archived ? <ArchiveRestore size={13} aria-hidden="true" /> : <Archive size={13} aria-hidden="true" />}
                 {busy === "arch" ? (archived ? M.card.restoring : M.card.archiving) : archived ? M.card.restore : M.card.archive}
+              </Btn>
+            ) : null}
+            {onPublishLibrary && !archived && t.liveVersion ? (
+              <Btn size="sm" variant="ghost" onClick={() => onPublishLibrary(t)}>
+                <Library size={13} aria-hidden="true" /> {M.library.publish}
               </Btn>
             ) : null}
             {extra

@@ -12,3 +12,5 @@ export {
 export type { ProviderDescription } from "./registry";
 export { friendlyAIErrorMessage, isQuotaError, isDeadProviderError } from "./errors";
 export type { JSONSchema, AIProvider, GenerateJSONParams } from "./types";
+export { generateVisionJSON, visionAvailable, visionProviders, VisionUnavailableError } from "./vision";
+export type { ImageInput, GenerateVisionJSONParams } from "./types";

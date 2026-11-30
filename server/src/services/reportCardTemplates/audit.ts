@@ -12,7 +12,7 @@ import { actorName } from "../../utils/reportCardAccess";
  */
 
 export interface AuditEntry {
-  entity: "template" | "version" | "binding" | "brand" | "asset" | "input" | "override" | "flag" | "conversion";
+  entity: "template" | "version" | "binding" | "brand" | "asset" | "input" | "override" | "flag" | "conversion" | "library";
   entityId?: number | null;
   templateId?: number | null;
   version?: number | null;

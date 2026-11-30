@@ -11,7 +11,7 @@ export const STUDIO_MESSAGES = {
   assetNotFound: "Image",
   nameTaken: (name: string) => `A template named "${name}" already exists. Pick another name.`,
   nameLength: "Template names are 3 to 120 characters.",
-  unknownSource: "Start from a preset (preset:normal, preset:tvet, preset:cambridge) or an existing template (template:<id>).",
+  unknownSource: "Start from a preset (preset:normal, preset:tvet, preset:cambridge), a blank card (blank), a library card (library:<id>) or an existing template (template:<id>).",
   invalidDefinition: "The template has problems that must be fixed first.",
   invalidPatch: "The change could not be applied to the draft.",
   etagRequired: "Send the draft's etag in If-Match so nobody's changes are overwritten.",
@@ -58,6 +58,25 @@ export const INPUT_MESSAGES = {
   duplicateComment: "The same comment is used for another learner in this subject.",
   preferredNameFallback: "No preferred name in MIS: the first name is used.",
   attendanceNotSynced: "Attendance has not been synced this term.",
+} as const;
+
+export const LIBRARY_MESSAGES = {
+  itemNotFound: "Library card",
+  forbidden: "Only the main school's library managers can change the starting library.",
+  notPublished: "Publish this template first: the library copies its live version.",
+  invalid: "This template has problems that must be fixed before it can go in the library.",
+} as const;
+
+export const REFERENCE_MESSAGES = {
+  unsupportedType: "Upload a PNG, JPEG or WebP image, or a PDF.",
+  tooLarge: (mb: number) => `Reference examples can be at most ${mb} MB.`,
+  required: "Choose a picture or PDF of the card to upload.",
+  notFound: "Reference example",
+  none: "Upload a reference example first.",
+  aiOff: "AI is turned off for you or for this school, so the example can't be read automatically. Compare it with the card yourself.",
+  noVisionProvider: "No AI service that reads pictures is set up for this school. Ask your administrator to add a Gemini or OpenAI key.",
+  needsImage: "The AI reads pictures only. Upload a PNG or JPEG of the card, or a screenshot of the PDF's first page.",
+  aiFailed: "The AI could not read the example. Try again in a moment.",
 } as const;
 
 export const NOTIFY_MESSAGES = {
@@ -129,4 +148,5 @@ export const ASSET_KIND_LABEL: Record<string, string> = {
   accreditation_logo: "Accreditation logo",
   signature: "Signature",
   stamp: "School stamp",
+  reference: "Reference example",
 };

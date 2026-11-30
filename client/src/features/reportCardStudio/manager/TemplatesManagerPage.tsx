@@ -29,6 +29,8 @@ import { managerApi } from "./api";
 import { useDirectory } from "./directory";
 import CoverageBoard from "./CoverageBoard";
 import NewCardDialog from "./NewCardDialog";
+import LibraryItemDialog from "./LibraryItemDialog";
+import { loadStartFlags } from "../reference/useStudioFlags";
 import TemplateCard from "./TemplateCard";
 import { OWN_PREFIX, TEMPLATES_PATH, ThumbBrandContext, asSummary, studioPath, type ThumbBrand } from "./helpers";
 import { ManagerOverlays } from "./overlays";
@@ -84,6 +86,8 @@ export default function TemplatesManagerPage({ canManage: canManageProp, oldSett
   const [error, setError] = useState<string | null>(null);
   const [showArchived, setShowArchived] = useState(readArchived);
   const [creating, setCreating] = useState(false);
+  const [canManageLibrary, setCanManageLibrary] = useState(false);
+  const [publishing, setPublishing] = useState<ManagerTemplate | null>(null);
   const [brand, setBrand] = useState<ThumbBrand | null>(null);
   const [brandFailed, setBrandFailed] = useState(false);
   const [tick, setTick] = useState(0);
@@ -110,6 +114,14 @@ export default function TemplatesManagerPage({ canManage: canManageProp, oldSett
       live = false;
     };
   }, [canManageProp]);
+
+  useEffect(() => {
+    let live = true;
+    void loadStartFlags().then((f) => live && setCanManageLibrary(f.canManageLibrary));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -220,6 +232,7 @@ export default function TemplatesManagerPage({ canManage: canManageProp, oldSett
                   extra={extra}
                   onOpen={open}
                   restoreGuard={restoreGuard}
+                  onPublishLibrary={canManageLibrary ? setPublishing : undefined}
                   onChanged={(next) => setTemplates((list) => (list || []).flatMap((x) => (x.id === t.id ? (next ? [next] : []) : [x])))}
                 />
               ))}
@@ -248,6 +261,7 @@ export default function TemplatesManagerPage({ canManage: canManageProp, oldSett
         {creating ? (
           <NewCardDialog
             templates={visible}
+            dir={dir}
             onClose={() => setCreating(false)}
             onCreated={(d) => {
               setCreating(false);
@@ -255,6 +269,7 @@ export default function TemplatesManagerPage({ canManage: canManageProp, oldSett
             }}
           />
         ) : null}
+        {publishing ? <LibraryItemDialog mode={{ kind: "publish", template: publishing }} onClose={() => setPublishing(null)} onDone={() => setPublishing(null)} /> : null}
         <ManagerOverlays />
       </ThumbBrandContext.Provider>
       <StudioToaster />

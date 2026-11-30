@@ -7,7 +7,22 @@ import { useMotionSafe } from "./motion";
  * Studio modal: scrim, focus trapped inside, Esc closes the top layer,
  * focus returns to where it was. Rendered only while open.
  */
-export default function StudioDialog({ label, onClose, children, wide, closeOnScrim = true }: { label: string; onClose: () => void; children: ReactNode; wide?: boolean; closeOnScrim?: boolean }) {
+export default function StudioDialog({
+  label,
+  onClose,
+  children,
+  wide,
+  closeOnScrim = true,
+  className = "",
+}: {
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  closeOnScrim?: boolean;
+  /** Extra classes on the dialog box (e.g. a custom layout). */
+  className?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const m = useMotionSafe();
   useEffect(() => {
@@ -41,7 +56,7 @@ export default function StudioDialog({ label, onClose, children, wide, closeOnSc
       <div className="rcs-dialog-wrap">
         <motion.div
           ref={ref}
-          className={`rcs-dialog${wide ? " wide" : ""}`}
+          className={`rcs-dialog${wide ? " wide" : ""}${className ? ` ${className}` : ""}`}
           role="dialog"
           aria-modal="true"
           aria-label={label}

@@ -331,3 +331,26 @@ export function applyJsonPatch<T>(doc: T, ops: JsonPatchOp[]): T {
   });
   return out as T;
 }
+
+// ─── JSON Merge Patch (RFC 7386) ─────────────────────────────────────────────
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Apply a JSON Merge Patch to a copy of `target`: objects merge key by key,
+ * null removes a key, anything else (arrays included) replaces. Prototype
+ * keys are refused (throws).
+ */
+export function applyMergePatch<T>(target: T, patch: unknown): T {
+  const merge = (t: unknown, p: unknown): unknown => {
+    if (!isPlainObject(p)) return p === undefined ? t : JSON.parse(JSON.stringify(p));
+    const out: Record<string, unknown> = isPlainObject(t) ? { ...t } : {};
+    for (const [k, v] of Object.entries(p)) {
+      if (FORBIDDEN_KEYS.has(k)) throw new Error(`"${k}" is not allowed`);
+      if (v === null) delete out[k];
+      else out[k] = merge(out[k], v);
+    }
+    return out;
+  };
+  return merge(JSON.parse(JSON.stringify(target ?? {})), patch) as T;
+}

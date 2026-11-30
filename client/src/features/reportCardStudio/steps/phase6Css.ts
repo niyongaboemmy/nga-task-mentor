@@ -82,6 +82,12 @@ export const PHASE6_CSS = `
 .rcs6-ref .img { overflow:auto; overscroll-behavior:contain; border-radius:10px; background:#fff; color-scheme:light; }
 .rcs6-ref img { display:block; width:100%; height:auto; }
 .rcs6-ref input[type="range"] { width:90px; }
+.rcs6-ref .img object, .rcs6-ref .img embed { display:block; width:100%; height:100%; min-height:360px; border:0; }
+.rcs6-ref .img .fallback { padding:16px; display:grid; gap:8px; justify-items:start; font-size:13px; color:#334155; }
+.rcs6-ref .img .fallback a { color:#2563EB; }
+.rcs6-ref.narrow { z-index:30; }
+.rcs6-ref .swap { border:1px solid var(--line); background:var(--raised); color:var(--fg); border-radius:999px; padding:4px 12px; font:inherit; font-size:12px; cursor:pointer; flex:none; }
+.rcs6-ref .swap:hover { border-color:var(--accent); }
 
 /* Full screen class pack */
 .rcs-root .rcs6-fs-ph { background:#fff; color-scheme:light; display:grid; place-items:center; }

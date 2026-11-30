@@ -6,7 +6,7 @@
  * "Hillside Academy", invented learners); no real people appear here.
  */
 import type { Page, Route, Request } from "@playwright/test";
-import { presetDefinition, type PresetKey } from "../../../src/vendor/report-card-engine";
+import { BLANK_KEY, blankDefinition, presetDefinition, type PresetKey } from "../../../src/vendor/report-card-engine";
 import type { TemplateDefinition } from "../../../src/vendor/report-card-engine";
 import { CORS_HEADERS } from "../../helpers/auth";
 
@@ -48,7 +48,7 @@ export type StudioRole = keyof typeof STUDIO_USERS;
 export interface MockTemplate {
   id: number;
   name: string;
-  preset_of: PresetKey;
+  preset_of: PresetKey | "blank";
   status: "draft" | "active" | "archived";
   draft: TemplateDefinition;
   live: { version_id: number; version: number; definition: TemplateDefinition; published_at: string } | null;
@@ -57,12 +57,14 @@ export interface MockTemplate {
   draft_dirty: boolean;
   updated_by_name?: string;
   updated_at?: string;
+  /** The uploaded example of the school's current card. */
+  reference?: { asset_id: number; url: string; mime: string; name: string } | null;
 }
 
 const NOW = "2026-11-20T08:00:00.000Z";
 
-export function makeTemplate(id: number, preset: PresetKey, name: string, opts: Partial<MockTemplate> = {}): MockTemplate {
-  const def = presetDefinition(preset);
+export function makeTemplate(id: number, preset: PresetKey | "blank", name: string, opts: Partial<MockTemplate> = {}): MockTemplate {
+  const def = preset === BLANK_KEY ? blankDefinition() : presetDefinition(preset);
   return {
     id,
     name,
@@ -107,6 +109,7 @@ function detail(t: MockTemplate) {
     bindings: t.bindings,
     brand: { theme: {}, etag: "b1" },
     assets: {},
+    reference: t.reference ?? null,
     created_at: NOW,
     updated_at: NOW,
   };
@@ -129,6 +132,59 @@ function summary(t: MockTemplate) {
   };
 }
 
+// ─── shared starting library ─────────────────────────────────────────────────
+
+export interface MockLibraryItem {
+  id: number;
+  name: string;
+  description: string | null;
+  tags: string[];
+  preset_of: string | null;
+  orientation: "portrait" | "landscape";
+  definition: TemplateDefinition;
+  source_school: string | null;
+  version: number;
+  updated_at: string;
+}
+
+function libraryItem(id: number, preset: PresetKey | "blank", name: string, extra: Partial<MockLibraryItem> = {}): MockLibraryItem {
+  const definition = preset === BLANK_KEY ? blankDefinition() : presetDefinition(preset);
+  definition.name = name;
+  return {
+    id,
+    name,
+    description: null,
+    tags: [],
+    preset_of: preset,
+    orientation: definition.layout.page.orientation === "landscape" ? "landscape" : "portrait",
+    definition,
+    source_school: "Lakeview College",
+    version: 1,
+    updated_at: NOW,
+    ...extra,
+  };
+}
+
+/** Invented library cards (schools and names are made up). */
+export function defaultLibrary(): MockLibraryItem[] {
+  return [
+    libraryItem(1, "tvet", "Level 4 module card", { description: "RTB modules with FA / IA / CA and competent / not yet competent.", tags: ["TVET", "RQF 4"], source_school: "Lakeview College", version: 3 }),
+    libraryItem(2, "normal", "Primary termly card", { description: "Class work, homework, mid-term and end of term.", tags: ["Primary"], source_school: "Riverside Primary" }),
+    libraryItem(3, "cambridge", "IGCSE progress card", { description: "A*-U grades with effort.", tags: ["Cambridge", "IGCSE"], source_school: "Hillcrest International", version: 2 }),
+  ];
+}
+
+/** A one-page suggestion the mocked AI returns. */
+const MOCK_SUGGESTION = {
+  preset: "tvet",
+  orientation: "portrait",
+  changes: [
+    { label: "Use a dark blue accent", patch: { layout: { theme: { accent: "#1e3a8a" } } } },
+    { label: "Use the compact page style", patch: { layout: { page: { style: "compact" } } } },
+  ],
+  notes: "The example looks like a TVET module card.",
+};
+
 // ─── the mock ────────────────────────────────────────────────────────────────
 
 export interface StudioMockOptions {
@@ -142,6 +198,12 @@ export interface StudioMockOptions {
   /** The next draft save answers 409 CONFLICT. */
   conflictNext?: boolean;
   onboarding?: unknown;
+  /** Shared library cards (GET /library); defaults to defaultLibrary(). */
+  library?: MockLibraryItem[];
+  /** The caller may publish to and edit the library. Default: true for the manager. */
+  canManageLibrary?: boolean;
+  /** AI suggestions are available (flags.ai_suggest_available). Default true for the manager. */
+  aiSuggest?: boolean;
 }
 
 export interface StudioMock {
@@ -154,6 +216,7 @@ export interface StudioMock {
   assets: Array<Record<string, unknown>>;
   /** page.route still answers while the context is offline, so the mock refuses calls itself. */
   networkDown: boolean;
+  library: MockLibraryItem[];
 }
 
 const DONE_ONBOARDING = { version: 1, welcomed: true, tour: { status: "done", stop: 0, furthest: 8 }, updated_at: NOW };
@@ -194,9 +257,14 @@ export async function mockStudio(page: Page, options: StudioMockOptions = {}): P
     brand: { theme: {}, etag: "b1" },
     assets: [],
     networkDown: false,
+    library: [...(opts.library ?? defaultLibrary())],
   };
+  const canManageLibrary = opts.canManageLibrary ?? opts.role === "manager";
+  const aiSuggest = opts.aiSuggest ?? opts.role === "manager";
   let nextId = 100;
   let assetId = 900;
+  /** Bytes of uploaded reference examples, served back from /assets/:id. */
+  const uploads = new Map<number, { mime: string; body: Buffer }>();
 
   await page.addInitScript(
     ({ u, onboarding }) => {
@@ -238,7 +306,15 @@ export async function mockStudio(page: Page, options: StudioMockOptions = {}): P
     const sub = rc[1] || "/";
     if (method === "GET" && opts.delay) await sleep(opts.delay);
 
-    if (sub === "/flags") return json(route, 200, { studio_enabled: opts.enabled !== false, engine_v2: "shadow", can_view: true, can_manage: opts.role === "manager" });
+    if (sub === "/flags")
+      return json(route, 200, {
+        studio_enabled: opts.enabled !== false,
+        engine_v2: "shadow",
+        can_view: true,
+        can_manage: opts.role === "manager",
+        can_manage_library: canManageLibrary,
+        ai_suggest_available: aiSuggest,
+      });
     if (sub === "/onboarding") {
       if (method === "PUT") return json(route, 200, { onboarding: body });
       return json(route, 200, { onboarding: opts.onboarding ?? DONE_ONBOARDING });
@@ -269,14 +345,49 @@ export async function mockStudio(page: Page, options: StudioMockOptions = {}): P
       }
       return json(route, 200, { assets: state.assets });
     }
+    if (sub === "/library") {
+      if (method === "POST") {
+        if (!canManageLibrary) return json(route, 403, { code: "FORBIDDEN", message: "Only library managers can publish." });
+        const b = (body || {}) as { template_id?: number; name?: string; description?: string; tags?: string[] };
+        const src = state.templates.get(Number(b.template_id));
+        if (!src?.live) return json(route, 422, { code: "NOT_PUBLISHED", message: "Publish the card first." });
+        const item = libraryItem(Math.max(0, ...state.library.map((i) => i.id)) + 1, src.preset_of, b.name || src.name, { description: b.description ?? null, tags: b.tags ?? [], source_school: "Hillside Academy" });
+        state.library.unshift(item);
+        return json(route, 201, { item, updated: false, removed_assets: [] });
+      }
+      return json(route, 200, { items: state.library, can_manage: canManageLibrary });
+    }
+    const libMatch = sub.match(/^\/library\/(\d+)$/);
+    if (libMatch) {
+      const item = state.library.find((i) => i.id === Number(libMatch[1]));
+      if (!item) return json(route, 404, { code: "NOT_FOUND", message: "That library card does not exist." });
+      if (!canManageLibrary) return json(route, 403, { code: "FORBIDDEN", message: "Only library managers can change the library." });
+      if (method === "DELETE") {
+        state.library = state.library.filter((i) => i !== item);
+        return json(route, 200, { id: item.id, deleted: true });
+      }
+      Object.assign(item, body || {});
+      return json(route, 200, { item });
+    }
     const assetMatch = sub.match(/^\/assets\/(\d+)/);
-    if (assetMatch) return route.fulfill({ status: 200, contentType: "image/png", headers: CORS_HEADERS, body: PNG_1X1 });
+    if (assetMatch) {
+      const up = uploads.get(Number(assetMatch[1]));
+      return route.fulfill({ status: 200, contentType: up?.mime ?? "image/png", headers: CORS_HEADERS, body: up?.body ?? PNG_1X1 });
+    }
 
     if (sub === "/" || sub === "") {
       if (method === "POST") {
         const b = (body || {}) as { from?: string; name?: string };
         const from = String(b.from || "preset:normal");
-        const key = (from.startsWith("preset:") ? from.slice(7) : state.templates.get(Number(from.slice(9)))?.preset_of || "normal") as PresetKey;
+        const key = (
+          from === BLANK_KEY
+            ? BLANK_KEY
+            : from.startsWith("preset:")
+              ? from.slice(7)
+              : from.startsWith("library:")
+                ? state.library.find((i) => i.id === Number(from.slice(8)))?.preset_of || "normal"
+                : state.templates.get(Number(from.slice(9)))?.preset_of || "normal"
+        ) as PresetKey | "blank";
         const t = makeTemplate(++nextId, key, b.name || "New card");
         state.templates.set(t.id, t);
         return json(route, 201, detail(t), { ETag: `"${t.etag}"` });
@@ -311,6 +422,32 @@ export async function mockStudio(page: Page, options: StudioMockOptions = {}): P
       t.draft_dirty = true;
       t.etag = `e${t.id}-${state.saves() + 1}`;
       return json(route, 200, { etag: t.etag, saved_at: new Date().toISOString(), issues: [], blockers: false }, { ETag: `"${t.etag}"` });
+    }
+    if (rest === "/reference") {
+      if (opts.role !== "manager") return json(route, 403, { code: "FORBIDDEN", message: "You cannot change templates." });
+      if (method === "DELETE") {
+        if (!t.reference) return json(route, 404, { code: "NOT_FOUND", message: "This card has no example." });
+        const asset_id = t.reference.asset_id;
+        t.reference = null;
+        return json(route, 200, { asset_id, deleted: true });
+      }
+      const buf = req.postDataBuffer() ?? Buffer.alloc(0);
+      const raw = buf.toString("latin1");
+      const part = /name="file"; filename="([^"]+)"\r\nContent-Type: ([^\r]+)\r\n\r\n/.exec(raw);
+      const name = part?.[1] ?? "example.png";
+      const mime = part?.[2] ?? "image/png";
+      const id = ++assetId;
+      if (part) {
+        const start = part.index + part[0].length;
+        const end = raw.lastIndexOf("\r\n--");
+        uploads.set(id, { mime, body: buf.subarray(start, end > start ? end : buf.length) });
+      }
+      t.reference = { asset_id: id, url: `http://localhost:5001/api/report-card-templates/assets/${id}?sig=x`, mime, name };
+      return json(route, 201, { reference: t.reference });
+    }
+    if (rest === "/reference/suggest") {
+      if (!t.reference) return json(route, 404, { code: "NOT_FOUND", message: "Upload an example first." });
+      return json(route, 200, { suggestion: MOCK_SUGGESTION });
     }
     if (rest === "/sample") return json(route, 404, { code: "NO_CLASS_DATA", message: "No class has cards yet." });
     if (rest === "/validate") return json(route, 200, { issues: opts.publishBlockers ?? [], blockers: !!opts.publishBlockers?.length, suggestions: [], engine_version: "2.0.0" });

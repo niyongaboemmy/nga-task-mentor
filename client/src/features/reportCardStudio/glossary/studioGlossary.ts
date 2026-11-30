@@ -107,6 +107,14 @@ export const GLOSSARY = {
     text: "What teachers must enter before a card can be approved, worked out from what the card prints. An approver can waive one with a reason.",
     article: "data/requirements",
   },
+  shared_library: {
+    term: "Shared library",
+    text: "Cards published for every school on Amashuri. Starting from one makes your own draft copy; logos and signatures are never copied between schools.",
+  },
+  reference_example: {
+    term: "Example of your current card",
+    text: "A photo, scan or PDF of the card the school uses today. It shows beside the new card so you can match it, and AI can suggest settings from it when the school allows AI.",
+  },
 } satisfies Record<string, GlossaryEntry>;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

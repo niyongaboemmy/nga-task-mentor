@@ -1,20 +1,21 @@
 /**
  * Step 1, Start: preset tiles with live thumbnails, smart start (keyword
- * rules, the list of changes, one undo) and the school's old card as a
- * reference photo beside the new one (client only, never uploaded).
+ * rules, the list of changes, one undo) and the school's current card as a
+ * reference example beside the new one (stored with the template; AI can
+ * suggest settings from it when the school allows AI).
  */
-import { useRef, useState } from "react";
-import { Check, ImagePlus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Check } from "lucide-react";
 import { PRESET_KEYS } from "../../../vendor/report-card-engine";
 import type { PresetKey } from "../../../vendor/report-card-engine";
 import { useStudio } from "../store/hooks";
 import { useStudioActions } from "../shell/actionsContext";
-import { Btn, Pill, Toggle } from "../ui/controls";
+import { Btn, Pill } from "../ui/controls";
 import { notify } from "../ui/notify";
 import { FadeIn } from "../ui/motion";
-import { useMediaQuery } from "../hooks/useMediaQuery";
 import { studioSession, useStudioSession } from "../canvas/session";
 import { useSessionHost } from "../canvas/useSessionHost";
+import ReferenceSection from "../reference/ReferenceSection";
 import PresetThumb from "./PresetThumb";
 import Phase6Styles from "./Phase6Styles";
 import { GroupTitle } from "./fields";
@@ -23,8 +24,6 @@ import { GUIDE_STRINGS } from "./strings";
 
 const S = GUIDE_STRINGS.start;
 export const SMART_START_INPUT_ID = "rcs6-smart";
-const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
-const PHOTO_TYPES = /^image\/(png|jpe?g|webp|gif|bmp)$/;
 
 function PresetTiles() {
   const actions = useStudioActions();
@@ -146,107 +145,6 @@ function SmartStart() {
   );
 }
 
-function ReferencePhoto() {
-  const reference = useStudioSession((s) => s.reference);
-  const compare = useStudioSession((s) => s.compare);
-  const narrow = useMediaQuery("(max-width: 860px)");
-  const input = useRef<HTMLInputElement>(null);
-  const [over, setOver] = useState(false);
-
-  const take = (f: File | undefined | null) => {
-    if (!f) return;
-    if (!PHOTO_TYPES.test(f.type)) {
-      notify.error(S.notImage, { actionLabel: S.choose, onAction: () => input.current?.click() });
-      return;
-    }
-    if (f.size > MAX_PHOTO_BYTES) {
-      notify.error(S.tooBig, { actionLabel: S.choose, onAction: () => input.current?.click() });
-      return;
-    }
-    // Check that the browser can decode it before showing it beside the card.
-    const probe = new Image();
-    const url = URL.createObjectURL(f);
-    probe.onload = () => {
-      URL.revokeObjectURL(url);
-      studioSession.setReference(f, f.name);
-      notify.success(S.referenceAdded, { undo: () => studioSession.clearReference() });
-    };
-    probe.onerror = () => {
-      URL.revokeObjectURL(url);
-      notify.error(S.readFailed, { actionLabel: S.choose, onAction: () => input.current?.click() });
-    };
-    probe.src = url;
-  };
-
-  return (
-    <div className="rcs-grp">
-      <GroupTitle>{S.reference}</GroupTitle>
-      <label
-        className={`rcs6-drop${over ? " over" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setOver(true);
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setOver(false);
-          take(e.dataTransfer.files?.[0]);
-        }}
-      >
-        <ImagePlus size={18} className="mx-auto text-[var(--accent-text)]" aria-hidden="true" />
-        <b>{S.dropTitle}</b>
-        <span>{S.dropText}</span>
-        <input
-          ref={input}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
-          className="sr-only"
-          aria-label={S.choose}
-          onChange={(e) => {
-            take(e.target.files?.[0]);
-            e.target.value = "";
-          }}
-        />
-      </label>
-      {reference ? (
-        <FadeIn className="grid gap-2">
-          <div className="rcs6-reftile">
-            <img src={reference.url} alt="" />
-            <div className="grid min-w-0 flex-1 gap-1">
-              <Toggle
-                id="rcs6-ref-cmp"
-                label={S.showBeside}
-                checked={compare}
-                onChange={(on) => {
-                  studioSession.setCompare(on);
-                  notify.info(on ? S.referenceShown : S.referenceHidden);
-                }}
-              />
-              <span className="truncate text-xs text-[var(--muted)]" title={reference.name}>
-                {reference.name}
-              </span>
-            </div>
-            <Btn
-              size="sm"
-              variant="ghost"
-              aria-label={S.remove}
-              title={S.remove}
-              onClick={() => {
-                studioSession.clearReference();
-                notify.info(S.referenceRemoved);
-              }}
-            >
-              <Trash2 size={14} aria-hidden="true" />
-            </Btn>
-          </div>
-          {narrow ? <p className="rcs-hint">{S.narrowNote}</p> : null}
-        </FadeIn>
-      ) : null}
-    </div>
-  );
-}
-
 export default function StartStep() {
   useSessionHost();
   return (
@@ -254,7 +152,7 @@ export default function StartStep() {
       <Phase6Styles />
       <PresetTiles />
       <SmartStart />
-      <ReferencePhoto />
+      <ReferenceSection />
     </>
   );
 }
