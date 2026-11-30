@@ -150,7 +150,8 @@ async function squareButtons(page: Page, rootSel: string, exempt: string): Promi
  *    (owner decision pending, see TESTING_HANDOVER / the open questions);
  *  - the manager's template cards (articles, not buttons).
  */
-const RADIUS_EXEMPT = ".rcs-tile:has(.rcs6-thumb), .rcs-tcard.new, [data-radius-exempt]";
+// Selectable cards (option tiles, starting cards) keep 14-18 px card corners by rule; they are not action buttons.
+const RADIUS_EXEMPT = ".rcs-tile, .rcs-start, .rcs-tcard.new, [data-radius-exempt]";
 
 // ─── tests ──────────────────────────────────────────────────────────────────
 

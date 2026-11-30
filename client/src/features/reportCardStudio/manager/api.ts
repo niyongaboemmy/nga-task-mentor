@@ -6,6 +6,7 @@
  * nested `template`). Every call throws StudioApiError.
  */
 import axios from "../../../utils/axiosConfig";
+import type { AxiosProgressEvent } from "axios";
 import type { TemplateDefinition } from "../../../vendor/report-card-engine";
 import { call } from "../api/errors";
 import type { TemplateDetail as StoreDetail, TemplateLive, TemplateSummary } from "../api/types";
@@ -15,11 +16,17 @@ import type {
   CycleClass,
   DryRunBody,
   DryRunResult,
+  LibraryBody,
+  LibraryItem,
+  LibraryList,
   ManagerTemplate,
   PublishResult,
+  ReferenceSuggestion,
   RestoreResult,
   StudioFlags,
+  SuggestionChange,
   TemplateBinding,
+  TemplateReference,
   ThumbSummary,
   ValidateResult,
   VersionDetail,
@@ -50,6 +57,52 @@ function bindingsOf(v: unknown): TemplateBinding[] {
       label: str(o.label),
     };
   });
+}
+
+/** A template's reference example (GET /:id, POST /:id/reference), or null. */
+export function referenceOf(raw: unknown): TemplateReference | null {
+  const r = obj(raw);
+  const assetId = num(r.asset_id) ?? num(r.id);
+  const url = str(r.url);
+  if (assetId == null || !url) return null;
+  return { asset_id: assetId, url, mime: str(r.mime) ?? str(r.mime_type) ?? "image/png", name: str(r.name) ?? str(r.original_name) ?? "" };
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+/** One shared library card; null when the row carries no usable definition. */
+export function libraryItemOf(raw: unknown): LibraryItem | null {
+  const r = obj(raw);
+  const id = num(r.id);
+  if (id == null || !isDefinition(r.definition)) return null;
+  return {
+    id,
+    name: str(r.name) ?? "",
+    description: str(r.description),
+    tags: strings(r.tags),
+    preset_of: str(r.preset_of),
+    orientation: r.orientation === "landscape" ? "landscape" : r.definition.layout.page.orientation === "landscape" ? "landscape" : "portrait",
+    definition: r.definition,
+    source_school: str(r.source_school),
+    version: num(r.version) ?? 1,
+    updated_at: str(r.updated_at) ?? "",
+  };
+}
+
+const PRESETS_OF_SUGGESTION = new Set(["normal", "tvet", "cambridge", "blank"]);
+
+/** The AI suggestion, keeping only changes that are a label and an object patch. */
+export function suggestionOf(raw: unknown): ReferenceSuggestion {
+  const r = obj(obj(raw).suggestion ?? raw);
+  const changes: SuggestionChange[] = Array.isArray(r.changes)
+    ? r.changes.flatMap((c) => {
+        const o = obj(c);
+        const label = str(o.label);
+        return label && o.patch && typeof o.patch === "object" && !Array.isArray(o.patch) ? [{ label, patch: o.patch as Record<string, unknown> }] : [];
+      })
+    : [];
+  const preset = typeof r.preset === "string" && PRESETS_OF_SUGGESTION.has(r.preset) ? (r.preset as ReferenceSuggestion["preset"]) : "blank";
+  return { preset, orientation: r.orientation === "landscape" ? "landscape" : "portrait", changes, ...(str(r.notes) ? { notes: str(r.notes)! } : {}) };
 }
 
 /** One list row or detail, in either wire shape, as the manager shows it. */
@@ -114,6 +167,7 @@ export function toWireDetail(raw: unknown, headerEtag?: unknown): WireDetail {
     bindings: bindingsOf(t.bindings),
     brand: { theme: (obj(obj(t.brand).theme) as WireDetail["brand"]["theme"]) ?? {}, etag: str(obj(t.brand).etag) },
     assets: (obj(t.assets) as Record<string, string>) ?? {},
+    reference: referenceOf(t.reference),
     created_at: str(t.created_at),
     updated_at: str(t.updated_at),
     removed_bindings: r.removed_bindings ? bindingsOf(r.removed_bindings) : undefined,
@@ -274,4 +328,55 @@ export const managerApi = {
     }),
 };
 
+/** Shared library, reference example and AI suggestion endpoints (separate so tests can mock them alone). */
+export const startApi = {
+  /** Cards every school can start from (GET /library). */
+  library: () =>
+    call(async () => {
+      const r = obj((await axios.get<unknown>(`${BASE}/library`)).data);
+      const items = Array.isArray(r.items) ? r.items.map(libraryItemOf).filter((x): x is LibraryItem => !!x) : [];
+      return { items, can_manage: r.can_manage === true } satisfies LibraryList;
+    }),
+
+  /** Copy a template's live version into the library (logos and signatures are dropped). */
+  publishToLibrary: (body: LibraryBody & { template_id: number }) =>
+    call(async () => {
+      const r = obj((await axios.post<unknown>(`${BASE}/library`, body)).data);
+      const item = libraryItemOf(r.item ?? r);
+      if (!item) throw new Error("The library answered without the card.");
+      return item;
+    }),
+
+  updateLibrary: (id: number, body: LibraryBody) =>
+    call(async () => {
+      const r = obj((await axios.patch<unknown>(`${BASE}/library/${id}`, body)).data);
+      return libraryItemOf(r.item ?? r);
+    }),
+
+  removeLibrary: (id: number) => call(async () => void (await axios.delete(`${BASE}/library/${id}`))),
+
+  /** Multipart: optional fields BEFORE the file (the file server reads fields in order). */
+  uploadReference: (id: number, file: File, onProgress?: (pct: number) => void) =>
+    call(async () => {
+      const form = new FormData();
+      form.append("name", file.name);
+      form.append("file", file);
+      const res = await axios.post<unknown>(`${BASE}/${id}/reference`, form, {
+        onUploadProgress: (e: AxiosProgressEvent) => {
+          if (onProgress && e.total) onProgress(Math.round((e.loaded / e.total) * 100));
+        },
+      });
+      const r = obj(res.data);
+      return referenceOf(r.reference ?? r);
+    }),
+
+  removeReference: (id: number) => call(async () => void (await axios.delete(`${BASE}/${id}/reference`))),
+
+  /** The template's reference (from its detail). */
+  reference: (id: number) => call(async () => referenceOf(obj((await axios.get<unknown>(`${BASE}/${id}`)).data).reference)),
+
+  suggest: (id: number) => call(async () => suggestionOf((await axios.post<unknown>(`${BASE}/${id}/reference/suggest`, {}, { timeout: 120_000 })).data)),
+};
+
 export type ManagerApi = typeof managerApi;
+export type StartApi = typeof startApi;

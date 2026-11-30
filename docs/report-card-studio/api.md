@@ -243,3 +243,24 @@ Data-entry viewers. `{ document }`: the learner's live document (with `studio` a
 
 ### Verification
 `withdrawn` is now also returned for an approved card whose last transition was `unpublish`.
+
+## Starting cards (library, blank, reference example)
+
+### `POST /api/report-card-templates` (additions)
+`from` also accepts `"blank"` (the engine's `blankDefinition()`, `preset_of: "blank"`) and `"library:<id>"` (a copy of that library card; 404 when missing or deleted).
+
+### Library: `/api/report-card-templates/library`
+One library for every school, stored in the **primary** school's database (`report_card_library`, read and written inside `runWithTenant(primary)`). Items never carry asset references (assets are tenant-local).
+- `GET /library` (VIEW, any school) → `{ items: LibraryItem[], can_manage }`. `LibraryItem = { id, name, description, tags, preset_of, orientation, definition, source_school, version, updated_at }`. `can_manage` = caller in the primary school with `REPORT_CARD_LIBRARY_MANAGE`.
+- `POST /library` body `{ template_id, name? (3–120), description? (≤ 300), tags? (≤ 6, each ≤ 24) }` → `201 { item, updated, removed_assets }`. Copies the template's **live** version; every `asset:<id>` becomes `null` (signature entries are dropped). Publishing the same template again updates its item (`version` + 1, `updated: true`). Errors: `FORBIDDEN` (not a library manager), `NOT_PUBLISHED` (422), `INVALID_DEFINITION` (422), `VALIDATION`, `NOT_FOUND`.
+- `PATCH /library/:id` body `{ name?, description?, tags? }` → `{ item }`. `DELETE /library/:id` (soft) → `{ id, deleted: true }`. Library managers only. All writes audited (entity `library`).
+
+### Reference example: `/api/report-card-templates/:id/reference`
+MANAGE. One per template; a new upload replaces (soft-deletes) the previous one. Stored as an asset of kind `reference` (role `template:<id>`), never listed by `GET /assets`.
+- `POST /:id/reference` multipart (optional fields, **then** `file`): PNG, JPEG, WebP or PDF sniffed from the bytes, ≤ 10 MB → `201 { reference }`. Errors: `UNSUPPORTED_TYPE` (415), `TOO_LARGE` (413), `VALIDATION`, `UPLOAD_FAILED`, `RATE_LIMITED` (uploads 20/h).
+- `GET /:id` gains `reference: { asset_id, url (signed), mime, name } | null`.
+- `DELETE /:id/reference` → `{ asset_id, deleted: true }` (404 when none).
+- `POST /:id/reference/suggest` (10/h) → `{ suggestion: { preset: "normal"|"tvet"|"cambridge"|"blank", orientation, changes: [{ label, patch }], notes? } }`. A vision model (Gemini or OpenAI, under the school AI policy, feature `author`) reads the example. Each `patch` is a JSON Merge Patch (RFC 7386); the changes apply **in order to the template's draft** and the result has no blockers (changes that fail, or that touch images, are dropped). A turned page comes as its own first change. PDFs are rendered to PNG with `pdftoppm` when installed (`PDFTOPPM_PATH`). Errors: `AI_UNAVAILABLE` (422: AI off for the caller/school, or no provider that reads images; 502: the provider failed), `AI_NEEDS_IMAGE` (422), `NOT_FOUND` (no reference).
+
+### `GET /flags` (additions)
+`can_manage_library: boolean`, `ai_suggest_available: boolean` (MANAGE + AI allowed by policy + a vision provider configured).

@@ -16,12 +16,14 @@ import type { TemplateDefinition, Theme } from "../vendor/report-card-engine";
  *  ReportCycleResponsibility   who enters what for a cycle (feeds reminders, which run without a user token)
  *  ReportCardTemplateAudit     audit trail of every Studio and data-entry write
  *  ReportCardNotification      in-app notifications for the bell, grouped per class per person per day
+ *  ReportCardLibraryItem       shared starting cards (migration 20261202100000; only the PRIMARY
+ *                              school's table is read and written, see services/reportCardTemplates/library.ts)
  */
 
 export type TemplateStatus = "draft" | "active" | "archived";
 export type BindingScope = "tenant" | "program" | "grade" | "class_group";
 export type BindingCardKind = "termly" | "annual" | "any";
-export type AssetKind = "logo" | "accreditation_logo" | "signature" | "stamp";
+export type AssetKind = "logo" | "accreditation_logo" | "signature" | "stamp" | "reference";
 export type InputSource = "teacher" | "ai_draft" | "import" | "sync";
 
 @Table({
@@ -125,8 +127,11 @@ export class ReportCardBrand extends Model {
 })
 export class ReportCardAsset extends Model {
   @Column({ type: DataType.INTEGER, autoIncrement: true, primaryKey: true }) id!: number;
-  @Column({ type: DataType.ENUM("logo", "accreditation_logo", "signature", "stamp"), allowNull: false }) kind!: AssetKind;
+  @Column({ type: DataType.ENUM("logo", "accreditation_logo", "signature", "stamp", "reference"), allowNull: false }) kind!: AssetKind;
+  /** Signature role; for kind "reference" the template it belongs to ("template:<id>"). */
   @Column({ type: DataType.STRING(32), allowNull: true }) role!: string | null;
+  /** The uploaded file name (reference examples). */
+  @Column({ type: DataType.STRING(160), allowNull: true }) name!: string | null;
   @Column({ type: DataType.STRING(255), allowNull: false }) file_key!: string;
   @Column({ type: DataType.STRING(40), allowNull: false }) mime!: string;
   @Column({ type: DataType.INTEGER, allowNull: true }) width!: number | null;
@@ -279,6 +284,40 @@ export class ReportCardNotification extends Model {
   declare updated_at: Date;
 }
 
+@Table({
+  tableName: "report_card_library",
+  timestamps: true,
+  paranoid: true,
+  createdAt: "created_at",
+  updatedAt: "updated_at",
+  deletedAt: "deleted_at",
+  underscored: true,
+  modelName: "ReportCardLibraryItem",
+  indexes: [
+    { name: "idx_rcl_live", fields: ["deleted_at", "updated_at"] },
+    { name: "idx_rcl_source", fields: ["source_tenant_id", "source_template_id"] },
+  ],
+})
+export class ReportCardLibraryItem extends Model {
+  @Column({ type: DataType.INTEGER, autoIncrement: true, primaryKey: true }) id!: number;
+  @Column({ type: DataType.STRING(120), allowNull: false }) name!: string;
+  @Column({ type: DataType.STRING(300), allowNull: true }) description!: string | null;
+  @Column({ type: DataType.JSON, allowNull: true }) tags!: string[] | null;
+  @Column({ type: DataType.STRING(32), allowNull: true }) preset_of!: string | null;
+  @Column({ type: DataType.ENUM("portrait", "landscape"), allowNull: false, defaultValue: "portrait" }) orientation!: "portrait" | "landscape";
+  /** The published definition with every tenant-local asset reference removed. */
+  @Column({ type: DataType.JSON, allowNull: false }) definition!: TemplateDefinition;
+  @Column({ type: DataType.CHAR(64), allowNull: false }) definition_sha256!: string;
+  @Column({ type: DataType.INTEGER, allowNull: true }) source_template_id!: number | null;
+  @Column({ type: DataType.INTEGER, allowNull: true }) source_tenant_id!: number | null;
+  @Column({ type: DataType.STRING(160), allowNull: true }) source_school!: string | null;
+  @Column({ type: DataType.INTEGER, allowNull: false, defaultValue: 1 }) version!: number;
+  @Column({ type: DataType.INTEGER, allowNull: false }) created_by!: number;
+  declare created_at: Date;
+  declare updated_at: Date;
+  declare deleted_at: Date | null;
+}
+
 export const REPORT_CARD_STUDIO_MODELS = [
   ReportCardTemplate,
   ReportCardTemplateVersion,
@@ -291,4 +330,5 @@ export const REPORT_CARD_STUDIO_MODELS = [
   ReportCycleResponsibility,
   ReportCardTemplateAudit,
   ReportCardNotification,
+  ReportCardLibraryItem,
 ];

@@ -1,5 +1,5 @@
 import OpenAI from "openai";
-import { AIProvider, GenerateJSONParams } from "./types";
+import { AIProvider, GenerateJSONParams, GenerateVisionJSONParams } from "./types";
 import { toStrictJsonSchema } from "./strictJsonSchema";
 
 // Ported from nga_central_mis/backend/src/services/aiProviders/openaiProvider.ts
@@ -38,6 +38,28 @@ export const openaiProvider: AIProvider = {
 
     const text = completion.choices[0]?.message?.content || "{}";
     return JSON.parse(text) as T;
+  },
+
+  async generateVisionJSON<T = any>(params: GenerateVisionJSONParams): Promise<T> {
+    const model = process.env.OPENAI_VISION_MODEL || process.env.OPENAI_MODEL || "gpt-4o";
+    const completion = await getClient().chat.completions.create({
+      model,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: params.prompt },
+            { type: "image_url", image_url: { url: `data:${params.image.mime};base64,${params.image.data}` } },
+          ],
+        },
+      ],
+      ...(params.maxOutputTokens ? { max_completion_tokens: params.maxOutputTokens } : {}),
+      response_format: {
+        type: "json_schema",
+        json_schema: { name: params.schemaName || "response", strict: true, schema: toStrictJsonSchema(params.schema) },
+      } as any,
+    } as any);
+    return JSON.parse(completion.choices[0]?.message?.content || "{}") as T;
   },
 
   async generateText(prompt: string, maxOutputTokens?: number): Promise<string> {

@@ -1,16 +1,27 @@
 /**
  * Client-only session state of the guided steps, kept outside Redux because
- * it is never saved: the reference photo (an object URL that never leaves
- * the device), whether it shows beside the card, the last smart start and
- * the learners looked at (the publish checklist asks for three).
- * Reset when another template opens.
+ * it is never saved as part of the card: the reference example (the
+ * template's stored example with its signed URL, or a local object URL while
+ * an upload runs or after it failed), whether it shows beside the card, the
+ * last smart start and the learners looked at (the publish checklist asks
+ * for three). Reset when another template opens, unless the new card's
+ * example was primed just before it opened (New card dialog).
  */
 import { useSyncExternalStore } from "react";
 
 export interface ReferencePhoto {
   url: string;
   name: string;
+  /** image/png, image/jpeg, image/webp ... or application/pdf. */
+  mime?: string;
+  /** The stored asset (server copy); null while only on this device. */
+  assetId?: number | null;
+  /** The url is an object URL this session made (revoked when replaced). */
+  local?: boolean;
 }
+
+export const isPdfReference = (r: Pick<ReferencePhoto, "mime" | "name"> | null | undefined) =>
+  !!r && (r.mime === "application/pdf" || (!r.mime && /\.pdf$/i.test(r.name)));
 
 export interface SmartStartResult {
   text: string;
@@ -26,6 +37,10 @@ export interface StudioSession {
   /** String(studentId) of every learner shown on the canvas. */
   seen: string[];
 }
+
+const revoke = (r: ReferencePhoto | null) => {
+  if (r?.local !== false && r?.url.startsWith("blob:")) URL.revokeObjectURL(r.url);
+};
 
 const EMPTY: StudioSession = { templateId: null, reference: null, compare: false, opacity: 1, smart: null, seen: [] };
 let state: StudioSession = EMPTY;
@@ -45,15 +60,39 @@ export const studioSession = {
   /** Start a fresh session when another template opens. */
   forTemplate(templateId: number | null) {
     if (state.templateId === templateId) return;
-    if (state.reference) URL.revokeObjectURL(state.reference.url);
+    revoke(state.reference);
     set({ ...EMPTY, templateId });
   },
-  setReference(file: Blob, name: string) {
-    if (state.reference) URL.revokeObjectURL(state.reference.url);
-    set({ reference: { url: URL.createObjectURL(file), name }, compare: true });
+  /** Open the next template with this example beside the card (New card dialog, before navigating). */
+  prime(templateId: number, file: Blob, name: string, assetId: number | null) {
+    revoke(state.reference);
+    set({ ...EMPTY, templateId, reference: { url: URL.createObjectURL(file), name, mime: file.type, assetId, local: true }, compare: true });
+  },
+  /** A file picked on this device (shown at once; assetId follows when the upload lands). */
+  setReference(file: Blob, name: string, assetId: number | null = null) {
+    revoke(state.reference);
+    set({ reference: { url: URL.createObjectURL(file), name, mime: file.type, assetId, local: true }, compare: true });
+  },
+  /** The upload of the current local example landed. */
+  setReferenceAsset(assetId: number | null) {
+    if (state.reference) set({ reference: { ...state.reference, assetId } });
+  },
+  /** The template's stored example (GET /:id). Keeps a local copy of the same asset (no flash). */
+  setStoredReference(templateId: number, ref: { asset_id: number; url: string; mime: string; name: string } | null) {
+    if (state.templateId !== templateId) return;
+    if (!ref) {
+      if (state.reference && state.reference.assetId != null) {
+        revoke(state.reference);
+        set({ reference: null, compare: false });
+      }
+      return;
+    }
+    if (state.reference && (state.reference.assetId === ref.asset_id || state.reference.assetId == null)) return;
+    revoke(state.reference);
+    set({ reference: { url: ref.url, name: ref.name, mime: ref.mime, assetId: ref.asset_id, local: false } });
   },
   clearReference() {
-    if (state.reference) URL.revokeObjectURL(state.reference.url);
+    revoke(state.reference);
     set({ reference: null, compare: false });
   },
   setCompare: (compare: boolean) => set({ compare }),

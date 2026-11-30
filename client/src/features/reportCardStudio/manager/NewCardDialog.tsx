@@ -1,23 +1,37 @@
 /**
- * New card: start from a ready-made card (server presets, falling back to
- * the engine's built-in ones) or copy one of the school's cards, then name
- * it (V20: 3-120 characters, unique). Opens the new card at step 1.
+ * New card: pick where the card starts from, in sections of preview cards:
+ * the school's own cards (copied), the shared library (cards other schools
+ * published), the ready-made cards and a blank card. Optionally add an
+ * example of the card the school uses today; it is uploaded to the new
+ * template after Create and the Studio opens with it beside the card.
+ * The body scrolls; the name and Create stay in a sticky footer.
  */
 import { useEffect, useMemo, useState } from "react";
-import { Check, Loader2 } from "lucide-react";
-import { PRESET_KEYS, presetDefinition } from "../../../vendor/report-card-engine";
+import { Loader2, Search, X } from "lucide-react";
+import { BLANK_KEY, PRESET_KEYS, blankDefinition, presetDefinition } from "../../../vendor/report-card-engine";
 import type { TemplateDefinition } from "../../../vendor/report-card-engine";
 import { toStudioError } from "../api/errors";
+import { studioSession } from "../canvas/session";
 import StudioDialog from "../ui/StudioDialog";
+import InfoTip from "../ui/InfoTip";
 import { Btn } from "../ui/controls";
-import { RowsSkeleton } from "../ui/skeletons";
 import { notify } from "../ui/notify";
 import { useDelayedFlag } from "../hooks/useDelayedFlag";
-import { managerApi } from "./api";
-import TemplateThumb from "./TemplateThumb";
-import { validName } from "./helpers";
-import type { ManagerTemplate, WireDetail } from "./types";
+import ReferenceDrop from "../reference/ReferenceDrop";
+import ReferenceFileTile from "../reference/ReferenceFileTile";
+import { isPdfFile } from "../reference/referenceFile";
+import { managerApi, startApi } from "./api";
+import { bindingLabel } from "./bindingsFlow";
+import type { Directory } from "./directory";
+import LibraryItemDialog from "./LibraryItemDialog";
+import { StartCard, StartCardSkeleton, type StartCardMenu } from "./StartCard";
+import { copyName, statusOf, validName } from "./helpers";
+import type { LibraryItem, ManagerTemplate, WireDetail } from "./types";
 import { MANAGER_STRINGS as M } from "./strings";
+
+const D = M.newDialog;
+/** Above this many of the school's cards, a search box filters them. */
+export const SEARCH_FROM = 6;
 
 interface StartOption {
   from: string;
@@ -31,144 +45,427 @@ interface StartOption {
 const presetDef = (key: string): TemplateDefinition | null => ((PRESET_KEYS as readonly string[]).includes(key) ? presetDefinition(key as (typeof PRESET_KEYS)[number]) : null);
 const option = (key: string, from: string, name: string, def: TemplateDefinition | null): StartOption => ({
   from,
-  title: M.newDialog.presetNames[key] ?? name,
-  hint: M.newDialog.presetHints[key] ?? "",
-  tags: M.newDialog.presetTags[key] ?? [],
+  title: D.presetNames[key] ?? name,
+  hint: D.presetHints[key] ?? "",
+  tags: D.presetTags[key] ?? [],
   def: def ?? presetDef(key),
 });
 const builtIn = (): StartOption[] => PRESET_KEYS.map((k) => option(k, `preset:${k}`, k, null));
 
-export default function NewCardDialog({ templates, onClose, onCreated }: { templates: ManagerTemplate[]; onClose: () => void; onCreated: (d: WireDetail) => void }) {
+const BLANK_FROM = BLANK_KEY;
+const norm = (s: string) => s.trim().toLowerCase();
+
+export interface NewCardDialogProps {
+  templates: ManagerTemplate[];
+  /** Programme names for the school's cards (shared directory); optional. */
+  dir?: Directory | null;
+  onClose: () => void;
+  onCreated: (d: WireDetail) => void;
+}
+
+export default function NewCardDialog({ templates, dir = null, onClose, onCreated }: NewCardDialogProps) {
   const [presets, setPresets] = useState<StartOption[] | null>(null);
+  const [library, setLibrary] = useState<LibraryItem[] | null>(null);
+  const [libraryFailed, setLibraryFailed] = useState(false);
+  const [canManageLibrary, setCanManageLibrary] = useState(false);
   const [from, setFrom] = useState("preset:cambridge");
-  const [name, setName] = useState<string>(M.newDialog.defaultName);
+  const [query, setQuery] = useState("");
+  const [name, setName] = useState<string>(D.defaultName);
+  const [nameTouched, setNameTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const showSkeleton = useDelayedFlag(!presets);
+  const [example, setExample] = useState<File | null>(null);
+  const [exampleUrl, setExampleUrl] = useState<string | null>(null);
+  const [editing, setEditing] = useState<LibraryItem | null>(null);
+  const showPresetSkeleton = useDelayedFlag(!presets);
+  const showLibrarySkeleton = useDelayedFlag(library == null && !libraryFailed);
+  const blank = useMemo(() => {
+    try {
+      return blankDefinition();
+    } catch {
+      return null;
+    }
+  }, []);
 
   useEffect(() => {
     let live = true;
-    managerApi
-      .presets()
+    Promise.resolve()
+      .then(() => managerApi.presets())
       .then((list) => {
         if (!live) return;
-        setPresets(list.length ? list.map((p) => option(p.key, p.from || `preset:${p.key}`, p.name, p.definition)) : builtIn());
+        setPresets(list?.length ? list.map((p) => option(p.key, p.from || `preset:${p.key}`, p.name, p.definition)) : builtIn());
       })
       .catch(() => {
         if (!live) return;
         setPresets(builtIn());
-        notify.info(M.newDialog.presetsFailed);
+        notify.info(D.presetsFailed);
+      });
+    Promise.resolve()
+      .then(() => startApi.library())
+      .then((r) => {
+        if (!live) return;
+        setLibrary(r?.items ?? []);
+        setCanManageLibrary(!!r?.can_manage);
+      })
+      .catch(() => {
+        if (!live) return;
+        setLibraryFailed(true);
+        setLibrary([]);
+        notify.info(D.libraryFailed, { id: "rcs-library-load" });
       });
     return () => {
       live = false;
     };
   }, []);
 
+  // A thumbnail of the picked image; PDFs show their name.
+  useEffect(() => {
+    if (!example || isPdfFile(example) || typeof URL.createObjectURL !== "function") {
+      setExampleUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(example);
+    setExampleUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [example]);
+
   const copies = useMemo(() => templates.filter((t) => t.status !== "archived"), [templates]);
+  const programmesOf = (t: ManagerTemplate) => t.bindings.map((b) => bindingLabel(dir, b));
+  const shownCopies = useMemo(() => {
+    const q = norm(query);
+    if (!q || copies.length <= SEARCH_FROM) return copies;
+    return copies.filter((t) => norm(t.name).includes(q) || t.bindings.some((b) => norm(bindingLabel(dir, b)).includes(q)));
+  }, [copies, query, dir]);
+
   const v = name.trim();
-  const taken = templates.some((t) => t.name.trim().toLowerCase() === v.toLowerCase());
-  const problem = !validName(v) ? M.newDialog.nameRule : taken ? M.newDialog.nameTaken : null;
+  const taken = (n: string) => templates.some((t) => norm(t.name) === norm(n));
+  const problem = !validName(v) ? D.nameRule : taken(v) ? D.nameTaken : null;
+
+  /** Choose a start; suggest a name from it while the person hasn't typed one. */
+  const choose = (next: string, suggested?: string) => {
+    setFrom(next);
+    if (nameTouched) return;
+    const base = suggested ? (taken(suggested) ? copyName(suggested, taken) : suggested) : D.defaultName;
+    setName(base.slice(0, 120));
+    setError(null);
+  };
+
+  const startingLabel = useMemo(() => {
+    if (from === BLANK_FROM) return D.blankTitle;
+    if (from.startsWith("template:")) return copies.find((t) => `template:${t.id}` === from)?.name ?? "";
+    if (from.startsWith("library:")) return library?.find((i) => `library:${i.id}` === from)?.name ?? "";
+    return presets?.find((p) => p.from === from)?.title ?? "";
+  }, [from, copies, library, presets]);
+
+  const uploadExample = async (created: WireDetail, file: File) => {
+    const id = notify.loading(D.example.uploading);
+    try {
+      const ref = await startApi.uploadReference(created.id, file);
+      studioSession.prime(created.id, file, file.name, ref?.asset_id ?? null);
+      notify.done(id, D.example.uploaded);
+    } catch (e) {
+      // The card exists: open it anyway, with the example on this device only.
+      studioSession.prime(created.id, file, file.name, null);
+      notify.dismiss(id);
+      notify.error(D.example.uploadFailed, { detail: toStudioError(e).message });
+    }
+  };
 
   const create = async () => {
     if (problem || busy) return;
     setBusy(true);
     setError(null);
+    let created: WireDetail;
     try {
-      const created = await managerApi.create({ from, name: v });
-      notify.success(M.toasts.created(v));
-      onCreated(created);
+      created = await managerApi.create({ from, name: v });
     } catch (e) {
       const err = toStudioError(e);
-      const msg = err.code === "NAME_TAKEN" ? M.newDialog.nameTaken : err.message;
+      const msg = err.code === "NAME_TAKEN" ? D.nameTaken : err.message;
       setError(msg);
       notify.error(msg, err.code === "NAME_TAKEN" ? {} : { actionLabel: M.errors.retry, onAction: () => void create() });
       setBusy(false);
+      return;
+    }
+    notify.success(M.toasts.created(v));
+    if (example) await uploadExample(created, example);
+    onCreated(created);
+  };
+
+  const pickExample = (f: File) => {
+    setExample(f);
+    notify.info(D.example.added(f.name));
+  };
+
+  const removeLibraryItem = async (item: LibraryItem) => {
+    try {
+      await startApi.removeLibrary(item.id);
+      setLibrary((list) => (list ?? []).filter((x) => x.id !== item.id));
+      if (from === `library:${item.id}`) choose("preset:cambridge");
+      notify.success(M.library.removed(item.name));
+      return true;
+    } catch (e) {
+      notify.error(M.library.removeFailed(item.name), { detail: toStudioError(e).message, actionLabel: M.errors.retry, onAction: () => void removeLibraryItem(item) });
+      return false;
     }
   };
 
-  const tile = (o: StartOption) => {
-    const on = from === o.from;
-    return (
-      <button key={o.from} type="button" className="rcs-start" aria-pressed={on} onClick={() => setFrom(o.from)} disabled={busy}>
-        <span className="rcs-start-preview">
-          {o.def ? <TemplateThumb id={0} def={o.def} stamp={null} /> : null}
-          {on ? (
-            <span className="rcs-start-check" aria-hidden="true">
-              <Check size={14} strokeWidth={3} />
-            </span>
-          ) : null}
-        </span>
-        <span className="rcs-start-body">
-          <span className="rcs-start-title">{o.title}</span>
-          {o.hint ? <span className="rcs-start-hint">{o.hint}</span> : null}
-          {o.tags.length ? (
-            <span className="rcs-start-tags">
-              {o.tags.map((t) => (
-                <span key={t}>{t}</span>
-              ))}
-            </span>
-          ) : null}
-          {on ? <span className="sr-only">{M.newDialog.selected}</span> : null}
-        </span>
-      </button>
-    );
-  };
+  const libraryMenu = (item: LibraryItem): StartCardMenu | undefined =>
+    canManageLibrary
+      ? {
+          label: M.library.more(item.name),
+          onEdit: () => setEditing(item),
+          onRemove: () => removeLibraryItem(item),
+        }
+      : undefined;
+
+  const libraryCount = library?.length ?? 0;
 
   return (
-    <StudioDialog label={M.newDialog.title} onClose={busy ? () => undefined : onClose} wide>
-      <h2>{M.newDialog.title}</h2>
-      <div aria-busy={!presets}>
-        {presets ? <div className="rcs-starts">{presets.map((p) => tile(p))}</div> : showSkeleton ? <RowsSkeleton rows={3} /> : <div style={{ minHeight: 248 }} />}
-        <span className="sr-only" role="status" aria-live="polite">
-          {presets ? "" : M.newDialog.loading}
-        </span>
-      </div>
-      {copies.length ? (
-        <div className="grid gap-1.5">
-          <span className="rcs-hint">{M.newDialog.copyFrom}</span>
-          <div className="flex flex-wrap gap-1.5">
-            {copies.map((t) => (
-              <button key={t.id} type="button" className="rcs-chip" aria-pressed={from === `template:${t.id}`} onClick={() => setFrom(`template:${t.id}`)} disabled={busy}>
-                {t.name}
-              </button>
-            ))}
+    <StudioDialog label={D.title} onClose={busy ? () => undefined : onClose} className="rcs-newcard">
+      <header className="rcs-newcard-head">
+        <h2>{D.title}</h2>
+        <p className="rcs-hint">{D.subtitle}</p>
+      </header>
+
+      <div className="rcs-newcard-body" aria-busy={!presets || library == null}>
+        {copies.length ? (
+          <section className="rcs-ssec" aria-labelledby="rcs-ssec-school">
+            <div className="rcs-ssec-head">
+              <h3 id="rcs-ssec-school">{D.sections.school}</h3>
+              <span className="rcs-pill mute">{D.count(copies.length)}</span>
+              <span className="grow" />
+              {copies.length > SEARCH_FROM ? (
+                <div className="rcs-search" role="search">
+                  <Search size={14} aria-hidden="true" />
+                  <input type="search" aria-label={D.search} placeholder={D.searchPlaceholder} value={query} onChange={(e) => setQuery(e.target.value)} />
+                  {query ? (
+                    <button type="button" aria-label={D.clearSearch} onClick={() => setQuery("")}>
+                      <X size={13} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+            <p className="rcs-hint">{D.sections.schoolHint}</p>
+            {shownCopies.length ? (
+              <div className="rcs-starts auto">
+                {shownCopies.map((t) => {
+                  const st = statusOf(t);
+                  const progs = programmesOf(t);
+                  return (
+                    <StartCard
+                      key={t.id}
+                      selected={from === `template:${t.id}`}
+                      disabled={busy}
+                      onSelect={() => choose(`template:${t.id}`, t.name)}
+                      title={t.name}
+                      thumb={{ id: t.id, def: t.thumbnailDef, stamp: t.draftUpdatedAt ?? t.updatedAt }}
+                      meta={
+                        <>
+                          <span className={`rcs-pill ${st.tone}`}>{st.text}</span>
+                          <span>{D.usedBy(progs.length)}</span>
+                        </>
+                      }
+                      tags={progs}
+                    />
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="rcs-hint" role="status">
+                {D.noMatch(query.trim())}
+              </p>
+            )}
+          </section>
+        ) : null}
+
+        {library == null || libraryCount ? (
+          <section className="rcs-ssec" aria-labelledby="rcs-ssec-library" aria-busy={library == null}>
+            <div className="rcs-ssec-head">
+              <h3 id="rcs-ssec-library">
+                {D.sections.library} <InfoTip term="shared_library" />
+              </h3>
+              {libraryCount ? <span className="rcs-pill mute">{D.count(libraryCount)}</span> : null}
+            </div>
+            <p className="rcs-hint">{D.sections.libraryHint}</p>
+            {library == null ? (
+              showLibrarySkeleton ? (
+                <div className="rcs-starts auto" aria-hidden="true" data-testid="library-skeleton">
+                  <StartCardSkeleton />
+                  <StartCardSkeleton />
+                  <StartCardSkeleton />
+                </div>
+              ) : (
+                <div style={{ minHeight: 120 }} />
+              )
+            ) : (
+              <div className="rcs-starts auto">
+                {library.map((item) => (
+                  <StartCard
+                    key={item.id}
+                    selected={from === `library:${item.id}`}
+                    disabled={busy}
+                    onSelect={() => choose(`library:${item.id}`, item.name)}
+                    title={item.name}
+                    hint={item.description ?? ""}
+                    thumb={{ id: 0, def: item.definition, stamp: null }}
+                    meta={
+                      <>
+                        {item.source_school ? <span>{D.fromSchool(item.source_school)}</span> : null}
+                        <span className="rcs-pill mute">{D.libraryVersion(item.version)}</span>
+                      </>
+                    }
+                    tags={item.tags}
+                    menu={libraryMenu(item)}
+                  />
+                ))}
+              </div>
+            )}
+            <span className="sr-only" role="status" aria-live="polite">
+              {library == null ? D.loading : ""}
+            </span>
+          </section>
+        ) : null}
+
+        <section className="rcs-ssec" aria-labelledby="rcs-ssec-presets" aria-busy={!presets}>
+          <div className="rcs-ssec-head">
+            <h3 id="rcs-ssec-presets">{D.sections.presets}</h3>
           </div>
-        </div>
-      ) : null}
-      <label className="rcs-hint grid gap-1" htmlFor="rcs-new-card-name">
-        {M.newDialog.nameLabel}
-        <input
-          id="rcs-new-card-name"
-          type="text"
-          className="rounded-xl border border-[var(--line)] bg-[var(--raised)] px-3 py-2 text-[var(--fg)]"
-          value={name}
-          maxLength={140}
-          aria-invalid={!!problem || !!error}
-          aria-describedby="rcs-new-card-name-err"
-          onChange={(e) => {
-            setName(e.target.value);
-            setError(null);
-          }}
-          onKeyDown={(e) => e.key === "Enter" && void create()}
-        />
-        <span id="rcs-new-card-name-err" style={{ color: "var(--bad)" }} aria-live="polite">
-          {error || problem || ""}
-        </span>
-      </label>
-      <div className="rcs-row justify-end">
-        <Btn variant="ghost" onClick={onClose} disabled={busy}>
-          {M.newDialog.cancel}
-        </Btn>
-        <Btn variant="pri" onClick={() => void create()} disabled={busy || !!problem}>
-          {busy ? (
-            <>
-              <Loader2 size={14} className="animate-spin" aria-hidden="true" /> {M.newDialog.creating}
-            </>
+          <p className="rcs-hint">{D.sections.presetsHint}</p>
+          {presets ? (
+            <div className="rcs-starts auto">
+              {presets.map((o) => (
+                <StartCard
+                  key={o.from}
+                  selected={from === o.from}
+                  disabled={busy}
+                  onSelect={() => choose(o.from)}
+                  title={o.title}
+                  hint={o.hint}
+                  thumb={o.def ? { id: 0, def: o.def, stamp: null } : null}
+                  tags={o.tags}
+                />
+              ))}
+            </div>
+          ) : showPresetSkeleton ? (
+            <div className="rcs-starts auto" aria-hidden="true" data-testid="presets-skeleton">
+              <StartCardSkeleton />
+              <StartCardSkeleton />
+              <StartCardSkeleton />
+            </div>
           ) : (
-            M.newDialog.create
+            <div style={{ minHeight: 248 }} />
           )}
-        </Btn>
+          <span className="sr-only" role="status" aria-live="polite">
+            {presets ? "" : D.loading}
+          </span>
+        </section>
+
+        <section className="rcs-ssec" aria-labelledby="rcs-ssec-blank">
+          <div className="rcs-ssec-head">
+            <h3 id="rcs-ssec-blank">{D.sections.blank}</h3>
+          </div>
+          <div className="rcs-starts auto">
+            <StartCard
+              className="blank"
+              selected={from === BLANK_FROM}
+              disabled={busy}
+              onSelect={() => choose(BLANK_FROM)}
+              title={D.blankTitle}
+              hint={D.blankHint}
+              thumb={blank ? { id: 0, def: blank, stamp: null } : null}
+              tags={D.blankTags}
+            />
+          </div>
+        </section>
+
+        <section className="rcs-ssec rcs-newcard-example" aria-labelledby="rcs-ssec-example">
+          <div className="rcs-ssec-head">
+            <h3 id="rcs-ssec-example">
+              {D.example.title} <InfoTip term="reference_example" />
+            </h3>
+            <span className="rcs-pill mute">{D.example.optional}</span>
+          </div>
+          <p className="rcs-hint">{D.example.text}</p>
+          {example ? (
+            <ReferenceFileTile url={exampleUrl} name={example.name} pdf={isPdfFile(example)} pdfLabel={D.example.pdf} note={D.example.rules}>
+              <Btn
+                size="sm"
+                variant="ghost"
+                aria-label={D.example.remove}
+                title={D.example.remove}
+                disabled={busy}
+                onClick={() => {
+                  setExample(null);
+                  notify.info(D.example.removed);
+                }}
+              >
+                <X size={14} aria-hidden="true" />
+              </Btn>
+            </ReferenceFileTile>
+          ) : (
+            <ReferenceDrop
+              onPick={pickExample}
+              title={D.example.drop}
+              hint={D.example.rules}
+              chooseLabel={D.example.choose}
+              messages={{ wrongType: D.example.wrongType, tooBig: D.example.tooBig }}
+              disabled={busy}
+            />
+          )}
+        </section>
       </div>
+
+      <footer className="rcs-newcard-foot">
+        <label className="rcs-field" htmlFor="rcs-new-card-name">
+          <span>
+            {D.nameLabel}
+            {startingLabel ? <span className="rcs-hint"> · {D.startingFrom(startingLabel)}</span> : null}
+          </span>
+          <input
+            id="rcs-new-card-name"
+            type="text"
+            value={name}
+            maxLength={140}
+            aria-invalid={!!problem || !!error}
+            aria-describedby="rcs-new-card-name-err"
+            onChange={(e) => {
+              setName(e.target.value);
+              setNameTouched(true);
+              setError(null);
+            }}
+            onKeyDown={(e) => e.key === "Enter" && void create()}
+          />
+          <span id="rcs-new-card-name-err" className="err" aria-live="polite">
+            {error || problem || ""}
+          </span>
+        </label>
+        <div className="rcs-row justify-end pb-5">
+          <Btn variant="ghost" onClick={onClose} disabled={busy}>
+            {D.cancel}
+          </Btn>
+          <Btn variant="pri" onClick={() => void create()} disabled={busy || !!problem}>
+            {busy ? (
+              <>
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" /> {D.creating}
+              </>
+            ) : (
+              D.create
+            )}
+          </Btn>
+        </div>
+      </footer>
+
+      {editing ? (
+        <LibraryItemDialog
+          mode={{ kind: "edit", item: editing }}
+          onClose={() => setEditing(null)}
+          onDone={(item) => {
+            setLibrary((list) => (list ?? []).map((x) => (x.id === item.id ? item : x)));
+            setEditing(null);
+          }}
+        />
+      ) : null}
     </StudioDialog>
   );
 }

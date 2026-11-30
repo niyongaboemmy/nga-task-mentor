@@ -14,6 +14,59 @@ export interface StudioFlags {
   engine_v2: "off" | "shadow" | "on";
   can_view: boolean;
   can_manage: boolean;
+  /** A vision-capable AI provider is configured and AI is allowed by policy (POST /:id/reference/suggest). */
+  ai_suggest_available?: boolean;
+  /** Caller may publish to, rename in and remove from the shared library (primary school + REPORT_CARD_LIBRARY_MANAGE). */
+  can_manage_library?: boolean;
+}
+
+/** One card of the shared library (GET /library), kept by the primary school for every school. */
+export interface LibraryItem {
+  id: number;
+  name: string;
+  description: string | null;
+  tags: string[];
+  preset_of: string | null;
+  orientation: "portrait" | "landscape";
+  definition: TemplateDefinition;
+  source_school: string | null;
+  version: number;
+  updated_at: string;
+}
+
+export interface LibraryList {
+  items: LibraryItem[];
+  can_manage: boolean;
+}
+
+/** Body of POST /library and PATCH /library/:id (name 3-120, description <= 300, tags <= 6 of <= 24). */
+export interface LibraryBody {
+  name?: string;
+  description?: string;
+  tags?: string[];
+}
+
+/** The school's current card, uploaded as an example (image or PDF) for one template. */
+export interface TemplateReference {
+  asset_id: number;
+  /** Signed URL, like the other asset URLs. */
+  url: string;
+  mime: string;
+  name: string;
+}
+
+export interface SuggestionChange {
+  label: string;
+  /** JSON merge patch (RFC 7386) on the template definition. */
+  patch: Record<string, unknown>;
+}
+
+/** POST /:id/reference/suggest: settings the AI read from the example. */
+export interface ReferenceSuggestion {
+  preset: "normal" | "tvet" | "cambridge" | "blank";
+  orientation: "portrait" | "landscape";
+  changes: SuggestionChange[];
+  notes?: string;
 }
 
 export interface ThumbSummary {
@@ -71,6 +124,8 @@ export interface WireDetail {
   brand: { theme: Partial<Theme>; etag: string | null };
   /** "asset:<id>" -> signed URL. */
   assets: Record<string, string>;
+  /** The uploaded example of the school's current card, or null. */
+  reference?: TemplateReference | null;
   created_at: string | null;
   updated_at: string | null;
   removed_bindings?: TemplateBinding[];

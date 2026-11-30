@@ -21,6 +21,18 @@ export interface GenerateJSONParams {
   maxOutputTokens?: number;
 }
 
+/** One image sent with a prompt (vision). */
+export interface ImageInput {
+  /** Base64 bytes, without a data: prefix. */
+  data: string;
+  /** image/png, image/jpeg or image/webp. */
+  mime: string;
+}
+
+export interface GenerateVisionJSONParams extends GenerateJSONParams {
+  image: ImageInput;
+}
+
 export interface GenerateTextOptions {
   /** Caller will parse the reply as JSON — providers that support a JSON output mode should use it. */
   json?: boolean;
@@ -44,4 +56,9 @@ export interface AIProvider {
    * result themselves (see generateFreeformJSON in generate.ts for the JSON case).
    */
   generateText(prompt: string, maxOutputTokens?: number, opts?: GenerateTextOptions): Promise<string>;
+  /**
+   * Structured completion over a prompt plus ONE image. Only providers whose
+   * model reads images implement it (Gemini, OpenAI); see vision.ts.
+   */
+  generateVisionJSON?<T = any>(params: GenerateVisionJSONParams): Promise<T>;
 }
