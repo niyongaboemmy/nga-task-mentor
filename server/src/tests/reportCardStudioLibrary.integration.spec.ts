@@ -55,7 +55,8 @@ const BASE = "/api/report-card-templates";
 const world: MisWorld = { yearName: `RCS Lib ${RUN}`, termName: "Term 1", groups: [], students: {}, assignments: [], subjects: [] };
 const ON: AiPolicy = { ...AI_POLICY_DEFAULT, v: 31, enabled: true };
 const OFF: AiPolicy = { ...AI_POLICY_DEFAULT, v: 32, enabled: false };
-const AI_ENV = ["GEMINI_API_KEY", "OPENAI_API_KEY", "PDFTOPPM_PATH"] as const;
+// Every key that turns on a provider reading images (from .env too): no test may reach a real AI.
+const AI_ENV = ["GEMINI_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GLM_API_KEY", "GROQ_API_KEY", "DEEPSEEK_API_KEY", "PDFTOPPM_PATH"] as const;
 const envBefore: Record<string, string | undefined> = {};
 
 let app: ReturnType<typeof buildTestApp>;

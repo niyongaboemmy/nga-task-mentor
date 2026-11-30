@@ -1,6 +1,7 @@
 import OpenAI from "openai";
-import { AIProvider, GenerateJSONParams } from "./types";
+import { AIProvider, GenerateJSONParams, GenerateVisionJSONParams } from "./types";
 import { matchesSchema } from "./schemaValidator";
+import { jsonOnlyInstruction, parseJsonObject } from "./jsonObject";
 
 /**
  * OpenRouter, restricted to FREE models only.
@@ -34,6 +35,18 @@ export function freeModels(): string[] {
   return (free.length ? free : DEFAULT_MODELS).slice(0, MAX_MODELS);
 }
 
+/**
+ * Free models that read images (Report Card Studio "Build from my example").
+ * OPENROUTER_VISION_MODELS overrides; the same ":free" guard applies, and the
+ * "openrouter/free" router is never used here (it may pick a text-only model).
+ */
+const DEFAULT_VISION_MODELS = ["google/gemma-3-27b-it:free", "mistralai/mistral-small-3.2-24b-instruct:free", "qwen/qwen2.5-vl-72b-instruct:free"];
+export function freeVisionModels(): string[] {
+  const configured = (process.env.OPENROUTER_VISION_MODELS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const free = configured.filter((id) => id.endsWith(":free"));
+  return (free.length ? free : DEFAULT_VISION_MODELS).slice(0, MAX_MODELS);
+}
+
 const isConfigured = () => !!process.env.OPENROUTER_API_KEY;
 
 let client: OpenAI | null = null;
@@ -56,16 +69,25 @@ function getClient(): OpenAI {
   return client;
 }
 
-async function complete(messages: OpenAI.ChatCompletionMessageParam[], maxOutputTokens?: number, json?: boolean) {
-  const models = freeModels();
-  const completion: any = await getClient().chat.completions.create({
-    model: models[0],
-    // OpenRouter-only field, passed through in the request body by the SDK.
-    ...({ models } as {}),
-    ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
-    messages,
-    ...(json ? { response_format: { type: "json_object" as const } } : {}),
-  });
+async function complete(
+  messages: OpenAI.ChatCompletionMessageParam[],
+  maxOutputTokens?: number,
+  json?: boolean,
+  opts: { models?: string[]; signal?: AbortSignal } = {},
+) {
+  const models = (opts.models ?? freeModels()).filter(isFreeModel);
+  if (!models.length) throw new Error("OpenRouter: no free model configured");
+  const completion: any = await getClient().chat.completions.create(
+    {
+      model: models[0],
+      // OpenRouter-only field, passed through in the request body by the SDK.
+      ...({ models } as {}),
+      ...(maxOutputTokens ? { max_tokens: maxOutputTokens } : {}),
+      messages,
+      ...(json ? { response_format: { type: "json_object" as const } } : {}),
+    },
+    opts.signal ? { signal: opts.signal } : undefined,
+  );
 
   // Upstream failures can come back as HTTP 200 with an error body; give them a status so
   // isQuotaError sees a 429 as quota.
@@ -113,5 +135,26 @@ export const openrouterProvider: AIProvider = {
 
   async generateText(prompt: string, maxOutputTokens?: number): Promise<string> {
     return complete([{ role: "user", content: prompt }], maxOutputTokens);
+  },
+
+  visionModel: () => freeVisionModels()[0],
+
+  async generateVisionJSON<T = any>(params: GenerateVisionJSONParams): Promise<T> {
+    const text = await complete(
+      [
+        { role: "system", content: jsonOnlyInstruction(params.schema) },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: params.prompt },
+            { type: "image_url", image_url: { url: `data:${params.image.mime};base64,${params.image.data}` } },
+          ],
+        },
+      ],
+      params.maxOutputTokens,
+      true,
+      { models: freeVisionModels(), signal: params.signal },
+    );
+    return parseJsonObject(text) as T;
   },
 };

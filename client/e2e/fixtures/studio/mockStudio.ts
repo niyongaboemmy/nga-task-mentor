@@ -6,7 +6,7 @@
  * "Hillside Academy", invented learners); no real people appear here.
  */
 import type { Page, Route, Request } from "@playwright/test";
-import { BLANK_KEY, blankDefinition, presetDefinition, type PresetKey } from "../../../src/vendor/report-card-engine";
+import { BLANK_KEY, blankDefinition, buildFromSpec, presetDefinition, type CardSpec, type PresetKey } from "../../../src/vendor/report-card-engine";
 import type { TemplateDefinition } from "../../../src/vendor/report-card-engine";
 import { CORS_HEADERS } from "../../helpers/auth";
 
@@ -185,6 +185,53 @@ const MOCK_SUGGESTION = {
   notes: "The example looks like a TVET module card.",
 };
 
+/** What the mocked AI "reads" from an example (a Cambridge annual card; invented values). */
+export const MOCK_BUILD_SPEC: CardSpec = {
+  kind: "cambridge",
+  orientation: "landscape",
+  header: { variant: "crest_contacts_accreditation", has_accreditation_logo: true, title_annual: "ANNUAL REPORT CARD" },
+  identity: [{ field: "name", label: "Student Name" }, { field: "class", label: "Class" }, { field: "year", label: "Academic Year" }],
+  table: { per_term: ["total", "grade", "class_avg"], year: ["total", "grade"], after: ["comment", "teacher"], summary_rows: ["total", "pct", "position"] },
+  grading: {
+    type: "letters",
+    bands: ["A*", "A", "B", "C", "D", "E", "F", "G"].map((letter, i) => ({ letter, min: 90 - i * 10 })).concat([{ letter: "U", min: 0 }]),
+  },
+  comments: { per_subject: true, class_teacher: true, head_teacher: true },
+  decision: { mode: "manual", options: ["Promoted", "Advised to repeat", "Dismissed"] },
+  signatures: ["Class Teacher", "Head Teacher", "Parent/Guardian"],
+  key: true,
+  colors: { accent: "#1e3a8a" },
+};
+
+/** SSE body of a build: progress stages, then "result" (or "error"). */
+export function buildEventStream(payload: unknown, opts: { fail?: boolean } = {}): string {
+  const ev = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const p = (stage: string, message: string, provider?: string) => ev("progress", { stage, message, elapsed_ms: 0, ...(provider ? { provider, model: `${provider}-vision` } : {}) });
+  if (opts.fail) {
+    const tried = [
+      { provider: "gemini", model: "gemini-vision", outcome: "timeout", ms: 25000 },
+      { provider: "openrouter", model: "openrouter-vision", outcome: "invalid_json", ms: 9000 },
+    ];
+    return (
+      p("reading", "Reading your card") +
+      p("provider", "Trying Google Gemini", "gemini") +
+      p("provider", "Trying OpenRouter (free)", "openrouter") +
+      ev("progress", { stage: "error", message: "No AI provider could read the example." }) +
+      ev("error", { stage: "error", status: 422, code: "AI_UNAVAILABLE", message: "No AI provider could read the example.", details: { tried } })
+    );
+  }
+  return (
+    ": ping\n\n" +
+    p("reading", "Reading your card") +
+    p("provider", "Trying Google Gemini", "gemini") +
+    p("provider", "Trying OpenRouter (free)", "openrouter") +
+    p("building", "Building the table", "openrouter") +
+    p("saving", "Saving", "openrouter") +
+    p("done", "Done", "openrouter") +
+    ev("result", payload)
+  );
+}
+
 // ─── the mock ────────────────────────────────────────────────────────────────
 
 export interface StudioMockOptions {
@@ -204,6 +251,14 @@ export interface StudioMockOptions {
   canManageLibrary?: boolean;
   /** AI suggestions are available (flags.ai_suggest_available). Default true for the manager. */
   aiSuggest?: boolean;
+  /** Building from the example is available (flags.ai_build_available). Default true for the manager. */
+  aiBuild?: boolean;
+  /** Wait (ms) before the build answers, so the stepper can be seen. */
+  buildDelay?: number;
+  /** Every provider fails the build (422 AI_UNAVAILABLE in the stream). */
+  buildFails?: boolean;
+  /** Hand the build to a real streaming server instead (POST payload = the result to stream), for screenshots. */
+  buildStreamUrl?: string;
 }
 
 export interface StudioMock {
@@ -261,6 +316,7 @@ export async function mockStudio(page: Page, options: StudioMockOptions = {}): P
   };
   const canManageLibrary = opts.canManageLibrary ?? opts.role === "manager";
   const aiSuggest = opts.aiSuggest ?? opts.role === "manager";
+  const aiBuild = opts.aiBuild ?? opts.role === "manager";
   let nextId = 100;
   let assetId = 900;
   /** Bytes of uploaded reference examples, served back from /assets/:id. */
@@ -314,6 +370,7 @@ export async function mockStudio(page: Page, options: StudioMockOptions = {}): P
         can_manage: opts.role === "manager",
         can_manage_library: canManageLibrary,
         ai_suggest_available: aiSuggest,
+        ai_build_available: aiBuild,
       });
     if (sub === "/onboarding") {
       if (method === "PUT") return json(route, 200, { onboarding: body });
@@ -448,6 +505,33 @@ export async function mockStudio(page: Page, options: StudioMockOptions = {}): P
     if (rest === "/reference/suggest") {
       if (!t.reference) return json(route, 404, { code: "NOT_FOUND", message: "Upload an example first." });
       return json(route, 200, { suggestion: MOCK_SUGGESTION });
+    }
+    if (rest === "/reference/build" && method === "POST") {
+      if (opts.role !== "manager") return json(route, 403, { code: "FORBIDDEN", message: "You cannot change templates." });
+      if (!aiBuild) return json(route, 422, { code: "AI_UNAVAILABLE", message: "AI is off for this school.", details: { tried: [] } });
+      if (!t.reference) return json(route, 404, { code: "NOT_FOUND", message: "Upload an example first." });
+      const stream = (req.headers()["accept"] || "").includes("text/event-stream");
+      if (opts.buildDelay) await sleep(opts.buildDelay);
+      let payload: Record<string, unknown> | null = null;
+      if (!opts.buildFails) {
+        const out = buildFromSpec(MOCK_BUILD_SPEC);
+        const definition = { ...out.definition, name: t.name } as TemplateDefinition;
+        t.draft = definition;
+        t.draft_dirty = true;
+        t.etag = `e${t.id}-ai${state.calls.filter((c) => /\/reference\/build$/.test(c.path)).length}`;
+        payload = { definition, built: out.built, check: out.check, provider: "openrouter", model: "openrouter-vision", ms: 8400, draft_etag: t.etag };
+      }
+      if (stream && opts.buildStreamUrl) return route.continue({ url: opts.buildStreamUrl, postData: JSON.stringify(payload ?? { fail: true }) });
+      if (!stream) {
+        if (!payload) return json(route, 422, { code: "AI_UNAVAILABLE", message: "No AI provider could read the example.", details: { tried: [{ provider: "gemini", outcome: "timeout" }] } });
+        return json(route, 200, payload);
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream; charset=utf-8",
+        headers: { ...CORS_HEADERS, "Cache-Control": "no-cache" },
+        body: buildEventStream(payload, { fail: !payload }),
+      });
     }
     if (rest === "/sample") return json(route, 404, { code: "NO_CLASS_DATA", message: "No class has cards yet." });
     if (rest === "/validate") return json(route, 200, { issues: opts.publishBlockers ?? [], blockers: !!opts.publishBlockers?.length, suggestions: [], engine_version: "2.0.0" });

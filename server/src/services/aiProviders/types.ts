@@ -31,6 +31,8 @@ export interface ImageInput {
 
 export interface GenerateVisionJSONParams extends GenerateJSONParams {
   image: ImageInput;
+  /** Aborts the request (per-provider timeout, or the person cancelled). */
+  signal?: AbortSignal;
 }
 
 export interface GenerateTextOptions {
@@ -58,7 +60,11 @@ export interface AIProvider {
   generateText(prompt: string, maxOutputTokens?: number, opts?: GenerateTextOptions): Promise<string>;
   /**
    * Structured completion over a prompt plus ONE image. Only providers whose
-   * model reads images implement it (Gemini, OpenAI); see vision.ts.
+   * model reads images implement it (Gemini, OpenAI, OpenRouter free vision
+   * models, GLM vision, Groq vision); see vision.ts. A reply that is not JSON
+   * throws a SyntaxError (callers may ask once more for a repair).
    */
   generateVisionJSON?<T = any>(params: GenerateVisionJSONParams): Promise<T>;
+  /** The model generateVisionJSON uses (for the caller's report). */
+  visionModel?(): string;
 }

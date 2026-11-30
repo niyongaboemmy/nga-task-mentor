@@ -16,6 +16,8 @@ export interface StudioFlags {
   can_manage: boolean;
   /** A vision-capable AI provider is configured and AI is allowed by policy (POST /:id/reference/suggest). */
   ai_suggest_available?: boolean;
+  /** A vision-capable AI provider is configured and AI is allowed by policy (POST /:id/reference/build). */
+  ai_build_available?: boolean;
   /** Caller may publish to, rename in and remove from the shared library (primary school + REPORT_CARD_LIBRARY_MANAGE). */
   can_manage_library?: boolean;
 }
@@ -67,6 +69,28 @@ export interface ReferenceSuggestion {
   orientation: "portrait" | "landscape";
   changes: SuggestionChange[];
   notes?: string;
+}
+
+/** Stages the build route streams (Accept: text/event-stream). */
+export type AiBuildStage = "reading" | "provider" | "building" | "saving" | "done" | "error";
+
+export interface AiBuildEvent {
+  stage: AiBuildStage;
+  provider?: string;
+  message?: string;
+}
+
+/** POST /:id/reference/build: the whole card built from the example, already saved as the draft. */
+export interface AiBuildResult {
+  definition: TemplateDefinition;
+  /** What was set, as sentences ("Landscape page"). */
+  built: string[];
+  /** What the person should check ("Weights were not printed: kept 15/10/25/50"). */
+  check: string[];
+  provider: string;
+  model: string;
+  ms: number;
+  draft_etag: string;
 }
 
 export interface ThumbSummary {

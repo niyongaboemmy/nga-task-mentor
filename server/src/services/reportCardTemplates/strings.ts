@@ -77,6 +77,17 @@ export const REFERENCE_MESSAGES = {
   noVisionProvider: "No AI service that reads pictures is set up for this school. Ask your administrator to add a Gemini or OpenAI key.",
   needsImage: "The AI reads pictures only. Upload a PNG or JPEG of the card, or a screenshot of the PDF's first page.",
   aiFailed: "The AI could not read the example. Try again in a moment.",
+  noVisionProviderBuild: "No AI service that reads pictures is set up for this school. Ask your administrator to add a Gemini, OpenAI, OpenRouter, GLM or Groq key.",
+  buildAllFailed: "None of the AI services could read your example just now. Your card is unchanged: try again in a moment, or set it up step by step.",
+  buildCancelled: "The build was cancelled. Your card is unchanged.",
+  stage: {
+    reading: "Reading your card",
+    provider: (label: string) => `Trying ${label}`,
+    repair: (label: string) => `Asking ${label} to fix its answer`,
+    building: "Building the table",
+    saving: "Saving",
+    done: "Built from your example",
+  },
 } as const;
 
 export const NOTIFY_MESSAGES = {

@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI, SchemaType } from "@google/generative-ai";
 import { AIProvider, GenerateJSONParams, GenerateTextOptions, GenerateVisionJSONParams, JSONSchema } from "./types";
+import { parseJsonObject } from "./jsonObject";
 
 // Ported from nga_central_mis/backend/src/services/aiProviders/geminiProvider.ts,
 // adapted to the @google/generative-ai SDK already used elsewhere in this app
@@ -50,6 +51,8 @@ export const geminiProvider: AIProvider = {
     return JSON.parse(result.response.text() || "{}") as T;
   },
 
+  visionModel: () => process.env.GEMINI_VISION_MODEL || getModelName(),
+
   async generateVisionJSON<T = any>(params: GenerateVisionJSONParams): Promise<T> {
     const model = getClient().getGenerativeModel(
       {
@@ -62,8 +65,11 @@ export const geminiProvider: AIProvider = {
       },
       { timeout: 90_000 },
     );
-    const result = await model.generateContent([{ text: params.prompt }, { inlineData: { data: params.image.data, mimeType: params.image.mime } }]);
-    return JSON.parse(result.response.text() || "{}") as T;
+    const result = await model.generateContent(
+      [{ text: params.prompt }, { inlineData: { data: params.image.data, mimeType: params.image.mime } }],
+      params.signal ? { signal: params.signal } : undefined,
+    );
+    return parseJsonObject(result.response.text() || "") as T;
   },
 
   async generateText(prompt: string, maxOutputTokens?: number, opts?: GenerateTextOptions): Promise<string> {

@@ -18,3 +18,4 @@ export * from "./suggestions";
 export * from "./requirements";
 export * from "./presets";
 export * from "./checks";
+export * from "./fromSpec";

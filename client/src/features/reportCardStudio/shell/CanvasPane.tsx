@@ -13,6 +13,7 @@ import { STUDIO_STRINGS as T } from "../ui/strings";
 import { notify } from "../ui/notify";
 import { studioSession, useStudioSession } from "../canvas/session";
 import { REFERENCE_STRINGS as R } from "../reference/strings";
+import BuiltPanel from "../reference/BuiltPanel";
 
 const TIPS_KEY = "rcstudio.tipsOk";
 const DEFAULT_TERMS = [1, 2, 3];
@@ -276,6 +277,7 @@ export default function CanvasPane() {
           </div>
         ) : null}
         {fallback ? <div className="rcs-notice">{T.canvas.sampleClass}</div> : null}
+        <BuiltPanel />
         <CardCanvas />
       </div>
       <ViewBar />

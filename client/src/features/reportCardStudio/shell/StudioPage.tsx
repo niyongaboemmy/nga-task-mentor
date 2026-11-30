@@ -27,7 +27,8 @@ function Frame({ children }: { children: React.ReactNode }) {
     <div className={`rcs-root${theme === "dark" ? " rcs-dark" : ""}`}>
       <StudioStyles />
       {children}
-      <StudioToaster />
+      {/* The shell mounts its own toaster; toasts carried from the New card dialog wait for that one. */}
+      <StudioToaster carry={false} />
     </div>
   );
 }
