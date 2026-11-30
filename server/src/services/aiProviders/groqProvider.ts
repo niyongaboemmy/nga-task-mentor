@@ -1,6 +1,10 @@
 import OpenAI from "openai";
-import { AIProvider, GenerateJSONParams } from "./types";
+import { AIProvider, GenerateJSONParams, GenerateVisionJSONParams } from "./types";
 import { toStrictJsonSchema } from "./strictJsonSchema";
+import { jsonOnlyInstruction, parseJsonObject } from "./jsonObject";
+
+/** Groq's vision model (Llama 4 Scout reads images; base64 images up to 4 MB). */
+const visionModel = () => process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct";
 
 // Ported from nga_central_mis/backend/src/services/aiProviders/groqProvider.ts
 const isConfigured = () => !!process.env.GROQ_API_KEY;
@@ -46,6 +50,30 @@ export const groqProvider: AIProvider = {
 
     const text = completion.choices[0]?.message?.content || "{}";
     return JSON.parse(text) as T;
+  },
+
+  visionModel,
+
+  async generateVisionJSON<T = any>(params: GenerateVisionJSONParams): Promise<T> {
+    const completion = await getClient().chat.completions.create(
+      {
+        model: visionModel(),
+        max_completion_tokens: Math.min(params.maxOutputTokens ?? 3000, 6000),
+        messages: [
+          { role: "system", content: jsonOnlyInstruction(params.schema) },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: params.prompt },
+              { type: "image_url", image_url: { url: `data:${params.image.mime};base64,${params.image.data}` } },
+            ],
+          },
+        ],
+        response_format: { type: "json_object" },
+      } as any,
+      params.signal ? { signal: params.signal } : undefined,
+    );
+    return parseJsonObject((completion as any).choices?.[0]?.message?.content || "") as T;
   },
 
   async generateText(prompt: string, maxOutputTokens?: number): Promise<string> {

@@ -7,7 +7,9 @@
  */
 import { ToastContainer, toast, type Id, type ToastOptions } from "react-toastify";
 import { toastWithUndo } from "../../../components/ui/UndoToast";
+import { useEffect } from "react";
 import { useTheme } from "../../../contexts/ThemeContext";
+import { flushCarriedToasts } from "./carryToast";
 
 export const STUDIO_TOASTS = "rc-studio";
 const base: ToastOptions = { containerId: STUDIO_TOASTS };
@@ -91,8 +93,15 @@ export const notify = {
 };
 
 /** The Studio's toast container: bottom centre, 78 px up (above the view bar), max 3. */
-export function StudioToaster() {
+export function StudioToaster({ carry = true }: { carry?: boolean }) {
   const { theme } = useTheme();
+  // Toasts raised just before the page changed (carryToast) show here; the
+  // loading frame passes carry={false} because the shell's toaster replaces it.
+  useEffect(() => {
+    if (!carry) return;
+    const t = setTimeout(flushCarriedToasts, 0);
+    return () => clearTimeout(t);
+  }, [carry]);
   return (
     <ToastContainer
       containerId={STUDIO_TOASTS}

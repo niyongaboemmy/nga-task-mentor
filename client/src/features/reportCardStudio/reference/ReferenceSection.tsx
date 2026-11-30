@@ -7,7 +7,7 @@
  * upload lands. A failed upload keeps the local copy with Retry.
  */
 import { useRef, useState } from "react";
-import { Loader2, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Loader2, RefreshCw, Sparkles, Trash2, Wand2 } from "lucide-react";
 import { toStudioError } from "../api/errors";
 import { useStudio } from "../store/hooks";
 import { Btn, Toggle } from "../ui/controls";
@@ -25,7 +25,57 @@ import { REFERENCE_ACCEPT, checkReferenceFile } from "./referenceFile";
 import SuggestDialog from "./SuggestDialog";
 import { useStartFlags } from "./useStudioFlags";
 import { suggestErrorMessage } from "./suggestErrors";
+import { useBuildProgress } from "./aiBuild";
+import { useStudioRebuild } from "./useStudioRebuild";
 import { REFERENCE_STRINGS as R } from "./strings";
+
+const B = R.build;
+
+/** "Build from my example (AI)": replaces the draft after a confirm; the build's Undo puts it back. */
+function BuildFromExample({ stored, uploading }: { stored: boolean; uploading: boolean }) {
+  const templateId = useStudio((s) => s.templateId);
+  const progress = useBuildProgress();
+  const { rebuild } = useStudioRebuild();
+  const [confirming, setConfirming] = useState(false);
+  const running = !!progress && progress.templateId === templateId;
+  return (
+    <div className="rcs-buildbox">
+      <Btn
+        variant="pri"
+        block
+        disabled={!stored || uploading || running}
+        title={!stored ? B.needsUpload : B.buttonHint}
+        aria-busy={running}
+        aria-expanded={confirming}
+        onClick={() => setConfirming(true)}
+      >
+        {running ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Wand2 size={14} aria-hidden="true" />}
+        {running ? B.building : B.button}
+      </Btn>
+      {confirming && !running ? (
+        <FadeIn className="rcs-buildconfirm" rise={4}>
+          <b>{B.confirmTitle}</b>
+          <p className="rcs-hint">{B.confirmText}</p>
+          <div className="rcs-row justify-end">
+            <Btn size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+              {B.keep}
+            </Btn>
+            <Btn
+              size="sm"
+              variant="pri"
+              onClick={() => {
+                setConfirming(false);
+                void rebuild();
+              }}
+            >
+              {B.confirm}
+            </Btn>
+          </div>
+        </FadeIn>
+      ) : null}
+    </div>
+  );
+}
 
 export default function ReferenceSection() {
   const templateId = useStudio((s) => s.templateId);
@@ -159,10 +209,26 @@ export default function ReferenceSection() {
       ) : (
         <ReferenceDrop onPick={(f) => void upload(f)} title={R.drop} hint={R.rules} chooseLabel={R.choose} messages={messages} stack />
       )}
+      {flags?.aiBuild && reference && !readOnly ? (
+        <>
+          <p className="rcs-hint flex items-center gap-1">
+            {B.buttonHint} <InfoTip term="ai_build" />
+          </p>
+          <BuildFromExample stored={stored} uploading={uploading} />
+        </>
+      ) : null}
       {flags?.aiSuggest && reference && !readOnly ? (
-        <Btn block disabled={!stored || uploading || suggesting} title={!stored ? R.suggestNeedsUpload : undefined} onClick={() => void suggest()} aria-busy={suggesting}>
+        <Btn
+          block
+          variant={flags.aiBuild ? "ghost" : undefined}
+          size={flags.aiBuild ? "sm" : undefined}
+          disabled={!stored || uploading || suggesting}
+          title={!stored ? R.suggestNeedsUpload : undefined}
+          onClick={() => void suggest()}
+          aria-busy={suggesting}
+        >
           {suggesting ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
-          {suggesting ? R.suggesting : R.suggest}
+          {suggesting ? R.suggesting : flags.aiBuild ? R.suggestLighter : R.suggest}
         </Btn>
       ) : null}
       {suggestion ? <SuggestDialog suggestion={suggestion} onClose={() => setSuggestion(null)} /> : null}

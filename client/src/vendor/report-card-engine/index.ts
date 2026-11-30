@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/index.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:f703eca7b9dea1052a23cfb06a0633eaab35130fa2499acf1cb7634c80560151
+// sha256:f56cc1276a23880f78b49604dca86e7a5f8464543d7ab9dd98699e7cea976adc
 /**
  * @amashuri/report-card-engine: definition types, operators, compute,
  * validation, suggestions, theme, requirements, verification and presets.
@@ -21,3 +21,4 @@ export * from "./suggestions";
 export * from "./requirements";
 export * from "./presets";
 export * from "./checks";
+export * from "./fromSpec";

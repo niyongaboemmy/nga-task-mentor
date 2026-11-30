@@ -413,7 +413,7 @@ test.describe("Starting cards", () => {
   });
 
   test("a library card with an example: uploads the reference, and the example sits above the view bar", async ({ page }) => {
-    const mock = await mockStudio(page);
+    const mock = await mockStudio(page, { aiBuild: false });
     await page.goto("/taskmentor/report-cards/templates/13");
     await expect(card(page)).toBeVisible({ timeout: 30_000 });
     const example = await card(page).screenshot();
@@ -433,13 +433,65 @@ test.describe("Starting cards", () => {
     expect(panel.y + panel.height).toBeLessThanOrEqual(bar.y);
   });
 
+  test("one click: the example builds the whole card with AI (stepper, then the Built panel with compare on)", async ({ page }) => {
+    const mock = await mockStudio(page, { buildDelay: 1500 });
+    await page.goto("/taskmentor/report-cards/templates/13");
+    await expect(card(page)).toBeVisible({ timeout: 30_000 });
+    const example = await card(page).screenshot();
+    const dlg = await openNewCard(page);
+    await dlg.locator('input[type="file"]').setInputFiles({ name: "current-card.png", mimeType: "image/png", buffer: example });
+    const ai = dlg.getByRole("button", { name: /Build it from my example with AI/ });
+    await expect(ai).toHaveAttribute("aria-pressed", "true");
+    await dlg.getByRole("button", { name: /^Create/ }).click();
+    // The stepper shows while the server builds.
+    await expect(dlg.getByTestId("ai-build-progress")).toBeVisible();
+    await expect(dlg.getByText("Reading your card")).toBeVisible();
+    await expect(page).toHaveURL(/\/report-cards\/templates\/\d+$/, { timeout: 20_000 });
+    await expect(card(page)).toBeVisible({ timeout: 20_000 });
+    // Create, upload, then build, in that order.
+    const order = mock.calls.filter((c) => c.method === "POST").map((c) => c.path.replace(/\/\d+/, "/:id"));
+    expect(order.indexOf("/report-card-templates")).toBeLessThan(order.indexOf("/report-card-templates/:id/reference"));
+    expect(order.indexOf("/report-card-templates/:id/reference")).toBeLessThan(order.indexOf("/report-card-templates/:id/reference/build"));
+    await expectToast(page, /Card built from your example/);
+    const panel = page.locator(".rcs-built");
+    await expect(panel.getByText("Built from your example")).toBeVisible();
+    await expect(panel.getByText("Landscape page")).toBeVisible();
+    await expect(panel.getByText(/Upload the accreditation logo under Brand/)).toBeVisible();
+    await expect(page.locator(".rcs6-ref")).toBeVisible();
+    await dismissHints(page);
+    await panel.getByRole("button", { name: "Dismiss" }).click();
+    await expect(panel).toHaveCount(0);
+  });
+
+  test("AI build failure: toast with the reason, the Studio still opens with the example and Retry build", async ({ page }) => {
+    const mock = await mockStudio(page, { buildFails: true });
+    await page.goto("/taskmentor/report-cards/templates/13");
+    await expect(card(page)).toBeVisible({ timeout: 30_000 });
+    const example = await card(page).screenshot();
+    const dlg = await openNewCard(page);
+    await dlg.locator('input[type="file"]').setInputFiles({ name: "current-card.png", mimeType: "image/png", buffer: example });
+    await dlg.getByRole("button", { name: /^Create/ }).click();
+    await expect(page).toHaveURL(/\/report-cards\/templates\/\d+$/, { timeout: 20_000 });
+    await expectToast(page, /AI couldn't build the card/);
+    await expect(page.locator(".rcs-built.failed")).toBeVisible();
+    await expect(page.locator(".rcs-built.failed").getByText(/Gemini/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Retry build" })).toBeVisible();
+    await expect(page.locator(".rcs6-ref")).toBeVisible();
+    // Retrying with a working provider builds the card.
+    mock.opts.buildFails = false;
+    await page.getByRole("button", { name: "Retry build" }).click();
+    await expect(page.locator(".rcs-built").getByText("Built from your example")).toBeVisible({ timeout: 20_000 });
+  });
+
   test("AI suggestions from the stored example apply the ticked changes", async ({ page }) => {
     const mock = await mockStudio(page);
     mock.templates.get(11)!.reference = { asset_id: 950, url: "http://localhost:5001/api/report-card-templates/assets/950?sig=x", mime: "image/png", name: "current-card.png" };
     await page.goto("/taskmentor/report-cards/templates/11");
     await expect(card(page)).toBeVisible({ timeout: 30_000 });
     await dismissHints(page);
-    const btn = page.getByRole("button", { name: /Suggest settings/ });
+    // With AI building on, the lighter "Only suggest a few settings (AI)" sits under "Build from my example (AI)".
+    await expect(page.getByRole("button", { name: /Build from my example \(AI\)/ })).toBeVisible();
+    const btn = page.getByRole("button", { name: /Suggest settings|suggest a few settings/ });
     expect((await btn.boundingBox())!.height).toBeLessThan(80);
     await btn.click();
     await expect(page.getByText("Use a dark blue accent")).toBeVisible();

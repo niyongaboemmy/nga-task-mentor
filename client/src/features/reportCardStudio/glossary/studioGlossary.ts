@@ -115,6 +115,10 @@ export const GLOSSARY = {
     term: "Example of your current card",
     text: "A photo, scan or PDF of the card the school uses today. It shows beside the new card so you can match it, and AI can suggest settings from it when the school allows AI.",
   },
+  ai_build: {
+    term: "Build from your example (AI)",
+    text: "AI reads the example of your current card and sets up the whole template: page, header, learner details, columns, grades, comments and signatures. The result is a draft you check next to your example; nothing is published until you publish it.",
+  },
 } satisfies Record<string, GlossaryEntry>;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

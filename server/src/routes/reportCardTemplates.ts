@@ -61,6 +61,7 @@ import { OnboardingSchema, getOnboarding, saveOnboarding } from "../services/rep
 import { canManageLibrary, deleteLibraryItem, listLibrary, publishToLibrary, updateLibraryItem } from "../services/reportCardTemplates/library";
 import { MAX_REFERENCE_BYTES, deleteReference, uploadReference } from "../services/reportCardTemplates/reference";
 import { aiSuggestAvailable, suggestFromReference } from "../services/reportCardTemplates/referenceSuggest";
+import { aiBuildAvailable, buildFromReference, type BuildProgress } from "../services/reportCardTemplates/referenceBuild";
 import { REFERENCE_MESSAGES } from "../services/reportCardTemplates/strings";
 
 /**
@@ -96,6 +97,9 @@ import { REFERENCE_MESSAGES } from "../services/reportCardTemplates/strings";
  *   POST   /:id/archive | POST /:id/unarchive { bindings? }
  *   POST   /:id/reference | DELETE /:id/reference   reference example (multipart: file; PNG/JPEG/WebP/PDF <= 10 MB)
  *   POST   /:id/reference/suggest         AI reads the reference example: { suggestion: { preset, orientation, changes, notes? } }
+ *   POST   /:id/reference/build           { provider? } (If-Match optional) AI builds the whole card from the example and saves
+ *                                         it as the draft: { definition, built, check, provider, model, ms, draft_etag }.
+ *                                         Accept: text/event-stream streams progress events, then "result" (or "error").
  *   GET    /:id/sample                    ?class_group_id&term&year (term: name or number)
  *   POST   /:id/pdf                       { scope: card|class, class_group_id?, term?, year?, view?, definition?, student_id? }
  *                                         preview PDF; class packs stream with X-Card-Count
@@ -129,6 +133,7 @@ const dryRunLimiter = limited(60 * 60 * 1000, 30, userKey);
 const pdfLimiter = limited(60 * 60 * 1000, 40, userKey);
 const eventsLimiter = limited(60 * 60 * 1000, 120, userKey);
 const suggestLimiter = limited(60 * 60 * 1000, 10, userKey);
+const buildLimiter = limited(60 * 60 * 1000, 10, userKey);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_ASSET_BYTES + 1, files: 1, fields: 4 } });
 const referenceUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_REFERENCE_BYTES + 1, files: 1, fields: 4 } });
@@ -200,6 +205,7 @@ const LibraryPublishSchema = z.object({
 const LibraryPatchSchema = z
   .object({ name: z.string().trim().min(3).max(120).optional(), description: z.string().trim().max(300).optional().nullable(), tags: Tags.optional() })
   .refine((b) => b.name !== undefined || b.description !== undefined || b.tags !== undefined, { message: "Send name, description or tags." });
+const BuildSchema = z.object({ provider: z.enum(["gemini", "openai", "openrouter", "glm", "groq"]).optional().nullable() }).strict();
 const AssetFields = z.object({ kind: z.enum(ASSET_KINDS as [string, ...string[]]), role: z.string().trim().max(32).optional().nullable() });
 
 // ─── Assets by signed URL (no session: <img> tags carry no Authorization) ───
@@ -266,6 +272,7 @@ router.get(
       can_manage: perms.has(MANAGE),
       can_manage_library: canManageLibrary(req),
       ai_suggest_available: perms.has(MANAGE) ? await aiSuggestAvailable(req) : false,
+      ai_build_available: perms.has(MANAGE) ? await aiBuildAvailable(req) : false,
     });
   }),
 );
@@ -727,6 +734,85 @@ router.post(
   handle("reading the reference example", async (req, res) => {
     res.json({ suggestion: await suggestFromReference(req, idParam(req)) });
   }),
+);
+
+/**
+ * Build the whole card from the reference example. Plain JSON by default;
+ * with Accept: text/event-stream the same work streams
+ *   event: progress  data: { stage, provider?, model?, message, elapsed_ms }
+ *   event: result    data: { definition, built, check, provider, model, ms, draft_etag }
+ *   event: error     data: { stage: "error", status, code, message, details? }
+ * Closing the connection cancels the build (the draft is left unchanged).
+ */
+router.post(
+  "/:id(\\d+)/reference/build",
+  canManage,
+  buildLimiter,
+  async (req: Request, res: Response) => {
+    const stream = String(req.header("accept") ?? "").includes("text/event-stream");
+    const ctl = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) ctl.abort();
+    });
+    let body: z.infer<typeof BuildSchema>;
+    try {
+      body = parse(BuildSchema, req.body);
+    } catch (e) {
+      return sendStudioError(res, e, "building the card from the example");
+    }
+    if (!stream) {
+      try {
+        const out = await buildFromReference(req, idParam(req), { provider: body.provider ?? null, ifMatch: ifMatch(req), signal: ctl.signal });
+        const { tried: _tried, ...payload } = out;
+        return res.json(payload);
+      } catch (e) {
+        if (ctl.signal.aborted) return;
+        return sendStudioError(res, e, "building the card from the example");
+      }
+    }
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    const send = (event: string, data: unknown) => {
+      if (res.writableEnded || ctl.signal.aborted) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      (res as any).flush?.();
+    };
+    // A comment line every 10 s keeps proxies from closing a quiet stream.
+    const ping = setInterval(() => !res.writableEnded && res.write(": ping\n\n"), 10_000);
+    try {
+      const out = await buildFromReference(req, idParam(req), {
+        provider: body.provider ?? null,
+        ifMatch: ifMatch(req),
+        signal: ctl.signal,
+        onProgress: (p: BuildProgress) => send("progress", p),
+      });
+      const { tried: _tried, ...payload } = out;
+      send("result", payload);
+    } catch (e) {
+      // The same { code, message, details? } as the JSON route, carried in the "error" event.
+      const capture = { status: 500, body: null as any };
+      const fake = {
+        status(n: number) {
+          capture.status = n;
+          return this;
+        },
+        json(b: unknown) {
+          capture.body = b;
+          return this;
+        },
+      } as unknown as Response;
+      sendStudioError(fake, e, "building the card from the example");
+      send("progress", { stage: "error", message: capture.body?.message ?? "" });
+      send("error", { stage: "error", status: capture.status, ...capture.body });
+    } finally {
+      clearInterval(ping);
+      if (!res.writableEnded) res.end();
+    }
+  },
 );
 
 router.get(

@@ -5,12 +5,16 @@
  * also copes with the older client wire shape (TemplateDetail with a
  * nested `template`). Every call throws StudioApiError.
  */
-import axios from "../../../utils/axiosConfig";
+import axios, { API_BASE_URL } from "../../../utils/axiosConfig";
 import type { AxiosProgressEvent } from "axios";
 import type { TemplateDefinition } from "../../../vendor/report-card-engine";
-import { call } from "../api/errors";
+import { StudioApiError, call } from "../api/errors";
+import { readEventStream } from "../api/eventStream";
 import type { TemplateDetail as StoreDetail, TemplateLive, TemplateSummary } from "../api/types";
 import type {
+  AiBuildEvent,
+  AiBuildResult,
+  AiBuildStage,
   BindingsResult,
   CoverageResult,
   CycleClass,
@@ -103,6 +107,130 @@ export function suggestionOf(raw: unknown): ReferenceSuggestion {
     : [];
   const preset = typeof r.preset === "string" && PRESETS_OF_SUGGESTION.has(r.preset) ? (r.preset as ReferenceSuggestion["preset"]) : "blank";
   return { preset, orientation: r.orientation === "landscape" ? "landscape" : "portrait", changes, ...(str(r.notes) ? { notes: str(r.notes)! } : {}) };
+}
+
+const BUILD_STAGES = new Set<AiBuildStage>(["reading", "provider", "building", "saving", "done", "error"]);
+
+/** One progress event of the build stream, or null when it isn't one. */
+export function buildEventOf(raw: unknown): AiBuildEvent | null {
+  const r = obj(raw);
+  const stage = r.stage as AiBuildStage;
+  if (!BUILD_STAGES.has(stage)) return null;
+  const provider = str(r.provider);
+  const message = str(r.message);
+  return { stage, ...(provider ? { provider } : {}), ...(message ? { message } : {}) };
+}
+
+/** The build answer; throws when it carries no usable definition. */
+export function buildResultOf(raw: unknown, headerEtag?: unknown): AiBuildResult {
+  const r = obj(raw);
+  if (!isDefinition(r.definition)) throw new StudioApiError("AI_INVALID", "The AI answer had no card in it.", 502);
+  return {
+    definition: r.definition,
+    built: strings(r.built),
+    check: strings(r.check),
+    provider: str(r.provider) ?? "",
+    model: str(r.model) ?? "",
+    ms: num(r.ms) ?? 0,
+    draft_etag: cleanEtag(r.draft_etag) ?? cleanEtag(r.etag) ?? cleanEtag(headerEtag) ?? "",
+  };
+}
+
+/** Same headers as the app's axios instance (session token + MIS token). */
+function streamHeaders(): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
+  try {
+    const token = localStorage.getItem("tm_auth_token");
+    if (token) h.Authorization = `Bearer ${token}`;
+    const mis = localStorage.getItem("misToken");
+    if (mis) h["x-mis-token"] = mis;
+  } catch {
+    /* storage blocked: the cookie session still applies */
+  }
+  return h;
+}
+
+const aborted = () => new StudioApiError("ABORTED", "Stopped.");
+const isAbort = (e: unknown, signal?: AbortSignal) => !!signal?.aborted || (e instanceof Error && e.name === "AbortError");
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+/** A { code, message, details } refusal, from a body or an error event. */
+function errorOf(raw: unknown, status: number, fallback: string): StudioApiError {
+  const r = obj(raw);
+  return new StudioApiError(str(r.code) ?? (status === 403 ? "FORBIDDEN" : "UNKNOWN"), str(r.message) ?? fallback, status, r.details);
+}
+
+export interface BuildOptions {
+  onEvent?: (e: AiBuildEvent) => void;
+  signal?: AbortSignal;
+}
+
+const canStream = () => typeof fetch === "function" && typeof TextDecoder === "function" && typeof ReadableStream === "function";
+
+/** The plain JSON call (older servers, or no streaming in this browser). */
+async function buildPlain(id: number, { onEvent, signal }: BuildOptions): Promise<AiBuildResult> {
+  onEvent?.({ stage: "reading" });
+  let res: { data: unknown; headers?: unknown };
+  try {
+    res = await call(() => axios.post<unknown>(`${BASE}/${id}/reference/build`, {}, { timeout: 120_000, signal }));
+  } catch (e) {
+    if (signal?.aborted) throw aborted();
+    throw e;
+  }
+  const out = buildResultOf(res.data, obj(res.headers).etag);
+  onEvent?.({ stage: "done" });
+  return out;
+}
+
+/** POST /:id/reference/build with progress events; falls back to the plain call when streaming can't start. */
+async function buildStreamed(id: number, opts: BuildOptions): Promise<AiBuildResult> {
+  const { onEvent, signal } = opts;
+  if (signal?.aborted) throw aborted();
+  if (!canStream()) return buildPlain(id, opts);
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE_URL}${BASE}/${id}/reference/build`, { method: "POST", headers: streamHeaders(), credentials: "include", body: "{}", signal });
+  } catch (e) {
+    if (isAbort(e, signal)) throw aborted();
+    // The stream couldn't even start (proxy, browser quirk): one plain call instead.
+    return buildPlain(id, opts);
+  }
+  if (!res.ok) throw errorOf(parseJson(await res.text().catch(() => "")), res.status, res.statusText || "The build failed.");
+  const type = res.headers.get("Content-Type") || "";
+  if (!type.includes("text/event-stream") || !res.body) {
+    // A server that ignores the Accept header answers with the plain JSON.
+    return buildResultOf(parseJson(await res.text()), res.headers.get("ETag"));
+  }
+  let failure: StudioApiError | null = null;
+  try {
+    for await (const m of readEventStream(res.body)) {
+      const data = parseJson(m.data);
+      const r = obj(data);
+      if (m.event === "result") {
+        if (!isDefinition(r.definition) && (r.code || r.error)) throw errorOf(data, num(r.status) ?? 422, "The build failed.");
+        const out = buildResultOf(data);
+        onEvent?.({ stage: "done" });
+        return out;
+      }
+      if (m.event === "error") {
+        failure = errorOf(data, num(r.status) ?? 422, "The build failed.");
+        continue;
+      }
+      const ev = buildEventOf(data);
+      if (!ev) continue;
+      if (ev.stage === "error") failure = errorOf({ code: r.code ?? "AI_UNAVAILABLE", message: ev.message, details: r.details }, num(r.status) ?? 422, "The build failed.");
+      onEvent?.(ev);
+    }
+  } catch (e) {
+    if (isAbort(e, signal)) throw aborted();
+    throw e instanceof StudioApiError ? e : new StudioApiError("NETWORK", e instanceof Error ? e.message : "The connection dropped.");
+  }
+  throw failure ?? new StudioApiError("NETWORK", "The connection closed before the card was ready.");
 }
 
 /** One list row or detail, in either wire shape, as the manager shows it. */
@@ -376,6 +504,9 @@ export const startApi = {
   reference: (id: number) => call(async () => referenceOf(obj((await axios.get<unknown>(`${BASE}/${id}`)).data).reference)),
 
   suggest: (id: number) => call(async () => suggestionOf((await axios.post<unknown>(`${BASE}/${id}/reference/suggest`, {}, { timeout: 120_000 })).data)),
+
+  /** Build the whole card from the example with AI; the server saves it as the draft. Progress through onEvent. */
+  build: (id: number, opts: BuildOptions = {}) => buildStreamed(id, opts),
 };
 
 export type ManagerApi = typeof managerApi;

@@ -4,10 +4,15 @@
  * published), the ready-made cards and a blank card. Optionally add an
  * example of the card the school uses today; it is uploaded to the new
  * template after Create and the Studio opens with it beside the card.
+ * With an example and AI building available, "Build it from my example with
+ * AI" is offered (selected by default): after the upload the server builds
+ * the whole card from it while a stepper shows the progress (Cancel stops
+ * waiting); the Studio then opens with the example beside the card and the
+ * "Built from your example" panel, or, when AI fails, with Retry build.
  * The body scrolls; the name and Create stay in a sticky footer.
  */
-import { useEffect, useMemo, useState } from "react";
-import { Loader2, Search, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Loader2, Search, Wand2, X } from "lucide-react";
 import { BLANK_KEY, PRESET_KEYS, blankDefinition, presetDefinition } from "../../../vendor/report-card-engine";
 import type { TemplateDefinition } from "../../../vendor/report-card-engine";
 import { toStudioError } from "../api/errors";
@@ -16,10 +21,15 @@ import StudioDialog from "../ui/StudioDialog";
 import InfoTip from "../ui/InfoTip";
 import { Btn } from "../ui/controls";
 import { notify } from "../ui/notify";
+import { carryToast, flushCarriedToasts } from "../ui/carryToast";
 import { useDelayedFlag } from "../hooks/useDelayedFlag";
 import ReferenceDrop from "../reference/ReferenceDrop";
 import ReferenceFileTile from "../reference/ReferenceFileTile";
 import { isPdfFile } from "../reference/referenceFile";
+import { useStartFlags } from "../reference/useStudioFlags";
+import { buildErrorText, isAborted, providerName, useAiBuild } from "../reference/aiBuild";
+import BuildProgress from "../reference/BuildProgress";
+import { REFERENCE_STRINGS } from "../reference/strings";
 import { managerApi, startApi } from "./api";
 import { bindingLabel } from "./bindingsFlow";
 import type { Directory } from "./directory";
@@ -30,6 +40,7 @@ import type { LibraryItem, ManagerTemplate, WireDetail } from "./types";
 import { MANAGER_STRINGS as M } from "./strings";
 
 const D = M.newDialog;
+const B = REFERENCE_STRINGS.build;
 /** Above this many of the school's cards, a search box filters them. */
 export const SEARCH_FROM = 6;
 
@@ -77,6 +88,19 @@ export default function NewCardDialog({ templates, dir = null, onClose, onCreate
   const [example, setExample] = useState<File | null>(null);
   const [exampleUrl, setExampleUrl] = useState<string | null>(null);
   const [editing, setEditing] = useState<LibraryItem | null>(null);
+  const [aiPick, setAiPick] = useState(true);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [buildingId, setBuildingId] = useState<number | null>(null);
+  const flags = useStartFlags();
+  const { progress, run: runBuild, cancel: cancelBuild } = useAiBuild();
+  const aiOffered = !!example && !!flags?.aiBuild;
+  const willBuild = aiOffered && aiPick;
   const showPresetSkeleton = useDelayedFlag(!presets);
   const showLibrarySkeleton = useDelayedFlag(library == null && !libraryFailed);
   const blank = useMemo(() => {
@@ -150,24 +174,53 @@ export default function NewCardDialog({ templates, dir = null, onClose, onCreate
     setError(null);
   };
 
-  const startingLabel = useMemo(() => {
+  const pickedLabel = useMemo(() => {
     if (from === BLANK_FROM) return D.blankTitle;
     if (from.startsWith("template:")) return copies.find((t) => `template:${t.id}` === from)?.name ?? "";
     if (from.startsWith("library:")) return library?.find((i) => `library:${i.id}` === from)?.name ?? "";
     return presets?.find((p) => p.from === from)?.title ?? "";
   }, [from, copies, library, presets]);
+  const startingLabel = willBuild ? B.startingLabel : pickedLabel;
 
-  const uploadExample = async (created: WireDetail, file: File) => {
+  /** True when the example is stored with the template (AI can then read it). */
+  const uploadExample = async (created: WireDetail, file: File): Promise<boolean> => {
     const id = notify.loading(D.example.uploading);
     try {
       const ref = await startApi.uploadReference(created.id, file);
       studioSession.prime(created.id, file, file.name, ref?.asset_id ?? null);
       notify.done(id, D.example.uploaded);
+      return ref?.asset_id != null;
     } catch (e) {
       // The card exists: open it anyway, with the example on this device only.
       studioSession.prime(created.id, file, file.name, null);
       notify.dismiss(id);
       notify.error(D.example.uploadFailed, { detail: toStudioError(e).message });
+      return false;
+    }
+  };
+
+  /** Build the new card from its example; the draft that comes back is what the Studio opens. */
+  const buildFromExample = async (created: WireDetail): Promise<WireDetail> => {
+    setBuildingId(created.id);
+    try {
+      const r = await runBuild(created.id);
+      const provider = providerName(r.provider);
+      studioSession.setAiBuild(created.id, { built: r.built, check: r.check, provider, model: r.model, ms: r.ms });
+      // The Studio opens next: these toasts show in its container, not the manager's.
+      carryToast(() => notify.success(B.created(provider)));
+      return { ...created, draft: r.definition, etag: r.draft_etag || created.etag, draft_dirty: true };
+    } catch (e) {
+      if (isAborted(e)) {
+        studioSession.setAiBuildFailed(created.id, B.stoppedShort);
+        carryToast(() => notify.info(B.stopped));
+      } else {
+        const { message, detail } = buildErrorText(e);
+        studioSession.setAiBuildFailed(created.id, detail ? `${message}. ${detail}` : message);
+        carryToast(() => notify.error(message, { detail: detail ? `${detail} ${B.failedKept}` : B.failedKept }));
+      }
+      return created;
+    } finally {
+      setBuildingId(null);
     }
   };
 
@@ -187,8 +240,17 @@ export default function NewCardDialog({ templates, dir = null, onClose, onCreate
       return;
     }
     notify.success(M.toasts.created(v));
-    if (example) await uploadExample(created, example);
+    if (example) {
+      const build = willBuild;
+      const stored = await uploadExample(created, example);
+      if (build && stored) created = await buildFromExample(created);
+      else if (build) studioSession.setAiBuildFailed(created.id, B.noExample);
+    }
     onCreated(created);
+    // Still here a moment later (no page change): the build's toasts show now.
+    setTimeout(() => {
+      if (mounted.current) flushCarriedToasts();
+    }, 400);
   };
 
   const pickExample = (f: File) => {
@@ -227,7 +289,15 @@ export default function NewCardDialog({ templates, dir = null, onClose, onCreate
         <p className="rcs-hint">{D.subtitle}</p>
       </header>
 
-      <div className="rcs-newcard-body" aria-busy={!presets || library == null}>
+      {buildingId != null ? (
+        <div className="rcs-newcard-body" aria-busy="true">
+          <div className="rcs-newcard-building">
+            {progress ? <BuildProgress progress={progress} /> : null}
+            {exampleUrl ? <img src={exampleUrl} alt={D.example.title} className="rcs-newcard-building-img" /> : null}
+          </div>
+        </div>
+      ) : null}
+      <div className="rcs-newcard-body" aria-busy={!presets || library == null} style={buildingId != null ? { display: "none" } : undefined}>
         {copies.length ? (
           <section className="rcs-ssec" aria-labelledby="rcs-ssec-school">
             <div className="rcs-ssec-head">
@@ -413,6 +483,33 @@ export default function NewCardDialog({ templates, dir = null, onClose, onCreate
               disabled={busy}
             />
           )}
+          {aiOffered ? (
+            <div className="rcs-aiopt-wrap">
+              <button
+                type="button"
+                className="rcs-aiopt"
+                aria-pressed={aiPick}
+                disabled={busy}
+                onClick={() => {
+                  setAiPick((on) => !on);
+                  notify.info(aiPick ? B.optionOff : B.optionOn);
+                }}
+              >
+                <span className="ic" aria-hidden="true">
+                  <Wand2 size={16} />
+                </span>
+                <span className="tx">
+                  <b>{B.option}</b>
+                  <span>{B.optionHint}</span>
+                  {pickedLabel ? <small>{B.optionFallback(pickedLabel)}</small> : null}
+                </span>
+                <span className="ck" aria-hidden="true">
+                  {aiPick ? <Check size={13} /> : null}
+                </span>
+              </button>
+              <InfoTip term="ai_build" />
+            </div>
+          ) : null}
         </section>
       </div>
 
@@ -441,9 +538,15 @@ export default function NewCardDialog({ templates, dir = null, onClose, onCreate
           </span>
         </label>
         <div className="rcs-row justify-end pb-5">
-          <Btn variant="ghost" onClick={onClose} disabled={busy}>
-            {D.cancel}
-          </Btn>
+          {buildingId != null ? (
+            <Btn variant="ghost" onClick={cancelBuild}>
+              {B.cancel}
+            </Btn>
+          ) : (
+            <Btn variant="ghost" onClick={onClose} disabled={busy}>
+              {D.cancel}
+            </Btn>
+          )}
           <Btn variant="pri" onClick={() => void create()} disabled={busy || !!problem}>
             {busy ? (
               <>

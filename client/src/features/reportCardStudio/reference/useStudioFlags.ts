@@ -10,13 +10,19 @@ import type { StudioFlags } from "../manager/types";
 
 export interface StartFlags {
   aiSuggest: boolean;
+  /** POST /:id/reference/build is available (vision provider configured, AI allowed). */
+  aiBuild: boolean;
   canManageLibrary: boolean;
 }
 
-const OFF: StartFlags = { aiSuggest: false, canManageLibrary: false };
+const OFF: StartFlags = { aiSuggest: false, aiBuild: false, canManageLibrary: false };
 let cached: Promise<StartFlags> | null = null;
 
-const toStart = (f: Partial<StudioFlags> | null | undefined): StartFlags => ({ aiSuggest: f?.ai_suggest_available === true, canManageLibrary: f?.can_manage_library === true });
+const toStart = (f: Partial<StudioFlags> | null | undefined): StartFlags => ({
+  aiSuggest: f?.ai_suggest_available === true,
+  aiBuild: f?.ai_build_available === true,
+  canManageLibrary: f?.can_manage_library === true,
+});
 
 export function loadStartFlags(): Promise<StartFlags> {
   if (!cached) {

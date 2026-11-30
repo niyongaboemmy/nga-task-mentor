@@ -263,4 +263,47 @@ MANAGE. One per template; a new upload replaces (soft-deletes) the previous one.
 - `POST /:id/reference/suggest` (10/h) → `{ suggestion: { preset: "normal"|"tvet"|"cambridge"|"blank", orientation, changes: [{ label, patch }], notes? } }`. A vision model (Gemini or OpenAI, under the school AI policy, feature `author`) reads the example. Each `patch` is a JSON Merge Patch (RFC 7386); the changes apply **in order to the template's draft** and the result has no blockers (changes that fail, or that touch images, are dropped). A turned page comes as its own first change. PDFs are rendered to PNG with `pdftoppm` when installed (`PDFTOPPM_PATH`). Errors: `AI_UNAVAILABLE` (422: AI off for the caller/school, or no provider that reads images; 502: the provider failed), `AI_NEEDS_IMAGE` (422), `NOT_FOUND` (no reference).
 
 ### `GET /flags` (additions)
-`can_manage_library: boolean`, `ai_suggest_available: boolean` (MANAGE + AI allowed by policy + a vision provider configured).
+`can_manage_library: boolean`, `ai_suggest_available: boolean` (MANAGE + AI allowed by policy + a vision provider configured), `ai_build_available: boolean` (same rule; see "Build from example").
+
+## Build from example
+
+### `POST /api/report-card-templates/:id/reference/build`
+MANAGE, 10 builds an hour per person (`RATE_LIMITED`). Same AI policy gate as `/suggest` (feature `author`). Body `{ provider?: "gemini"|"openai"|"openrouter"|"glm"|"groq" }` (tried first; the rest follow). Optional `If-Match: <draft etag>`: when given and no longer current → `409 CONFLICT` (draft untouched).
+
+A vision model reads the template's reference example (PDF: first page through `pdftoppm`) and describes it as a **CardSpec**; the engine's `buildFromSpec(spec)` maps that onto a whole, valid definition, which is **saved as the template's draft** (new etag, audit `reference_build` "built from the example by AI"). The card's own `layout.theme` (images, colours) is kept; the example's main colour wins. The draft is replaced, so the Studio confirms first and offers one Undo (re-save the previous draft with `PATCH /:id/draft`).
+
+`200 { definition, built: string[], check: string[], provider, model, ms, draft_etag }`
+- `built`: plain sentences on what was set ("Landscape page", "Columns per term: TOT, G.R, C.A", "Grading scale A* to U (9 bands)").
+- `check`: what the person should look at ("Weights were not printed: kept 15/10/25/50", "AI note: …").
+
+Providers: every configured provider that reads images, in `AI_PROVIDER_ORDER`, then the other vision-capable ones in the order Gemini, OpenAI, OpenRouter (free vision models only, `OPENROUTER_VISION_MODELS`, `:free` guard), GLM (`GLM_VISION_MODEL`, default `glm-4v-flash`; `glm-4.5v` when configured), Groq (`GROQ_VISION_MODEL`, default Llama 4 Scout). DeepSeek reads no images. 25 s per provider, 60 s in all; a reply that is not valid JSON (or not card-shaped) gets **one repair request** to the same provider, then the next provider is tried. Providers cooling down after quota errors are skipped.
+
+Errors (`{ code, message, details? }`):
+- `422 AI_UNAVAILABLE` — AI off (`details.reason`), no vision provider (`details.tried: []`), or every provider failed: `details.tried: [{ provider, model, outcome: "error"|"timeout"|"invalid_json"|"cooling_down"|"out_of_time", ms, message?, repaired? }]` (audit `reference_build_failed`; draft unchanged).
+- `422 AI_NEEDS_IMAGE` (PDF without a converter), `404 NOT_FOUND` (no template / no reference), `409 ARCHIVED`, `409 CONFLICT`, `400 VALIDATION` (unknown body field or provider), `400 CANCELLED` (connection closed).
+
+**Progress stream.** With `Accept: text/event-stream` the same route answers `200 text/event-stream`:
+```
+event: progress   data: { "stage": "reading"|"provider"|"building"|"saving"|"done", "provider"?, "model"?, "message", "elapsed_ms" }
+event: result     data: { definition, built, check, provider, model, ms, draft_etag }
+event: error      data: { "stage": "error", "status", "code", "message", "details"? }
+```
+`provider` stages repeat per provider tried (message "Trying Google Gemini", or "Asking … to fix its answer" for a repair). On failure a `progress` event with `stage: "error"` precedes the `error` event. `: ping` comment lines every 10 s. Closing the connection cancels the build; nothing is saved after a cancel.
+
+### CardSpec (engine `CardSpec`, every field optional)
+```
+{ kind?: "normal"|"tvet"|"cambridge"|"other", orientation?: "portrait"|"landscape",
+  header?: { variant?: "government"|"crest_contacts_accreditation"|"centered", has_accreditation_logo?, title_termly?, title_annual? },
+  identity?: [{ field: "name"|"class"|"registration"|"year"|"term"|"program", label? }],
+  qualification?: boolean,
+  table?: { per_term?, year?, before?, after?, summary_rows?: string[], groups?: [{ label, counts_in_average? }] },
+  components?: [{ code, label?, weight? }],
+  grading?: { type?: "letters"|"competence", bands?: [{ letter, min }], pass_mark?, thresholds?: { <group label or key>: % } },
+  comments?: { per_subject?, per_term?, class_teacher?, head_teacher? },
+  decision?: { mode?: "none"|"manual"|"rule", options?: string[] },
+  signatures?: string[], key?: boolean, deliberation?: boolean, conduct?: { max? }, colors?: { accent? },
+  labels?: { <token>: printed heading }, formats?: { <token>: "int"|"autoN"|"fixedN" }, notes? }
+```
+Column tokens: `total, grade, class_avg, pct, max, position, weight, code, comment, teacher, comp:<CODE>`; summary rows `overall, totals, position, conduct, term_comment` (common synonyms such as TOT, G.R, C.A, rank are accepted). `labels` and `formats` are optional extensions. The preset is tvet when FA/CA/IA, competence, pass lines or a module weight column are seen; cambridge when A*/U-G letters or a TOT/G.R/C.A-per-term-plus-year table; else normal. Each part is applied to a copy and kept only when it adds no blocker; otherwise it is skipped and listed in `check`. Weights that do not add up to 100 are scaled; missing weights are kept (same parts as the preset) or split equally; a position column moves to the summary and turns ranking on; the lowest grade band is moved to 0; QR verification is always kept. The result always passes `validate()` with no blockers.
+
+The model is asked for a strict-schema "wire" form (every field required, `""`/`0`/`[]` = not printed, thresholds and labels as arrays); `toCardSpec` (server) turns it into a CardSpec. An empty `per_term` means the table was not read and the preset's lanes are kept.

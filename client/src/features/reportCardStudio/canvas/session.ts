@@ -28,6 +28,15 @@ export interface SmartStartResult {
   did: string[];
 }
 
+/** What AI built from the example (shown in the "Built from your example" panel until dismissed). */
+export interface AiBuildReport {
+  built: string[];
+  check: string[];
+  provider: string;
+  model: string;
+  ms: number;
+}
+
 export interface StudioSession {
   templateId: number | null;
   reference: ReferencePhoto | null;
@@ -36,13 +45,19 @@ export interface StudioSession {
   smart: SmartStartResult | null;
   /** String(studentId) of every learner shown on the canvas. */
   seen: string[];
+  /** The last AI build of this card from its example. */
+  aiBuild: AiBuildReport | null;
+  /** Why the last AI build didn't happen (the panel then offers Retry build). */
+  aiBuildFailed: string | null;
+  /** Puts back the draft from before the last build (one Undo), while it can. */
+  aiUndo: (() => void) | null;
 }
 
 const revoke = (r: ReferencePhoto | null) => {
   if (r?.local !== false && r?.url.startsWith("blob:")) URL.revokeObjectURL(r.url);
 };
 
-const EMPTY: StudioSession = { templateId: null, reference: null, compare: false, opacity: 1, smart: null, seen: [] };
+const EMPTY: StudioSession = { templateId: null, reference: null, compare: false, opacity: 1, smart: null, seen: [], aiBuild: null, aiBuildFailed: null, aiUndo: null };
 let state: StudioSession = EMPTY;
 const listeners = new Set<() => void>();
 
@@ -96,6 +111,17 @@ export const studioSession = {
     set({ reference: null, compare: false });
   },
   setCompare: (compare: boolean) => set({ compare }),
+  /** A finished build for this template (clears an earlier failure). */
+  setAiBuild(templateId: number, report: AiBuildReport | null, undo: (() => void) | null = null) {
+    if (state.templateId !== templateId) return;
+    set({ aiBuild: report, aiBuildFailed: null, aiUndo: undo });
+  },
+  /** The build failed or was stopped; the panel offers Retry build. */
+  setAiBuildFailed(templateId: number, message: string | null) {
+    if (state.templateId !== templateId) return;
+    set({ aiBuildFailed: message });
+  },
+  dismissAiBuild: () => set({ aiBuild: null, aiBuildFailed: null }),
   setOpacity: (opacity: number) => set({ opacity: Math.max(0.2, Math.min(1, opacity)) }),
   setSmart: (smart: SmartStartResult | null) => set({ smart }),
   markSeen(id: string | number | null | undefined) {
