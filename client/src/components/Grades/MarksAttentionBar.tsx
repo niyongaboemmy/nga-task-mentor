@@ -1,14 +1,15 @@
-import { AlertTriangle, CheckCircle2, ListChecks, Tags, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, LayoutGrid, ListChecks, Tags, X } from "lucide-react";
 import type { MarksAttention } from "../../services/instructorOverviewApi";
 import { Skeleton } from "../ui/Skeleton";
 
-export type AttentionFilter = "unmapped" | "missing" | null;
+export type AttentionFilter = "unmapped" | "missing" | "coverage" | null;
 
 /**
  * What stands between the teacher's marks and the report cards, at the top
  * of Grades: assessments whose marks aren't mapped to a category (they count
- * nowhere), and finished assessments with missing marks. Each card filters
- * the list below to exactly those assessments.
+ * nowhere), finished assessments with missing marks, and subjects whose
+ * report card categories (school's own card; IA left out) have no marks yet.
+ * Each card filters the page to exactly those.
  */
 export default function MarksAttentionBar({
   data,
@@ -25,7 +26,8 @@ export default function MarksAttentionBar({
 }) {
   if (loading && !data) {
     return (
-      <div className="grid gap-3 sm:grid-cols-2" data-testid="marks-attention-loading">
+      <div className="grid gap-3 sm:grid-cols-3" data-testid="marks-attention-loading">
+        <Skeleton className="h-[72px] rounded-2xl" />
         <Skeleton className="h-[72px] rounded-2xl" />
         <Skeleton className="h-[72px] rounded-2xl" />
       </div>
@@ -35,8 +37,13 @@ export default function MarksAttentionBar({
   if (!data) return null;
   const { unmapped, incomplete, missing_marks } = data.totals;
   const period = [data.term, data.academic_year].filter(Boolean).join(" · ");
+  const cov = data.coverage;
+  const gapSubjects = cov ? cov.subjects.filter((s) => s.categories.some((c) => c.status === "none")).length : 0;
+  const shorts = cov ? cov.categories.map((c) => c.short) : ["CW", "HW", "MD", "EOT"];
+  const allShorts = cov ? [...shorts, ...cov.excluded.map((c) => c.key)] : shorts;
+  const orList = (k: string[]) => (k.length > 1 ? `${k.slice(0, -1).join(", ")} or ${k[k.length - 1]}` : k.join(""));
 
-  if (!unmapped && !incomplete) {
+  if (!unmapped && !incomplete && !gapSubjects) {
     return (
       <div
         className="flex items-center gap-2 rounded-2xl border border-gray-200 bg-white px-4 py-3 text-sm text-text-secondary-light dark:border-white/10 dark:bg-gray-900 dark:text-text-secondary-dark"
@@ -56,7 +63,7 @@ export default function MarksAttentionBar({
       key: "unmapped",
       n: unmapped,
       title: `${unmapped} not mapped`,
-      body: unmapped ? "Marks recorded but in no category (CW, HW, MD, EOT), so they don't count on report cards." : "Every assessment with marks is mapped.",
+      body: unmapped ? `Marks recorded but in no category (${orList(allShorts)}), so they don't count on report cards.` : "Every assessment with marks is mapped.",
       Icon: Tags,
     },
     {
@@ -68,6 +75,19 @@ export default function MarksAttentionBar({
         : "Every finished assessment has a mark for each student.",
       Icon: ListChecks,
     },
+    ...(cov
+      ? [
+          {
+            key: "coverage" as const,
+            n: gapSubjects,
+            title: `${gapSubjects} subject${gapSubjects === 1 ? "" : "s"} with an empty category`,
+            body: gapSubjects
+              ? `A report card category (${shorts.join(", ")}) has no marks yet.${cov.excluded.length ? ` ${cov.excluded.map((c) => c.key).join(", ")} isn't reviewed.` : ""}`
+              : `Every subject has marks in ${shorts.join(", ")}.`,
+            Icon: LayoutGrid,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -86,7 +106,7 @@ export default function MarksAttentionBar({
           </button>
         )}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className={`grid gap-3 ${cards.length > 2 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
         {cards.map(({ key, n, title, body, Icon }) => {
           const on = active === key;
           return (

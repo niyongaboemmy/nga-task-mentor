@@ -52,7 +52,7 @@ import { buildAlerts as bankAlerts, emptyStats, THIN_BANK_THRESHOLD } from "../c
  *     T-25 instructor dashboard alerts (computeOverview + alertTargets) ·
  *     T-24 empty/thin question banks (Question Bank hub rules)
  *   report cards: C-06 class-teacher comment · P-05 approve/publish
- *     T-06 missing marks · T-26 marks not mapped (marksAttention)
+ *     T-06 missing marks · T-26 marks not mapped · T-27 card categories without marks (marksAttention)
  * Not here (yet): D-02 moderation (no
  * closed-assessment/moderation state in the data model).
  */
@@ -920,7 +920,9 @@ async function instructorItems(ctx: Ctx): Promise<AttentionItem[]> {
       "slipping",
       unmapped.length,
       `${plural(unmapped.length, "assessment")} with marks not mapped to the report card`,
-      "Unmapped marks count nowhere on report cards: put each in CW, HW, MD or EOT.",
+      `Unmapped marks count nowhere on report cards: put each in ${
+        attention.coverage ? [...attention.coverage.categories.map((c) => c.short), ...attention.coverage.excluded.map((c) => c.key)].join(", ") : "CW, HW, MD or EOT"
+      }.`,
       countChips(unmapped.map((i) => ({ label: attention.subjects.find((x) => x.subject_id === i.subject_id)?.code || i.title }))),
       { label: "Map marks", path: "/grades?attention=unmapped" },
     );
@@ -934,6 +936,21 @@ async function instructorItems(ctx: Ctx): Promise<AttentionItem[]> {
       missing.slice(0, MAX_ENTITIES).map((i) => `${i.title} ${i.recorded}/${i.expected}`),
       { label: "Complete marks", path: "/grades?attention=missing" },
     );
+    // T-27: report card categories with no marks yet, per subject (IA left out).
+    const cov = attention.coverage;
+    if (cov) {
+      const short = new Map(cov.categories.map((c) => [c.key, c.short]));
+      const empty = cov.subjects.filter((s) => s.categories.some((c) => c.status === "none"));
+      push(
+        "T-27",
+        "slipping",
+        empty.length,
+        `${plural(empty.length, "subject")} without marks in a report card category`,
+        "Each category of the report card needs at least one assessment with marks before report cards.",
+        empty.slice(0, MAX_ENTITIES).map((s) => `${s.code || s.name}: no ${s.categories.filter((c) => c.status === "none").map((c) => short.get(c.category) ?? c.category).join(", ")}`),
+        { label: "Record marks", path: "/grades?attention=coverage" },
+      );
+    }
   }
   return items;
 }

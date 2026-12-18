@@ -510,7 +510,7 @@ export const ReportCardWorkflowApi = {
   /** TVET: map this term's unmapped quizzes, assignments and recorded marks to FA (dry run counts them). */
   async mapFormative(dryRun = false): Promise<{
     success: boolean;
-    data: { term: string; academic_year: string; scanned: number; already_mapped: number; mapped: number; by_kind: { quiz: number; assignment: number; manual: number }; subjects: number; cards_updated: number; dry_run: boolean };
+    data: { term: string; academic_year: string; scanned: number; already_mapped: number; mapped: number; by_kind: { quiz: number; assignment: number; manual: number }; subjects: number; cards_updated: number; exams_to_ca?: number; moved_to_ca?: number; dry_run: boolean };
   }> {
     return (await axios.post("/report-cards/templates/map-formative", { dry_run: dryRun })).data;
   },

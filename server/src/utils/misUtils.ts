@@ -477,3 +477,82 @@ export const fetchEnrolledStudentsRaw = async (
     return [];
   }
 };
+
+// ─── The period the person picked (app bar), as names ───────────────────────
+
+const selectedNamesCache = new Map<string, { at: number; names: { term: string | null; academicYear: string | null } }>();
+const SELECTED_NAMES_TTL_MS = 10 * 60 * 1000;
+
+/** Tests only. */
+export const clearSelectedPeriodNamesCache = () => selectedNamesCache.clear();
+
+/**
+ * The term / academic-year NAMES of the period the request is scoped to: the
+ * one picked in the app bar (local JWT termId/academicYearId, or an explicit
+ * academicTermId override), else the current one. Manual assessments, report
+ * cards and mappings are keyed by these names, so a teacher who switched to
+ * another term sees that term's marks, not the current term's.
+ *
+ * No MIS call when the picked term is the current one (the MIS token carries
+ * both names); otherwise one lookup of years + terms, cached 10 minutes per
+ * school and term.
+ */
+export const resolveSelectedAcademicPeriodNames = (
+  req: Request,
+): Promise<{ term: string | null; academicYear: string | null }> => {
+  const memo = req as Request & { __selectedPeriodNames?: Promise<{ term: string | null; academicYear: string | null }> };
+  if (!memo.__selectedPeriodNames) memo.__selectedPeriodNames = fetchSelectedPeriodNames(req);
+  return memo.__selectedPeriodNames;
+};
+
+const currentTermIdInMisToken = (req: Request): number | null => {
+  const token = getMisToken(req, { quiet: true });
+  if (!token) return null;
+  try {
+    const decoded: any = jwt.decode(token);
+    const terms = decoded?.currentAcademicTerms;
+    if (!Array.isArray(terms) || !terms.length) return null;
+    const active = terms.find((t: any) => Number(t.is_current) === 1 || Number(t.status) === 1 || t.status === "ACTIVE") ?? terms[0];
+    const id = Number(active?.academic_term_id);
+    return Number.isFinite(id) ? id : null;
+  } catch {
+    return null;
+  }
+};
+
+const fetchSelectedPeriodNames = async (req: Request): Promise<{ term: string | null; academicYear: string | null }> => {
+  const current = () => resolveCurrentAcademicPeriodNames(req);
+  const termId = await resolveAcademicTermId(req).catch(() => null);
+  if (termId == null) return current();
+  const currentId = currentTermIdInMisToken(req);
+  if (currentId == null || Number(currentId) === Number(termId)) return current();
+
+  const tid = (req as any).tenant?.tid ?? "";
+  const key = `${tid}:${termId}`;
+  const hit = selectedNamesCache.get(key);
+  if (hit && Date.now() - hit.at < SELECTED_NAMES_TTL_MS) return hit.names;
+
+  const token = getMisToken(req, { quiet: true });
+  if (!token) return current();
+  try {
+    const headers = { Authorization: `Bearer ${token}` };
+    const yearId = await resolveAcademicYearId(req).catch(() => null);
+    const years: any[] = (await axios.get(`${process.env.NGA_MIS_BASE_URL}/academics/years`, { headers })).data?.data ?? [];
+    // The picked year first (a term id is unique, but only its year's list holds it).
+    const ordered = [...years].sort((a, b) => Number(b.academic_year_id === yearId) - Number(a.academic_year_id === yearId));
+    for (const y of ordered.slice(0, 4)) {
+      const terms: any[] =
+        (await axios.get(`${process.env.NGA_MIS_BASE_URL}/academics/terms`, { headers, params: { academic_year_id: y.academic_year_id } })).data?.data ?? [];
+      const t = terms.find((x) => Number(x.academic_term_id) === Number(termId));
+      if (t?.name && y?.name) {
+        const names = { term: String(t.name), academicYear: String(y.name) };
+        if (selectedNamesCache.size > 500) selectedNamesCache.clear();
+        selectedNamesCache.set(key, { at: Date.now(), names });
+        return names;
+      }
+    }
+  } catch (error: any) {
+    console.warn("resolveSelectedAcademicPeriodNames: lookup failed:", error?.message ?? error);
+  }
+  return current();
+};

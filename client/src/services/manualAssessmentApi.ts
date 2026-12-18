@@ -74,7 +74,8 @@ export interface UpsertScoresPayload {
 }
 
 export class ManualAssessmentApiService {
-  static async create(payload: CreateManualAssessmentPayload): Promise<{ success: boolean; data: ManualAssessment }> {
+  /** `report_card_category`: where the server put it on the card (the end-of-term exam -> CA/EOT; TVET work -> FA), null = not mapped. */
+  static async create(payload: CreateManualAssessmentPayload): Promise<{ success: boolean; data: ManualAssessment; report_card_category?: string | null }> {
     const res = await axios.post("/manual-assessments", payload);
     return res.data;
   }

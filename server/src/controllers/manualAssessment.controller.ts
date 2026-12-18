@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { autoMapNewToFormative, withinSeconds } from "../services/formativeAutoMap";
+import { autoMapNew, withinSeconds } from "../services/formativeAutoMap";
 import { Op } from "sequelize";
 import { ManualAssessment } from "../models/ManualAssessment.model";
 import { ManualAssessmentScore } from "../models/ManualAssessmentScore.model";
@@ -53,19 +53,30 @@ export const createManualAssessment = async (req: Request, res: Response) => {
       created_by:        userId ?? null,
     });
 
-    // TVET schools: recorded marks count as FA (formative) until a teacher maps them elsewhere.
+    // Its report card category: the end-of-term exam -> CA (EOT on a Normal card);
+    // other recorded marks on a TVET card -> FA until a teacher maps them elsewhere.
     const autoMapped =
-      assessment.add_to_final_grade !== false &&
-      (await withinSeconds(
-        autoMapNewToFormative(req, { kind: "manual", id: assessment.id!, subject_id: Number(assessment.course_id), term: assessment.term, academic_year: assessment.academic_year }),
-        3,
-      ));
+      assessment.add_to_final_grade !== false
+        ? await withinSeconds(
+            autoMapNew(req, {
+              kind: "manual",
+              id: assessment.id!,
+              subject_id: Number(assessment.course_id),
+              title: assessment.title,
+              assessment_type: assessment.assessment_type ?? null,
+              term: assessment.term,
+              academic_year: assessment.academic_year,
+            }),
+            3,
+            null,
+          )
+        : null;
 
     res.status(201).json({
       success: true,
       message: "Assessment created",
       data: assessment,
-      report_card_category: autoMapped ? "FA" : null,
+      report_card_category: autoMapped,
     });
   } catch (error) {
     console.error("createManualAssessment error:", error);

@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { autoMapNewToFormative, withinSeconds } from "../services/formativeAutoMap";
+import { autoMapNew, withinSeconds } from "../services/formativeAutoMap";
 import { isPersonalAiUnavailableError, personalAiErrorBody, personalAiFrom } from "../services/myAiGateway";
 import { sendHandoff } from "../services/aiHandoff";
 import { aiHelpInput, boolInput } from "../tmcode/ai/learning";
@@ -722,14 +722,19 @@ export const createQuiz = async (req: Request, res: Response) => {
       ],
     });
 
-    // TVET schools: new work counts as FA (formative) until a teacher maps it elsewhere.
-    const autoMapped = await withinSeconds(autoMapNewToFormative(req, { kind: "quiz", id: quiz.id, subject_id: courseId, academic_term_id: quiz.academic_term_id ?? null }), 3);
+    // Its report card category: an end-of-term exam -> CA (EOT on a Normal card);
+    // on a TVET card other work counts as FA until a teacher maps it elsewhere.
+    const autoMapped = await withinSeconds(
+      autoMapNew(req, { kind: "quiz", id: quiz.id, title: quiz.title, subject_id: courseId, academic_term_id: quiz.academic_term_id ?? null }),
+      3,
+      null,
+    );
 
     res.status(201).json({
       success: true,
       message: "Quiz created successfully",
       data: createdQuiz,
-      report_card_category: autoMapped ? "FA" : null,
+      report_card_category: autoMapped,
     });
   } catch (error) {
     await transaction.rollback();
