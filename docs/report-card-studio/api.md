@@ -89,6 +89,14 @@ STAFF. Query `class_group_id` or `student_id` + `term` + `year`, optional `card_
 - `GET` (STAFF) → `{ theme: Partial<Theme>, etag, updated_by, updated_at, assets }` + `ETag`.
 - `PATCH` (MANAGE, `If-Match`) body `{ theme, merge?: boolean }` (default replaces the whole theme) → `{ theme, etag, updated_by, updated_at, changed: string[], previous: Partial<Theme>, assets }`. Errors: `INVALID_THEME`, `CONFLICT`, `PRECONDITION_REQUIRED`. Image changes notify the other managers.
 
+### The logo without the Studio: `/report-cards/card-logo`
+Used by the report card settings page, whatever `studio.enabled` says. Reads and writes the same brand kit (`theme.logo`, `logo_height` 24-220, `logo_max_width` 75-480), so Normal, TVET and Studio cards print one logo. Issued cards keep the logo and size they were approved with.
+- `GET /report-cards/card-logo` (REPORT_CARDS_APPROVE or MANAGE) → `{ source: "card" | "builtin" | "none", url, logo_height, logo_max_width, etag, can_edit, school: { name, logo_url, has_documents_logo, can_edit } }`
+- `PUT /report-cards/card-logo` (MANAGE, multipart `logo_height?`, `logo_max_width?`, `etag?`, then `file?`) → same body. Errors: `VALIDATION`, `PRECONDITION_REQUIRED`, `CONFLICT`, and those of `POST /assets`.
+- `PUT /report-cards/card-logo/school` (MANAGE, multipart `file`) stores the picture as the school's Documents logo in the MIS, which also checks Manage schools.
+
+The editor is `client/src/components/imageStudio` (`<ImageStudio source onSave onClose … />`): it takes any image and hands back a file, so any page can use it.
+
 ### Assets
 - `GET /assets` (VIEW) `?kind=logo|accreditation_logo|signature|stamp` → `{ assets: AssetJson[] }`
 - `POST /assets` (MANAGE, multipart; send `kind`, then `role?`, **then** `file`) → `201 { asset, deduped: false }` or `200 { asset, deduped: true }` when the same image exists. Type is detected from the bytes (PNG, JPEG, WebP, SVG); ≤ 2 MB and ≤ 4096 px. SVGs with scripts, `on*` handlers, `foreignObject`, entities, embedded content or external `href`/`url()` are refused. Errors: `UNSUPPORTED_TYPE`, `TOO_LARGE`, `UNSAFE_SVG`, `UPLOAD_FAILED`, `RATE_LIMITED`.

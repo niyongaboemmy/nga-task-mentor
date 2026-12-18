@@ -1,5 +1,5 @@
 import type { ReportCardDocument } from "./reportCardDocument";
-import { C, F, exact, pct, type CardArt } from "./reportCardPdfCommon";
+import { C, F, exact, logoSize, pct, type CardArt } from "./reportCardPdfCommon";
 
 /**
  * The Normal report card template (PDF): the school's identity (logo, name,
@@ -14,7 +14,7 @@ export const NORMAL_MARGIN = 30;
 
 /** Draws the card from the top of the current page; returns the y where it ends. */
 export function drawNormalCard(pdf: PDFKit.PDFDocument, doc: ReportCardDocument, art: CardArt): number {
-  const { watermark, url, qr, logo } = art;
+  const { watermark, url, qr } = art;
 
   const M = NORMAL_MARGIN;
   const W = pdf.page.width - M * 2;
@@ -46,9 +46,10 @@ export function drawNormalCard(pdf: PDFKit.PDFDocument, doc: ReportCardDocument,
   drawWatermark();
 
   // ── Header: official logo (or name) | document title + school contacts ─
-  const headH = 58;
+  const logo = logoSize(pdf, art, { w: 240, h: 58, maxW: W * 0.45, maxH: 130 });
+  const headH = Math.max(58, logo?.h ?? 0);
   if (logo) {
-    pdf.image(logo, M, y, { height: 58 });
+    logo.draw(M, y);
   } else {
     pdf.font(F.bold).fontSize(15).fillColor(C.navy).text(doc.school.name, M, y + 12, { width: W * 0.55, lineBreak: false, ellipsis: true });
   }

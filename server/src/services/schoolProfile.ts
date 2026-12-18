@@ -137,6 +137,31 @@ export async function saveSchoolProfile(req: Request, patch: Partial<Record<Scho
   }
 }
 
+/**
+ * Puts an image in the school's Documents logo in MIS (the logo at the top of
+ * its printed documents). MIS checks MANAGE_SCHOOLS and the bytes again.
+ */
+export async function saveSchoolDocumentsLogo(req: Request, file: { buffer: Buffer; mime: string; ext: string }): Promise<SchoolProfile | null> {
+  const fail = (status: number, message: string) => Object.assign(new Error(message), { status });
+  const token = getMisToken(req, { quiet: true });
+  if (!token || !process.env.NGA_MIS_BASE_URL) throw fail(401, "Sign in again: MIS couldn't be reached with your session.");
+  const { profile } = await getSchoolProfile(req);
+  if (!profile?.school_id) throw fail(404, "MIS has no school set up yet.");
+  const form = new FormData();
+  form.append("slot", "documents");
+  form.append("file", new Blob([new Uint8Array(file.buffer)], { type: file.mime }), `logo.${file.ext}`);
+  try {
+    await axios.post(`${process.env.NGA_MIS_BASE_URL}/schools/${profile.school_id}/logo`, form, { headers: { Authorization: `Bearer ${token}` }, timeout: 20000 });
+  } catch (e: any) {
+    const status = e?.response?.status ?? 502;
+    throw fail(
+      status === 403 || status === 400 ? status : 502,
+      status === 403 ? "Only an MIS administrator (Manage schools) can change the school's logo." : (status === 400 && e?.response?.data?.message) || "MIS couldn't save the school's logo.",
+    );
+  }
+  return (await getSchoolProfile(req, { fresh: true })).profile;
+}
+
 /** Saves a module's weight on the MIS subject (MIS checks MANAGE_ACADEMICS). */
 export async function saveModuleWeight(req: Request, subjectId: number, weight: number | null): Promise<void> {
   const token = getMisToken(req, { quiet: true });

@@ -1,6 +1,6 @@
 import PDFDocument from "pdfkit";
 import type { ReportCardDocument } from "./reportCardDocument";
-import { C, F, cardArt, collect, drawWatermark, exact, logoPath, type CardArt, type PdfOptions } from "./reportCardPdfCommon";
+import { C, F, cardArt, collect, drawWatermark, exact, logoSize, type CardArt, type PdfOptions } from "./reportCardPdfCommon";
 import { NORMAL_MARGIN, drawNormalCard } from "./reportCardPdfNormal";
 import { TVET_MARGIN, drawTvetCard } from "./reportCardPdfTvet";
 import { EMPTY_LETTERHEAD, MM, hasFooter, letterheadFrame, stampLetterhead, type LetterheadOptions } from "./documentLetterhead";
@@ -61,7 +61,7 @@ export function drawCard(pdf: PDFKit.PDFDocument, doc: ReportCardDocument, art: 
 export async function renderReportCardPdf(doc: ReportCardDocument, opts: PdfOptions | StudioDocPdfOptions): Promise<Buffer> {
   const studio = await prepareStudioDocument(doc, opts);
   if (studio) return renderStudioDocumentPdf(doc, studio, opts);
-  const art = await cardArt(doc, opts);
+  const art = await cardArt(doc, opts, new ImageLoader((opts as StudioDocPdfOptions).getAssetBytes));
   // No footer set: the card is exactly what it was.
   const lh = hasFooter(opts.letterhead) ? opts.letterhead! : null;
   const pdf = new PDFDocument({
@@ -115,9 +115,9 @@ const COVER_BOTTOM = 52; // room for the note and the page footer
  */
 export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], meta: ClassPackMeta, opts: PdfOptions | StudioDocPdfOptions): Promise<Buffer> {
   const docs = rankOrder(docsIn);
-  const arts = await Promise.all(docs.map((d) => cardArt(d, opts)));
-  // Studio documents: images loaded once for the whole pack.
+  // Images are loaded once for the whole pack.
   const loader = new ImageLoader((opts as StudioDocPdfOptions).getAssetBytes);
+  const arts = await Promise.all(docs.map((d) => cardArt(d, opts, loader)));
   const studio = await Promise.all(docs.map((d) => prepareStudioDocument(d, opts, loader)));
   const pdf = new PDFDocument({
     size: "A4",
@@ -135,7 +135,7 @@ export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], me
     const W = pdf.page.width - M * 2;
     const pageH = pdf.page.height;
     const school = docs[0]?.school;
-    const logo = logoPath(school?.logo);
+    const logo = arts[0] ? logoSize(pdf, { ...arts[0], logoScale: 1, logoMaxWidth: 200 }, { w: W * 0.38, h: 44, maxW: W * 0.38, maxH: 44 }) : null;
     // The school's footer under every page (the cover and the cards have their own masthead);
     // without one, only the page line is printed, where it always was.
     const lh = opts.letterhead ?? EMPTY_LETTERHEAD;
@@ -169,7 +169,7 @@ export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], me
 
     // ── Header: logo (or name) · title, class, term, year ───────────────
     let y = M;
-    if (logo) pdf.image(logo, M, y, { height: 44 });
+    if (logo) logo.draw(M, y);
     else fitText(school?.name ?? "", M, y + 14, W * 0.5, 14, F.bold, C.navy);
     pdf.font(F.bold).fontSize(17).fillColor(C.navy).text("Class report cards", M + W * 0.4, y + 2, { width: W * 0.6, align: "right", lineBreak: false });
     fitText(`${meta.class_name}  ·  ${meta.term}  ·  ${meta.academic_year}`, M + W * 0.4, y + 24, W * 0.6, 9.5, F.normal, C.ink, "right");

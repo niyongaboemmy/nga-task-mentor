@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { DocumentSubject, ReportCardDocument, TvetTermCell, UnmappedMark } from "../../../services/reportCardApi";
-import ngaLogo from "../../../assets/branding/nga-logo-horizontal.png";
+import { cardLogoOf } from "./logo";
 import type { TemplateProps } from "./types";
 
 /**
@@ -38,7 +38,6 @@ const C = {
   green: "#05603A",
   greenSoft: "#E7F6EE",
 };
-const LOGOS: Record<string, string> = { nga: ngaLogo };
 const BASE = (import.meta.env.BASE_URL ?? "/").replace(/\/$/, "");
 const KIND: Record<UnmappedMark["kind"], string> = { quiz: "Quiz", assignment: "Assignment", manual: "Assessment" };
 const exact = (n: number | null | undefined) => (n == null ? "" : String(Number(n.toFixed(2))));
@@ -94,7 +93,7 @@ export function TvetTemplate({ doc, verificationUrl, unmapped, onOpen, editor }:
   const final = tv.final;
   const issued = doc.card.status === "approved" || doc.card.status === "published";
   const school = doc.school;
-  const logo = school.logo ? LOGOS[school.logo] : undefined;
+  const logo = cardLogoOf(school, { height: 44, width: 138, maxHeight: 130, maxWidth: 230 });
   const q = doc.qualification;
   const max = doc.behaviour?.max ?? 40;
   const [open, setOpen] = useState<Set<number>>(new Set());
@@ -427,7 +426,7 @@ export function TvetTemplate({ doc, verificationUrl, unmapped, onOpen, editor }:
           {(editor || tv.school.phone) && <div>TEL: {editor ? editor.field("contact_phone", tv.school.phone, { placeholder: "Add phone" }) : tv.school.phone}</div>}
           {!editor && !tv.school.email && !tv.school.phone && school.contact_line && <div style={{ fontWeight: 400 }}>{school.contact_line}</div>}
         </div>
-        {logo && <img src={logo} alt="" style={{ alignSelf: "center", height: 44, width: "auto", opacity: 0.95 }} />}
+        {logo && <img src={logo.src} alt="" style={{ alignSelf: "center", flexShrink: 0, objectFit: "contain", ...logo.style, opacity: 0.95 }} />}
         <div style={{ textAlign: "right", minWidth: 0 }}>
           <div>ACADEMIC YEAR: {doc.card.academic_year}</div>
           {!final && <div>TERM: {doc.card.term}</div>}

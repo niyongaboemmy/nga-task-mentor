@@ -36,8 +36,8 @@ export function Crest({ size = 64 }: { size?: number }) {
 }
 
 /** The school logo (uploaded) or the crest placeholder, both clickable (data-asset="logo"). */
-export function Logo({ theme, size }: { theme: Theme; size: number }) {
-  if (theme.logo) return <img className="logo-img" data-asset="logo" src={theme.logo} alt={S.schoolLogo} style={{ height: theme.logo_height }} />;
+export function Logo({ theme, size, maxWidth }: { theme: Theme; size: number; maxWidth?: number }) {
+  if (theme.logo) return <img className="logo-img" data-asset="logo" src={theme.logo} alt={S.schoolLogo} style={{ height: theme.logo_height, maxWidth: maxWidth ? Math.min(maxWidth, theme.logo_max_width) : theme.logo_max_width }} />;
   return (
     <span className="logo-slot" data-asset="logo">
       <Crest size={Math.round((size * theme.logo_height) / 64)} />

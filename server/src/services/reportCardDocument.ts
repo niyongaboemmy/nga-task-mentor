@@ -6,6 +6,7 @@ import { ReportCardAssessment } from "../models/ReportCardAssessment.model";
 import { ReportCardAttribute } from "../models/ReportCardAttribute.model";
 import { ReportCycle, ReportCardSnapshot } from "../models/ReportCardWorkflow.model";
 import { User } from "../models/User.model";
+import { documentLogo, type DocumentLogo } from "./cardLogo";
 import {
   calculateSubjectGrade,
   type AssessmentScore,
@@ -221,7 +222,8 @@ export interface ReportCardDocument {
     approved_at: string | null;
     published_at: string | null;
   };
-  school: Branding;
+  /** `logo_ref` and its size: the school's card logo (services/cardLogo.ts); `logo_url` is added when the document is served. */
+  school: Branding & DocumentLogo & { logo_url?: string | null };
   student: {
     id: number;
     name: string;
@@ -627,7 +629,8 @@ export async function buildCardDocuments(
 ): Promise<Map<number, ReportCardDocument>> {
   const out = new Map<number, ReportCardDocument>();
   if (cards.length === 0) return out;
-  const [scheme, bands, school] = await Promise.all([getReportCardScheme(), getGradingBands(), getBranding()]);
+  const [scheme, bands, branding, cardLogo] = await Promise.all([getReportCardScheme(), getGradingBands(), getBranding(), documentLogo()]);
+  const school: ReportCardDocument["school"] = { ...branding, ...cardLogo };
   const grading = gradingOf(scheme);
   const tvet = grading.builder === "tvet";
   // The school's identity block from MIS (per tenant); the template's own fields fill any gaps.

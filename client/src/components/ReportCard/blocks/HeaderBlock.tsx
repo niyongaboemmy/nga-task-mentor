@@ -1,4 +1,4 @@
-import { headerRuleWidth } from "../../../vendor/report-card-engine";
+import { CREST_LOGO_MAX_WIDTH, headerRuleWidth } from "../../../vendor/report-card-engine";
 import type { BlockRendererProps } from "./types";
 import { Logo, Rule } from "./parts";
 import { CARD_STRINGS as S } from "./strings";
@@ -64,7 +64,7 @@ export default function HeaderBlock({ block: b, ctx }: BlockRendererProps) {
     inner = (
       <div className="hd cca">
         <div className="cca-l">
-          <Logo theme={t} size={64} />
+          <Logo theme={t} size={64} maxWidth={CREST_LOGO_MAX_WIDTH} />
           <div>
             <div className="cca-name" data-edit="school.name">
               {sc.name}

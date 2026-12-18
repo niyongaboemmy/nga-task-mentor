@@ -845,6 +845,57 @@ describe("brand kit", () => {
   });
 });
 
+// ─── the card logo (settings page) ──────────────────────────────────────────
+
+describe("card logo (/report-cards/card-logo)", () => {
+  const URL = "/api/report-cards/card-logo";
+  const read = (u: StudioUser = manager) => as(u, request(srv).get(URL));
+  const save = (fields: Record<string, string>, file?: Buffer, u: StudioUser = manager) => {
+    let r = as(u, request(srv).put(URL));
+    for (const [k, v] of Object.entries(fields)) r = r.field(k, v);
+    return file ? r.attach("file", file, "logo.png") : r;
+  };
+
+  it("saves the image and its size in the brand kit, guarded by the etag", async () => {
+    await ReportCardBrand.destroy({ where: { id: 1 } });
+    invalidateBrand();
+    const first = await read();
+    expect(first.status).toBe(200);
+    expect(first.body.data).toMatchObject({ source: "builtin", url: null, logo_height: 64, logo_max_width: 200, etag: null, can_edit: true });
+
+    const saved = await save({ logo_height: "96", logo_max_width: "300" }, png(4242, 40, 20));
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toMatchObject({ source: "card", logo_height: 96, logo_max_width: 300 });
+    expect(saved.body.data.url).toMatch(/^\/api\/report-card-templates\/assets\/\d+\?/);
+    expect((await request(srv).get(saved.body.data.url)).status).toBe(200);
+    // The Studio reads the very same logo.
+    expect((await get("/brand")).body.theme).toMatchObject({ logo: expect.stringMatching(/^asset:\d+$/), logo_height: 96, logo_max_width: 300 });
+
+    expect((await save({ logo_height: "80" })).status).toBe(428);
+    expect((await save({ logo_height: "80", etag: "stale" })).status).toBe(409);
+    // The size alone keeps the image.
+    const sized = await save({ logo_height: "128", logo_max_width: "400", etag: saved.body.data.etag });
+    expect(sized.status).toBe(200);
+    expect(sized.body.data).toMatchObject({ source: "card", logo_height: 128, logo_max_width: 400 });
+  });
+
+  it("refuses sizes out of range, files that are not images and empty saves", async () => {
+    expect((await save({ logo_height: "9999" })).status).toBe(400);
+    expect((await save({})).status).toBe(400);
+    const { etag } = (await read()).body.data;
+    expect((await save({ etag }, Buffer.from("not an image"))).status).toBeGreaterThanOrEqual(400);
+    expect((await read()).body.data).toMatchObject({ source: "card", etag });
+  });
+
+  it("is read by approvers, changed only by template managers", async () => {
+    const seen = await read(approver);
+    expect(seen.status).toBe(200);
+    expect(seen.body.data.can_edit).toBe(false);
+    expect((await save({ logo_height: "80" }, undefined, approver)).status).toBe(403);
+    expect((await read(nobody)).status).toBe(403);
+  });
+});
+
 // ─── assets ─────────────────────────────────────────────────────────────────
 
 describe("assets", () => {

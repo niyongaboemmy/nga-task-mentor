@@ -291,6 +291,8 @@ export interface Theme {
   watermark_opacity: number;
   logo: string | null;
   logo_height: number;
+  /** The logo is never wider than this (px on the card). */
+  logo_max_width: number;
   accreditation_logo: string | null;
   signatures: Record<string, string>;
   stamp: string | null;

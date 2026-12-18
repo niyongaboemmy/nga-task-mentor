@@ -1,4 +1,4 @@
-import { headerRuleWidth, type Block } from "../../../vendor/report-card-engine";
+import { CREST_LOGO_MAX_WIDTH, headerRuleWidth, type Block } from "../../../vendor/report-card-engine";
 import { drawImage, fitImage } from "../assets";
 import { PDF_STRINGS as S } from "../strings";
 import { body, drawText, px, ruleLaid, stack, strokeBox, textHeight, type Ctx, type Laid, type TextStyle } from "../context";
@@ -18,11 +18,11 @@ function drawCrest(ctx: Ctx, x: number, y: number, size: number) {
 }
 
 /** The school logo (uploaded, else the crest): its box and a drawer. */
-export function logoBox(ctx: Ctx, crestPx: number): { w: number; h: number; draw: (x: number, y: number) => void } {
+export function logoBox(ctx: Ctx, crestPx: number, maxWidthPx = Infinity): { w: number; h: number; draw: (x: number, y: number) => void } {
   const t = ctx.theme;
   const img = ctx.images.logo;
   if (img) {
-    const { w, h } = fitImage(img, px(200), px(t.logo_height));
+    const { w, h } = fitImage(img, px(Math.min(maxWidthPx, t.logo_max_width)), px(t.logo_height));
     return { w, h, draw: (x, y) => drawImage(ctx.pdf, img, x, y, w, h) };
   }
   const size = px(Math.round((crestPx * t.logo_height) / 64));
@@ -42,7 +42,7 @@ function crestContacts(b: Block, ctx: Ctx): Laid {
   const t = ctx.theme;
   const gap = px(12);
   const colW = (ctx.width - gap * 2) / 3;
-  const logo = logoBox(ctx, 64);
+  const logo = logoBox(ctx, 64, CREST_LOGO_MAX_WIDTH);
   const name = ctx.school.name || "";
   const nameW = Math.max(px(60), Math.min(colW + colW / 2 - logo.w - gap, px(230)));
   const ns = nameStyle(ctx, 19);

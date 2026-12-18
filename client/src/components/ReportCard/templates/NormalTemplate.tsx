@@ -3,7 +3,7 @@ import { QRCodeSVG } from "qrcode.react";
 import type { DocumentSubject, UnmappedMark } from "../../../services/reportCardApi";
 import type { TemplateProps } from "./types";
 import { statusMeta } from "../../../services/reportCardApi";
-import ngaLogo from "../../../assets/branding/nga-logo-horizontal.png";
+import { cardLogoOf } from "./logo";
 
 /**
  * The Normal report card template (screen). Its PDF twin is
@@ -42,7 +42,6 @@ const C = {
   blue: "#2563EB",
 };
 
-const LOGOS: Record<string, string> = { nga: ngaLogo };
 const CATS = ["CW", "HW", "MD", "EOT"] as const;
 const CAT_NAME: Record<(typeof CATS)[number], string> = { CW: "Class work", HW: "Homework", MD: "Midterm", EOT: "End of term exam" };
 const RATINGS = ["Excellent", "Very good", "Good"];
@@ -92,7 +91,7 @@ function Pill({ children, tone }: { children: React.ReactNode; tone: "navy" | "r
 export function NormalTemplate({ doc, verificationUrl, unmapped, onOpen }: TemplateProps) {
   const issued = doc.card.status === "approved" || doc.card.status === "published";
   const school = doc.school;
-  const logo = school.logo ? LOGOS[school.logo] : undefined;
+  const logo = cardLogoOf(school, { height: 74, width: 306, maxHeight: 170, maxWidth: 330 });
   const w = doc.scheme.category_weights;
   const showCA = doc.scheme.show_class_average;
   const showT = doc.scheme.show_subject_teacher;
@@ -336,7 +335,7 @@ export function NormalTemplate({ doc, verificationUrl, unmapped, onOpen }: Templ
       {/* Header */}
       <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
         {logo ? (
-          <img src={logo} alt={school.name} style={{ height: 74, width: "auto", display: "block" }} />
+          <img src={logo.src} alt={school.name} style={{ display: "block", objectFit: "contain", objectPosition: "left center", ...logo.style }} />
         ) : (
           <div style={{ fontSize: 20, fontWeight: 800, color: C.navy }}>{school.name}</div>
         )}

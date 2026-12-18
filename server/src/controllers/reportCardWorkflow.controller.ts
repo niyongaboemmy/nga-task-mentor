@@ -1,5 +1,6 @@
-import { Request, Response } from "express";
+import type { NextFunction, Request, Response } from "express";
 import axios from "axios";
+import multer from "multer";
 import { Op } from "sequelize";
 import { ReportCard } from "../models/ReportCard.model";
 import { ReportCardAssessment } from "../models/ReportCardAssessment.model";
@@ -42,7 +43,11 @@ import { loadLetterhead } from "../services/documentLetterhead";
 import { loadSchoolDirectory, type SchoolDirectory } from "../services/schoolDirectory";
 import { getReportCardScheme, setReportCardScheme, getGradingBands } from "../services/tenantSettings";
 import { builderStructure, gradingOf } from "../services/reportCardBuilders";
-import { SCHOOL_PROFILE_FIELDS, getSchoolProfile, saveModuleWeight, saveSchoolProfile } from "../services/schoolProfile";
+import { SCHOOL_PROFILE_FIELDS, getSchoolProfile, saveModuleWeight, saveSchoolDocumentsLogo, saveSchoolProfile } from "../services/schoolProfile";
+import { getCardLogo as readCardLogo, saveCardLogo } from "../services/cardLogo";
+import { MAX_ASSET_BYTES, sniffImage } from "../services/reportCardTemplates/assets";
+import { StudioError, sendStudioError } from "../services/reportCardTemplates/errors";
+import { THEME_RANGES } from "../vendor/report-card-engine";
 import { mapUnmappedToFormative } from "../services/formativeAutoMap";
 import { getMisToken, resolveAcademicYearId, resolveAcademicTermIdByName, resolveCurrentAcademicPeriodNames, getCurrentTermId } from "../utils/misUtils";
 import {
@@ -549,6 +554,69 @@ export const putTemplateSchool = async (req: Request, res: Response) => {
     sendControllerError(res, error, "putTemplateSchool");
   }
 };
+
+// ── The logo on the cards ─────────────────────────────────────────────────────
+
+const mayEditLogo = (req: Request): boolean => !!(req as any).user?.permissions?.has?.("REPORT_CARD_TEMPLATES_MANAGE");
+
+/** GET /report-cards/card-logo: the logo the cards print, its size and the school's own logo in MIS. */
+export const getCardLogo = async (req: Request, res: Response) => {
+  try {
+    res.status(200).json({ success: true, data: await readCardLogo(req, mayEditLogo(req)) });
+  } catch (error) {
+    sendControllerError(res, error, "getCardLogo");
+  }
+};
+
+const uploadedImage = (req: Request): Buffer | null => {
+  const b = (req as any).file?.buffer as Buffer | undefined;
+  return b?.length ? b : null;
+};
+
+/** PUT /report-cards/card-logo (multipart: file?, logo_height?, logo_max_width?, etag?). */
+export const putCardLogo = async (req: Request, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const patch: Parameters<typeof saveCardLogo>[1] = { file: uploadedImage(req) };
+    for (const k of ["logo_height", "logo_max_width"] as const) {
+      if (body[k] === undefined || body[k] === "") continue;
+      const v = Number(body[k]);
+      const [lo, hi] = THEME_RANGES[k];
+      if (!Number.isFinite(v) || v < lo || v > hi) throw new StudioError(400, "VALIDATION", `The logo ${k === "logo_height" ? "height" : "width"} must be between ${lo} and ${hi}.`);
+      patch[k] = Math.round(v);
+    }
+    if (!patch.file && patch.logo_height === undefined && patch.logo_max_width === undefined) throw new StudioError(400, "VALIDATION", "Nothing to save.");
+    const etag = typeof body.etag === "string" && body.etag ? body.etag : null;
+    res.status(200).json({ success: true, data: await saveCardLogo(req, patch, etag) });
+  } catch (error) {
+    sendStudioError(res, error, "saving the card logo");
+  }
+};
+
+const LOGO_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+
+/** PUT /report-cards/card-logo/school (multipart: file): the same picture as the school's Documents logo in MIS. */
+export const putSchoolLogo = async (req: Request, res: Response) => {
+  try {
+    const buffer = uploadedImage(req);
+    const mime = buffer ? sniffImage(buffer) : null;
+    if (!buffer || !mime || !LOGO_EXT[mime]) return res.status(400).json({ success: false, message: "Choose a PNG, JPG or WebP image." });
+    await saveSchoolDocumentsLogo(req, { buffer, mime, ext: LOGO_EXT[mime] });
+    res.status(200).json({ success: true, data: await readCardLogo(req, mayEditLogo(req)) });
+  } catch (error: any) {
+    if (error?.status) return res.status(error.status).json({ success: false, message: error.message });
+    sendControllerError(res, error, "putSchoolLogo");
+  }
+};
+
+/** multer's refusals as a plain message, not a 500. */
+const logoMulter = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_ASSET_BYTES, files: 1, fields: 4 } });
+export const logoUpload = (req: Request, res: Response, next: NextFunction) =>
+  logoMulter.single("file")(req, res, (err: any) => {
+    if (!err) return next();
+    const large = err?.code === "LIMIT_FILE_SIZE";
+    res.status(large ? 413 : 400).json({ success: false, message: large ? `The image is larger than ${MAX_ASSET_BYTES / 1024 / 1024} MB.` : "The upload could not be read." });
+  });
 
 /** PUT /report-cards/templates/modules/:id/weight: sets the module's weight on its MIS subject (MIS requires Manage academics). */
 export const putModuleWeight = async (req: Request, res: Response) => {

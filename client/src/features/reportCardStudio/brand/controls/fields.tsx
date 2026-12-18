@@ -42,6 +42,8 @@ export function RangeField({
   unit = "px",
   changed,
   value,
+  patch,
+  resetKeys,
 }: {
   brand: BrandApi;
   field: keyof Theme;
@@ -53,6 +55,10 @@ export function RangeField({
   changed: string;
   /** Shown value when it differs from theme[field] (e.g. an automatic width). */
   value?: number;
+  /** What a value writes, when it is more than the field itself. */
+  patch?: (v: number) => Partial<Theme>;
+  /** Fields the reset clears (default: the field). */
+  resetKeys?: Array<keyof Theme>;
 }) {
   const id = useId();
   const v = value ?? Number(brand.theme[field]);
@@ -62,7 +68,7 @@ export function RangeField({
         <span className="inline-flex items-center gap-1.5">
           {label} <OriginBadge brand={brand} field={field} />
         </span>
-        <ResetButton brand={brand} keys={[field]} name={label} />
+        <ResetButton brand={brand} keys={resetKeys ?? [field]} name={label} />
       </label>
       <input
         id={id}
@@ -73,7 +79,7 @@ export function RangeField({
         value={v}
         disabled={brand.readOnly}
         aria-valuetext={`${v}${unit}`}
-        onChange={(e) => brand.live(changed, { [field]: Number(e.target.value) } as Partial<Theme>, field)}
+        onChange={(e) => brand.live(changed, patch ? patch(Number(e.target.value)) : ({ [field]: Number(e.target.value) } as Partial<Theme>), field)}
       />
       <output htmlFor={id}>
         {v}

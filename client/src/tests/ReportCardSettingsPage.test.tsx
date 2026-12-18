@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import ReportCardSettingsPage, { validateBands, validateScheme } from "../pages/ReportCardSettingsPage";
 import { ReportCardWorkflowApi, NGA_BANDS, type ReportCardScheme } from "../services/reportCardWorkflowApi";
 import { CourseApiService } from "../services/courseApi";
+import { CardLogoApi, type CardLogo } from "../services/cardLogoApi";
+import type { ImageStudioProps } from "../components/imageStudio";
 import type { Course } from "../types/course.types";
 
 vi.mock("react-toastify", () => ({
@@ -21,6 +23,35 @@ vi.mock("../services/reportCardWorkflowApi", async (importOriginal) => {
 vi.mock("../services/courseApi", () => ({
   CourseApiService: { getCourses: vi.fn() },
 }));
+
+vi.mock("../services/cardLogoApi", () => ({ CardLogoApi: { get: vi.fn(), save: vi.fn(), saveToSchool: vi.fn() } }));
+// The studio draws on a canvas, which jsdom has not; here it only hands a result back.
+vi.mock("../components/imageStudio", () => ({
+  default: ({ source, isNew, destinations, onSave }: ImageStudioProps) => (
+    <div role="dialog" data-source={String(source)} data-new={String(!!isNew)}>
+      <button
+        onClick={() =>
+          void onSave({ blob: new Blob(["x"], { type: "image/png" }), name: "logo.png", mime: "image/png", width: 10, height: 10, imageChanged: true, destinations: (destinations ?? []).filter((d) => d.defaultOn).map((d) => d.id) }).catch((e: Error) =>
+            studioErrors.push(e.message),
+          )
+        }
+      >
+        Finish
+      </button>
+    </div>
+  ),
+}));
+const studioErrors: string[] = [];
+
+const LOGO: CardLogo = {
+  source: "card",
+  url: "https://tm.example/logo.png",
+  logo_height: 64,
+  logo_max_width: 200,
+  etag: "e1",
+  can_edit: true,
+  school: { name: "Sample School", logo_url: "https://mis.example/school.png", has_documents_logo: true, can_edit: true },
+};
 
 const SCHEME = {
   category_weights: { CW: 15, HW: 10, MD: 25, EOT: 50 },
@@ -60,6 +91,10 @@ const loaded = async () => {
 describe("ReportCardSettingsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    studioErrors.length = 0;
+    vi.mocked(CardLogoApi.get).mockResolvedValue(LOGO);
+    vi.mocked(CardLogoApi.save).mockResolvedValue({ ...LOGO, etag: "e2" });
+    vi.mocked(CardLogoApi.saveToSchool).mockResolvedValue(LOGO);
     vi.mocked(ReportCardWorkflowApi.scheme).mockResolvedValue({
       success: true,
       data: { scheme: structuredClone(SCHEME), bands: structuredClone(BANDS) },
@@ -98,6 +133,50 @@ describe("ReportCardSettingsPage", () => {
     expect(toast.error).toHaveBeenCalledWith("Not allowed.");
     fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
     await loaded();
+  });
+
+  // ── Card logo ──
+
+  it("shows the card logo and saves the edited one over it", async () => {
+    const { toast } = await import("react-toastify");
+    renderPage();
+    expect(await screen.findByAltText("The logo on the card")).toHaveAttribute("src", LOGO.url);
+    fireEvent.click(screen.getByTestId("edit-logo"));
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-new", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    await waitFor(() => expect(CardLogoApi.save).toHaveBeenCalledWith({ file: expect.any(Blob), size: { logo_height: 64, logo_max_width: 200 }, etag: "e1" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toast.success).toHaveBeenCalled();
+    // The school already has its own Documents logo: it is replaced only when chosen.
+    expect(CardLogoApi.saveToSchool).not.toHaveBeenCalled();
+  });
+
+  it("starts from the school's logo and saves it back to the MIS too", async () => {
+    vi.mocked(CardLogoApi.get).mockResolvedValue({ ...LOGO, source: "none", url: null });
+    renderPage();
+    expect(await screen.findByText("No logo on the cards yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Use the school's logo/ }));
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-source", "https://mis.example/school.png");
+    expect(screen.getByRole("dialog")).toHaveAttribute("data-new", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    await waitFor(() => expect(CardLogoApi.saveToSchool).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps the studio open and reloads when someone else changed the logo", async () => {
+    vi.mocked(CardLogoApi.save).mockRejectedValueOnce({ response: { status: 409, data: { message: "conflict" } } });
+    renderPage();
+    fireEvent.click(await screen.findByTestId("edit-logo"));
+    fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    await waitFor(() => expect(studioErrors[0]).toMatch(/Someone changed/));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(CardLogoApi.get).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no editing to people who may not change the templates", async () => {
+    vi.mocked(CardLogoApi.get).mockResolvedValue({ ...LOGO, can_edit: false });
+    renderPage();
+    expect(await screen.findByText(/Only people who manage/)).toBeInTheDocument();
+    expect(screen.queryByTestId("edit-logo")).not.toBeInTheDocument();
   });
 
   // ── Bands ──
