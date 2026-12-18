@@ -12,10 +12,18 @@
  *
  * A loop guard allows 3 re-sign-ins per 2 minutes; after that the normal
  * sign-in page is shown.
+ *
+ * Following the Amashuri session (same file, same sequence): the cookie's
+ * `sid` is the Amashuri browser session. When this session has ended (a 401)
+ * and the cookie names another `sid` than the one this session was built
+ * from, the person did not sign out: the browser has a new Amashuri session
+ * (they signed in again, or an administrator started or left "Sign in as this
+ * user"). Task Mentor then signs in again by itself instead of showing its
+ * sign-in page. No cookie means signed out: the sign-in page, as before.
  */
 import { beginSsoLogin } from "../utils/ssoState";
 import { misHomeUrl } from "../utils/misLinks";
-import { clearUnscopedPersonalKeys, currentIdentity } from "./storageKey";
+import { clearUnscopedPersonalKeys, currentIdentity, decodeJwtClaims } from "./storageKey";
 
 export const SCHOOL_COOKIE = "nga_school";
 const COOKIE_VALUE = /^(\d{1,9})\.([A-Za-z0-9_-]{8,32})$/;
@@ -140,9 +148,11 @@ export function clearSessionForSwitch(): void {
 }
 
 const OVERLAY_ID = "tm-school-switch-overlay";
+export const SWITCHING_LABEL = "Switching to your other school…";
+export const FOLLOWING_LABEL = "Signing you in…";
 
 /** The small "Switching to your other school…" overlay (plain DOM: the page is about to navigate). */
-export function showSwitchingOverlay(): void {
+export function showSwitchingOverlay(text: string = SWITCHING_LABEL): void {
   if (typeof document === "undefined" || document.getElementById(OVERLAY_ID)) return;
   const dark = document.documentElement.classList.contains("dark");
   const el = document.createElement("div");
@@ -178,7 +188,7 @@ export function showSwitchingOverlay(): void {
   const style = document.createElement("style");
   style.textContent = "@keyframes tm-switch-spin{to{transform:rotate(360deg)}}";
   const label = document.createElement("span");
-  label.textContent = "Switching to your other school…";
+  label.textContent = text;
   card.append(spinner, label);
   el.append(style, card);
   document.body.appendChild(el);
@@ -191,7 +201,7 @@ let inProgress = false;
  * current school. Returns to the app home (the SSO callback always lands on
  * the dashboard; no deep link from the old school is replayed).
  */
-export function resignInToCurrentSchool(reason: string): void {
+export function resignInToCurrentSchool(reason: string, overlayText: string = SWITCHING_LABEL): void {
   if (inProgress) return;
   inProgress = true;
   console.info(`[school] signing in again: ${reason}`);
@@ -201,9 +211,60 @@ export function resignInToCurrentSchool(reason: string): void {
     window.location.href = loginPath();
     return;
   }
-  showSwitchingOverlay();
+  showSwitchingOverlay(overlayText);
   clearSessionForSwitch();
   beginSsoLogin();
+}
+
+/** A re-sign-in is on its way (the page is leaving): callers must not also sign out. */
+export function resignInUnderway(): boolean {
+  return inProgress;
+}
+
+const SID = /^[A-Za-z0-9_-]{8,32}$/;
+
+/**
+ * The Amashuri browser session (`sid`) a Task Mentor session was built from:
+ * the session token's own claim, else the one in the MIS token it carries.
+ */
+export function sessionSidOf(tmToken: string | null | undefined, misToken: string | null | undefined): string | null {
+  for (const t of [tmToken, misToken]) {
+    const sid = decodeJwtClaims(t)?.sid;
+    if (typeof sid === "string" && SID.test(sid)) return sid;
+  }
+  return null;
+}
+
+/**
+ * Does the browser hold another Amashuri session than this one's? Only when
+ * both are known: no cookie (signed out) or a session without `sid` is "no".
+ */
+export function sessionReplacedDecision(cookie: SchoolCookie | null, sessionSid: string | null): boolean {
+  return !!cookie && !!sessionSid && cookie.sid !== sessionSid;
+}
+
+export function amashuriSessionReplaced(): boolean {
+  try {
+    return sessionReplacedDecision(
+      parseSchoolCookie(document.cookie),
+      sessionSidOf(localStorage.getItem("tm_auth_token"), localStorage.getItem("misToken")),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * This session was refused (401). If the browser has a newer Amashuri session,
+ * sign in again through it instead of showing the sign-in page. True when the
+ * re-sign-in started (or one already is). Call before the tokens are cleared.
+ */
+export function followAmashuriSession(reason: string): boolean {
+  if (inProgress) return true;
+  if (typeof document === "undefined" || onSignInPage()) return false;
+  if (!amashuriSessionReplaced()) return false;
+  resignInToCurrentSchool(`following the Amashuri session: ${reason}`, FOLLOWING_LABEL);
+  return true;
 }
 
 /** Compare `nga_school` with this session; start the re-sign-in on a mismatch. */
