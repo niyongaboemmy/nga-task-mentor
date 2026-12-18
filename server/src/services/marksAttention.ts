@@ -7,8 +7,10 @@ import { QuizSubmission } from "../models/QuizSubmission.model";
 import { ManualAssessment } from "../models/ManualAssessment.model";
 import { ManualAssessmentScore } from "../models/ManualAssessmentScore.model";
 import { SubjectAssessmentMapping } from "../models/SubjectAssessmentMapping.model";
-import { resolveCurrentAcademicPeriodNames } from "../utils/misUtils";
+import { resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import type { DashboardAlert } from "./instructorOverview.service";
+import { builderStructure, effectiveCategory, type ReportCardBuilderKind } from "./reportCardBuilders";
+import { getReportCardScheme } from "./tenantSettings";
 
 /**
  * Marks that need the teacher before they can count on report cards:
@@ -16,7 +18,12 @@ import type { DashboardAlert } from "./instructorOverview.service";
  *  - NOT MAPPED: a counted assessment of this term already has marks but sits
  *    in no report-card category (CW/HW/MD/EOT), so those marks count nowhere;
  *  - MISSING MARKS: an assessment that is over (due/closed/dated) has marks
- *    for fewer students than the subject's roster.
+ *    for fewer students than the subject's roster;
+ *  - COVERAGE: per subject, each category of the school's report card
+ *    (Normal: CW/HW/MD/EOT; TVET: FA/CA) with no assessment yet, or with
+ *    missing marks. The integrated assessment (IA) is left out of both
+ *    "missing" and coverage: it is given once, in whichever term the school
+ *    holds it, so its absence in a term is not a gap.
  *
  * One pure builder (buildMarksAttention) decides; the loader feeds it the
  * teacher's subjects for the current term. The result drives the Grades page
@@ -56,6 +63,8 @@ export interface AttentionItem {
   expected: number | null;
   missing: number;
   unmapped: boolean;
+  /** The report card category it counts under (school's builder), null = not mapped. */
+  category: string | null;
   url: string;
 }
 
@@ -67,6 +76,44 @@ export interface AttentionSubject {
   incomplete: number;
 }
 
+export type CoverageStatus = "none" | "waiting" | "incomplete" | "complete";
+
+export interface CategoryCoverage {
+  category: string;
+  /** Mapped assessments counting under this category. */
+  assessments: number;
+  /** Of those, the ones with at least one mark. */
+  with_marks: number;
+  /** Marks not recorded on the finished ones. */
+  missing_marks: number;
+  /**
+   * none: no assessment in this category yet; waiting: assessments exist but
+   * none is over and none has marks; incomplete: missing marks on a finished
+   * one; complete: everything finished has every mark.
+   */
+  status: CoverageStatus;
+}
+
+export interface SubjectCoverage {
+  subject_id: number;
+  name: string;
+  code: string | null;
+  students: number | null;
+  categories: CategoryCoverage[];
+  /** Categories with status none or incomplete. */
+  gaps: number;
+}
+
+export interface MarksCoverage {
+  builder: ReportCardBuilderKind;
+  /** The categories reviewed, in card order (IA never). */
+  categories: Array<{ key: string; label: string; short: string }>;
+  /** Categories the review leaves out, and why (shown on screen). */
+  excluded: Array<{ key: string; label: string }>;
+  subjects: SubjectCoverage[];
+  totals: { subjects: number; subjects_with_gaps: number; empty: number; incomplete: number; complete: number };
+}
+
 export interface MarksAttention {
   term: string | null;
   academic_year: string | null;
@@ -74,7 +121,17 @@ export interface MarksAttention {
   subjects: AttentionSubject[];
   /** Assessments needing attention, most urgent first. */
   items: AttentionItem[];
+  /** Report card categories per subject (absent when the structure is unknown). */
+  coverage?: MarksCoverage;
 }
+
+export interface CoverageStructureIn {
+  builder: ReportCardBuilderKind;
+  categories: Array<{ key: string; label: string; short: string }>;
+}
+
+/** Never reviewed for gaps: given once, in any term. */
+export const COVERAGE_EXCLUDED = new Set(["IA"]);
 
 const urlOf = (a: { kind: MarkKind; id: number; subject_id: number }) =>
   a.kind === "quiz" ? `/quizzes/${a.id}/submissions` : a.kind === "assignment" ? `/assignments/${a.id}` : `/grades/subjects/${a.subject_id}`;
@@ -86,17 +143,27 @@ export function buildMarksAttention(input: {
   assessments: AttentionAssessmentIn[];
   /** "kind:id" of every mapped assessment. */
   mapped: Set<string>;
+  /** "kind:id" -> the category it counts under on this school's card (effective). */
+  categoryOf?: Map<string, string | null>;
+  /** The school's card structure: enables the per-category coverage. */
+  structure?: CoverageStructureIn | null;
 }): MarksAttention {
   const subj = new Map(input.subjects.map((s) => [s.id, s]));
   const items: AttentionItem[] = [];
+  const categoryOf = (a: { kind: MarkKind; id: number }) => input.categoryOf?.get(`${a.kind}:${a.id}`) ?? null;
+  const missingOf = (a: AttentionAssessmentIn) => {
+    const expected = subj.get(a.subject_id)?.students ?? null;
+    return a.closed && expected != null && expected > 0 ? Math.max(0, expected - a.recorded) : 0;
+  };
   for (const a of input.assessments) {
     const s = subj.get(a.subject_id);
     if (!s) continue;
+    const category = categoryOf(a);
     const unmapped = a.recorded > 0 && !input.mapped.has(`${a.kind}:${a.id}`);
-    const expected = s.students;
-    const missing = a.closed && expected != null && expected > 0 ? Math.max(0, expected - a.recorded) : 0;
+    // IA is reviewed nowhere: given once a year, its empty rows aren't missing marks.
+    const missing = category && COVERAGE_EXCLUDED.has(category) ? 0 : missingOf(a);
     if (!unmapped && !missing) continue;
-    items.push({ kind: a.kind, id: a.id, title: a.title, subject_id: a.subject_id, at: a.at, recorded: a.recorded, expected, missing, unmapped, url: urlOf(a) });
+    items.push({ kind: a.kind, id: a.id, title: a.title, subject_id: a.subject_id, at: a.at, recorded: a.recorded, expected: s.students, missing, unmapped, category, url: urlOf(a) });
   }
   // Unmapped first (their marks count nowhere), then most missing, then oldest.
   items.sort(
@@ -122,10 +189,70 @@ export function buildMarksAttention(input: {
     },
     subjects,
     items,
+    ...(input.structure ? { coverage: buildCoverage(input.subjects, input.assessments, categoryOf, missingOf, input.structure) } : {}),
+  };
+}
+
+/** Per subject x reviewed category of the card: is there an assessment, and are its marks complete? */
+export function buildCoverage(
+  subjects: AttentionSubjectIn[],
+  assessments: AttentionAssessmentIn[],
+  categoryOf: (a: { kind: MarkKind; id: number }) => string | null,
+  missingOf: (a: AttentionAssessmentIn) => number,
+  structure: CoverageStructureIn,
+): MarksCoverage {
+  const cats = structure.categories.filter((c) => !COVERAGE_EXCLUDED.has(c.key));
+  const excluded = structure.categories.filter((c) => COVERAGE_EXCLUDED.has(c.key)).map((c) => ({ key: c.key, label: c.label }));
+  const bySubject = new Map<number, AttentionAssessmentIn[]>();
+  for (const a of assessments) bySubject.set(a.subject_id, [...(bySubject.get(a.subject_id) ?? []), a]);
+  const out: SubjectCoverage[] = subjects.map((s) => {
+    const list = bySubject.get(s.id) ?? [];
+    const categories: CategoryCoverage[] = cats.map((c) => {
+      const inCat = list.filter((a) => categoryOf(a) === c.key);
+      const with_marks = inCat.filter((a) => a.recorded > 0).length;
+      const missing_marks = inCat.reduce((n, a) => n + missingOf(a), 0);
+      const status: CoverageStatus = !inCat.length
+        ? "none"
+        : missing_marks > 0
+          ? "incomplete"
+          : !with_marks && !inCat.some((a) => a.closed)
+            ? "waiting"
+            : "complete";
+      return { category: c.key, assessments: inCat.length, with_marks, missing_marks, status };
+    });
+    return {
+      subject_id: s.id,
+      name: s.name,
+      code: s.code,
+      students: s.students,
+      categories,
+      gaps: categories.filter((c) => c.status === "none" || c.status === "incomplete").length,
+    };
+  });
+  // Most gaps first, then by name.
+  out.sort((x, y) => y.gaps - x.gaps || (x.code || x.name).localeCompare(y.code || y.name));
+  const all = out.flatMap((s) => s.categories);
+  return {
+    builder: structure.builder,
+    categories: cats.map((c) => ({ key: c.key, label: c.label, short: c.short })),
+    excluded,
+    subjects: out,
+    totals: {
+      subjects: out.length,
+      subjects_with_gaps: out.filter((s) => s.gaps > 0).length,
+      empty: all.filter((c) => c.status === "none").length,
+      incomplete: all.filter((c) => c.status === "incomplete").length,
+      complete: all.filter((c) => c.status === "complete").length,
+    },
   };
 }
 
 const plural = (n: number, w: string, p = `${w}s`) => `${n} ${n === 1 ? w : p}`;
+/** "CW, HW, MD or EOT" / "FA, CA or IA": the categories of the school's card. */
+const categoryList = (m: MarksAttention) => {
+  const keys = m.coverage ? [...m.coverage.categories.map((c) => c.short), ...m.coverage.excluded.map((c) => c.key)] : ["CW", "HW", "MD", "EOT"];
+  return keys.length > 1 ? `${keys.slice(0, -1).join(", ")} or ${keys[keys.length - 1]}` : keys.join("");
+};
 const label = (s: AttentionSubject) => s.code || s.name;
 
 /** Bell / dashboard alerts for the attention (ids carry the counts, so getting worse notifies again). */
@@ -141,9 +268,28 @@ export function marksAttentionAlerts(m: MarksAttention): DashboardAlert[] {
       id: `marks-unmapped-${m.term}-${m.totals.unmapped}`,
       severity: "warning",
       title: `${plural(m.totals.unmapped, "assessment")} with marks not mapped`,
-      message: `${where}. Unmapped marks don't count on report cards: put each in CW, HW, MD or EOT.`,
+      message: `${where}. Unmapped marks don't count on report cards: put each in ${categoryList(m)}.`,
       subject_id: m.subjects.length === 1 ? m.subjects[0].subject_id : null,
       action: { label: "Map marks", url: "/grades?attention=unmapped" },
+    });
+  }
+  const cov = m.coverage;
+  if (cov && cov.totals.empty) {
+    const short = new Map(cov.categories.map((c) => [c.key, c.short]));
+    const empties = cov.subjects
+      .map((s) => ({ s, cats: s.categories.filter((c) => c.status === "none").map((c) => short.get(c.category) ?? c.category) }))
+      .filter((x) => x.cats.length);
+    const where = empties
+      .slice(0, 3)
+      .map((x) => `${x.s.code || x.s.name}: no ${x.cats.join(", ")}`)
+      .join(" · ");
+    out.push({
+      id: `marks-coverage-${m.term}-${cov.totals.empty}`,
+      severity: "warning",
+      title: `${plural(empties.length, "subject")} without marks in a report card category`,
+      message: `${where}${empties.length > 3 ? ` and ${empties.length - 3} more` : ""}. Each category of the report card needs at least one assessment with marks.`,
+      subject_id: empties.length === 1 ? empties[0].s.subject_id : null,
+      action: { label: "Record marks", url: "/grades?attention=coverage" },
     });
   }
   if (m.totals.incomplete) {
@@ -181,9 +327,9 @@ export async function loadTermAssessments(
   term: string | null,
   year: string | null,
   now = new Date(),
-): Promise<{ assessments: AttentionAssessmentIn[]; mapped: Set<string> }> {
+): Promise<{ assessments: AttentionAssessmentIn[]; mapped: Set<string>; categories: Map<string, string> }> {
   const ids = subjectIds;
-  if (!ids.length) return { assessments: [], mapped: new Set() };
+  if (!ids.length) return { assessments: [], mapped: new Set(), categories: new Map() };
 
   const termWhere = termId ? { [Op.or]: [{ academic_term_id: termId }, { academic_term_id: null }] } : {};
   const [assignments, quizzes, manuals, mappings] = await Promise.all([
@@ -205,7 +351,7 @@ export async function loadTermAssessments(
         })
       : Promise.resolve([] as any[]),
     term && year
-      ? SubjectAssessmentMapping.findAll({ where: { subject_id: { [Op.in]: ids }, term, academic_year: year }, attributes: ["assessment_type", "assessment_id"], raw: true })
+      ? SubjectAssessmentMapping.findAll({ where: { subject_id: { [Op.in]: ids }, term, academic_year: year }, attributes: ["assessment_type", "assessment_id", "category"], raw: true })
       : Promise.resolve([] as any[]),
   ]);
 
@@ -265,27 +411,43 @@ export async function loadTermAssessments(
     })),
   ];
   const mapped = new Set((mappings as any[]).map((m) => `${m.assessment_type}:${m.assessment_id}`));
-  return { assessments, mapped };
+  const categories = new Map((mappings as any[]).map((m) => [`${m.assessment_type}:${m.assessment_id}`, String(m.category)]));
+  return { assessments, mapped, categories };
 }
 
-/** The attention for these subjects in the current term. */
+/** The attention for these subjects in the selected term (app bar), the current one by default. */
 export async function loadMarksAttention(
   req: Request,
   subjects: AttentionSubjectIn[],
   termId: number | null,
   now = new Date(),
 ): Promise<MarksAttention> {
-  const period = await resolveCurrentAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }) as { term: string | null; academicYear: string | null });
+  const period = await resolveSelectedAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }) as { term: string | null; academicYear: string | null });
   const term = period.term ?? null;
   const year = period.academicYear ?? null;
-  const { assessments, mapped } = await loadTermAssessments(
-    subjects.map((s) => s.id),
-    termId,
+  const [{ assessments, mapped, categories }, scheme] = await Promise.all([
+    loadTermAssessments(
+      subjects.map((s) => s.id),
+      termId,
+      term,
+      year,
+      now,
+    ),
+    getReportCardScheme().catch(() => null),
+  ]);
+  const builder: ReportCardBuilderKind = scheme?.builder === "tvet" ? "tvet" : "normal";
+  // Mappings made under the other builder count where this school's card reads them.
+  const categoryOf = new Map<string, string | null>([...categories].map(([k, c]) => [k, c === "IA" ? "IA" : effectiveCategory(builder, c)]));
+  const structure = scheme ? builderStructure(builder, scheme.category_weights) : null;
+  return buildMarksAttention({
     term,
-    year,
-    now,
-  );
-  return buildMarksAttention({ term, academic_year: year, subjects, assessments, mapped });
+    academic_year: year,
+    subjects,
+    assessments,
+    mapped,
+    categoryOf,
+    structure: structure ? { builder, categories: structure.categories.map((c) => ({ key: c.key, label: c.label, short: c.short })) } : null,
+  });
 }
 
 // ─── One report card: marks that are recorded but not on it ─────────────────

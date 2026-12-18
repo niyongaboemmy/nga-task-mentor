@@ -86,3 +86,82 @@ describe("unmapped marks on one report card", () => {
     expect(out[1][0]).toMatchObject({ student_mark: null, url: "/quizzes/9/submissions" });
   });
 });
+
+describe("report card coverage (per subject x category)", () => {
+  const tvet = {
+    builder: "tvet" as const,
+    categories: [
+      { key: "FA", label: "Formative Assessment", short: "FA" },
+      { key: "CA", label: "Comprehensive Assessment", short: "CA" },
+      { key: "IA", label: "Integrated Assessment", short: "IA" },
+    ],
+  };
+  const normal = {
+    builder: "normal" as const,
+    categories: ["CW", "HW", "MD", "EOT"].map((k) => ({ key: k, label: k, short: k })),
+  };
+
+  it("reviews every category but IA: none, waiting, incomplete and complete", () => {
+    const m = buildMarksAttention({
+      term: "Term 1",
+      academic_year: "2026-2027",
+      subjects: [
+        { id: 1, name: "Web", code: "SPEWJ302", students: 18 },
+        { id: 3, name: "Physics", code: "GENAP302", students: 10 },
+      ],
+      mapped: new Set(["manual:1", "manual:2", "manual:3", "manual:4"]),
+      categoryOf: new Map([
+        ["manual:1", "FA"],
+        ["manual:2", "CA"],
+        ["manual:3", "IA"],
+        ["manual:4", "FA"],
+      ]),
+      structure: tvet,
+      assessments: [
+        a({ id: 1, recorded: 18 }), // Web FA complete
+        a({ id: 2, title: "End term exam", recorded: 12 }), // Web CA: 6 missing
+        a({ id: 3, title: "Integrated", recorded: 0 }), // Web IA: never reviewed, never "missing"
+        a({ id: 4, subject_id: 3, closed: false, recorded: 0 }), // Physics FA: not over yet
+      ],
+    });
+    // IA leaves the "missing" list too.
+    expect(m.items.map((i) => [i.title, i.missing, i.category])).toEqual([["End term exam", 6, "CA"]]);
+    const cov = m.coverage!;
+    expect(cov.categories.map((c) => c.key)).toEqual(["FA", "CA"]);
+    expect(cov.excluded).toEqual([{ key: "IA", label: "Integrated Assessment" }]);
+    const web = cov.subjects.find((s) => s.subject_id === 1)!;
+    const phys = cov.subjects.find((s) => s.subject_id === 3)!;
+    expect(web.categories.map((c) => [c.category, c.status, c.missing_marks])).toEqual([
+      ["FA", "complete", 0],
+      ["CA", "incomplete", 6],
+    ]);
+    expect(phys.categories.map((c) => [c.category, c.status])).toEqual([
+      ["FA", "waiting"],
+      ["CA", "none"],
+    ]);
+    expect(cov.totals).toEqual({ subjects: 2, subjects_with_gaps: 2, empty: 1, incomplete: 1, complete: 1 });
+  });
+
+  it("alerts the subjects with an empty category, and names the school's own categories", () => {
+    const m = buildMarksAttention({
+      term: "Term 1",
+      academic_year: "2026-2027",
+      subjects: [{ id: 1, name: "Maths", code: "MAT", students: 5 }],
+      mapped: new Set(["manual:1"]),
+      categoryOf: new Map([["manual:1", "CW"]]),
+      structure: normal,
+      assessments: [a({ id: 1, recorded: 5 }), a({ id: 9, title: "Loose", recorded: 5 })],
+    });
+    const alerts = marksAttentionAlerts(m);
+    const cov = alerts.find((x) => x.id.startsWith("marks-coverage"))!;
+    expect(cov.title).toBe("1 subject without marks in a report card category");
+    expect(cov.message).toContain("MAT: no HW, MD, EOT");
+    expect(cov.action?.url).toBe("/grades?attention=coverage");
+    expect(alerts.find((x) => x.id.startsWith("marks-unmapped"))!.message).toContain("CW, HW, MD or EOT");
+  });
+
+  it("keeps the old shape when the structure is unknown", () => {
+    const m = buildMarksAttention({ term: null, academic_year: null, subjects, mapped: new Set(), assessments: [] });
+    expect(m.coverage).toBeUndefined();
+  });
+});

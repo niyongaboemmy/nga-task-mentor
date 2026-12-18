@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { X, Loader2, Calendar } from "lucide-react";
+import { X, Loader2, Calendar, PencilLine, Tags } from "lucide-react";
 import { toast } from "react-toastify";
 import {
   ManualAssessmentApiService,
@@ -10,6 +10,13 @@ import {
 } from "../../services/manualAssessmentApi";
 import type { Course } from "../../types/course.types";
 import Select from "../ui/Select";
+import { useReportCardStructure } from "../../hooks/useReportCardStructure";
+
+/** After a create: where it went on the card, and whether to open marks entry next. */
+export interface SavedMeta {
+  category: string | null;
+  recordNow: boolean;
+}
 
 interface Props {
   open: boolean;
@@ -18,10 +25,17 @@ interface Props {
   term: string;
   academicYear: string;
   onClose: () => void;
-  onSaved: (assessment: ManualAssessment) => void;
+  onSaved: (assessment: ManualAssessment, meta?: SavedMeta) => void;
   /** Preselect + lock the subject dropdown when opened from a subject-scoped context. */
   presetCourseId?: number;
+  /** Preselect the type (e.g. the end-of-term exam from a "no CA yet" shortcut). */
+  presetType?: AssessmentType;
 }
+
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 export default function CreateAssessmentModal({
   open,
@@ -32,8 +46,10 @@ export default function CreateAssessmentModal({
   onClose,
   onSaved,
   presetCourseId,
+  presetType,
 }: Props) {
   const isEdit = !!existing;
+  const { builder, structure } = useReportCardStructure();
 
   // ── Form state ────────────────────────────────────────────────────────────
   const [courseId,          setCourseId]          = useState<number | "">("");
@@ -55,18 +71,23 @@ export default function CreateAssessmentModal({
       setAddToFinalGrade(existing.add_to_final_grade);
     } else {
       setCourseId(presetCourseId ?? "");
-      setAssessmentType("");
+      setAssessmentType(presetType ?? "");
       setAssessmentNumber("");
-      setAssessmentDate("");
+      setAssessmentDate(today());
       setMaxScore("");
       setAddToFinalGrade(true);
     }
-  }, [existing, open, presetCourseId]);
+  }, [existing, open, presetCourseId, presetType]);
 
   if (!open) return null;
 
   // ── Validation & submit ───────────────────────────────────────────────────
-  const handleSubmit = async () => {
+  // Where a new assessment of this type lands on the school's card (mirrors the server's autoCategoryFor).
+  const examCategory = builder === "tvet" ? "CA" : "EOT";
+  const landsIn = assessmentType === "ca_end_of_term" ? examCategory : builder === "tvet" ? "FA" : null;
+  const landsInLabel = landsIn ? (structure.categories.find((c) => c.key === landsIn)?.label ?? landsIn) : null;
+
+  const handleSubmit = async (recordNow = false) => {
     if (!courseId) { toast.error("Please select a subject."); return; }
     if (!assessmentType) { toast.error("Please select an assessment type."); return; }
     if (!assessmentDate) { toast.error("Please select a date."); return; }
@@ -107,8 +128,10 @@ export default function CreateAssessmentModal({
           academic_year:     academicYear,
         });
         if (res.success) {
-          toast.success("Assessment created.");
-          onSaved(res.data);
+          const category = res.report_card_category ?? null;
+          const label = category ? (structure.categories.find((c) => c.key === category)?.label ?? category) : null;
+          toast.success(label ? `Assessment created. It counts as ${label} (${category}) on report cards.` : "Assessment created.");
+          onSaved(res.data, { category, recordNow });
         }
       }
     } catch (e: any) {
@@ -122,19 +145,19 @@ export default function CreateAssessmentModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/50 dark:bg-black/70 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/50 dark:bg-black/70" onClick={onClose} />
 
       {/* Modal */}
-      <div className="relative bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-white/20 dark:border-gray-700/40">
+      <div role="dialog" aria-modal="true" aria-labelledby="create-assessment-title" className="relative bg-white dark:bg-gray-900 rounded-2xl w-full max-w-lg overflow-hidden border border-gray-200 dark:border-gray-700/40">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-border-light dark:border-gray-700/40">
-          <h2 className="text-lg font-semibold text-text-primary-light dark:text-text-primary-dark">
+          <h2 id="create-assessment-title" className="text-lg font-semibold text-text-primary-light dark:text-text-primary-dark">
             {isEdit ? "Edit Assessment" : "Create Assessment"}
           </h2>
           <button
             onClick={onClose}
             aria-label="Close"
-            className="p-1.5 rounded-lg hover:bg-surface-light dark:hover:bg-surface-dark text-text-secondary-light dark:text-text-secondary-dark/60 hover:text-text-primary-light dark:hover:text-text-primary-dark transition-colors"
+            className="p-1.5 rounded-full hover:bg-surface-light dark:hover:bg-surface-dark text-text-secondary-light dark:text-text-secondary-dark/60 hover:text-text-primary-light dark:hover:text-text-primary-dark transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -175,6 +198,12 @@ export default function CreateAssessmentModal({
                 </option>
               ))}
             </Select>
+            {!isEdit && addToFinalGrade && landsInLabel && (
+              <p className="mt-1.5 inline-flex items-center gap-1.5 text-xs text-blue-700 dark:text-blue-300" data-testid="lands-in">
+                <Tags className="h-3.5 w-3.5" aria-hidden />
+                Goes straight to {landsInLabel} ({landsIn}) on report cards.
+              </p>
+            )}
           </div>
 
           {/* Assessment Number */}
@@ -233,18 +262,31 @@ export default function CreateAssessmentModal({
         <div className="flex items-center justify-between px-6 py-4 border-t border-border-light dark:border-gray-700/40 bg-surface-light/60 dark:bg-gray-950/40">
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-sm font-medium text-text-secondary-light dark:text-text-secondary-dark hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+            className="px-5 py-2 rounded-full border border-gray-200 dark:border-gray-700 text-sm font-medium text-text-secondary-light dark:text-text-secondary-dark hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
           >
             Cancel
           </button>
-          <button
-            onClick={handleSubmit}
-            disabled={saving}
-            className="flex items-center gap-2 px-5 py-2 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
-          >
-            {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-            Save
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => void handleSubmit(false)}
+              disabled={saving}
+              className="flex items-center gap-2 px-5 py-2 rounded-full border border-blue-200 text-sm font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 transition-colors dark:border-blue-500/40 dark:text-blue-300 dark:hover:bg-blue-500/10"
+            >
+              {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+              Save
+            </button>
+            {!isEdit && (
+              <button
+                onClick={() => void handleSubmit(true)}
+                disabled={saving}
+                data-testid="save-and-record"
+                className="flex items-center gap-2 px-5 py-2 rounded-full bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
+              >
+                <PencilLine className="w-4 h-4" aria-hidden />
+                Save &amp; record marks
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>

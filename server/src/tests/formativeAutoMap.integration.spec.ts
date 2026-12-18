@@ -3,7 +3,7 @@ import type { Request } from "express";
 import { ensureModelsRegistered, findSeededUserByRole } from "./testApp";
 import { ManualAssessment, ReportCard, ReportCardAssessment, SubjectAssessmentMapping } from "../models";
 import * as tenantSettings from "../services/tenantSettings";
-import { autoMapNewToFormative, mapUnmappedToFormative } from "../services/formativeAutoMap";
+import { autoMapNew, autoMapNewToFormative, mapUnmappedToFormative } from "../services/formativeAutoMap";
 
 /**
  * TVET schools: new work is mapped to FA, and a backfill maps a term's
@@ -77,5 +77,34 @@ describe("FA by default on TVET schools", () => {
     expect(await SubjectAssessmentMapping.count({ where: { subject_id: SUBJ, academic_year: YEAR, category: "FA" } })).toBe(3);
     const again = await mapUnmappedToFormative({ term: TERM, academicYear: YEAR, termId: null, dryRun: true });
     expect(again.by_kind.manual).toBe(0);
+  });
+
+  it("puts the end-of-term exam in CA (EOT on a Normal card), and moves an exam an earlier version left in FA", async () => {
+    const exam = await manual("CA End of term", { assessment_type: "ca_end_of_term" });
+    expect(await autoMapNew(req, { kind: "manual", id: exam.id!, subject_id: SUBJ, assessment_type: "ca_end_of_term", term: TERM, academic_year: YEAR })).toBe("CA");
+    expect((await SubjectAssessmentMapping.findOne({ where: { subject_id: SUBJ, academic_year: YEAR, assessment_id: exam.id } }))?.category).toBe("CA");
+    expect((await ReportCardAssessment.findOne({ where: { report_card_id: card.id, assessment_id: exam.id } }))?.category).toBe("CA");
+
+    // Untyped work named for the exam (a quiz or an assignment, typically).
+    const titled = await manual("End-term test", { assessment_type: null });
+    expect(await autoMapNew(req, { kind: "manual", id: titled.id!, subject_id: SUBJ, title: titled.title, term: TERM, academic_year: YEAR })).toBe("CA");
+
+    builder = "normal";
+    const normalExam = await manual("Normal exam", { assessment_type: "ca_end_of_term" });
+    expect(await autoMapNew(req, { kind: "manual", id: normalExam.id!, subject_id: SUBJ, assessment_type: "ca_end_of_term", term: TERM, academic_year: YEAR })).toBe("EOT");
+    const normalWork = await manual("Normal class work");
+    expect(await autoMapNew(req, { kind: "manual", id: normalWork.id!, subject_id: SUBJ, assessment_type: "class_work", term: TERM, academic_year: YEAR })).toBeNull();
+    builder = "tvet";
+
+    // An exam mapped to FA before this rule: the backfill moves it to CA.
+    const old = await manual("Old exam", { assessment_type: "ca_end_of_term" });
+    await SubjectAssessmentMapping.create({ subject_id: SUBJ, term: TERM, academic_year: YEAR, assessment_type: "manual", assessment_id: old.id, category: "FA" } as any);
+    await ReportCardAssessment.create({ report_card_id: card.id, subject_id: SUBJ, assessment_type: "manual", assessment_id: old.id, category: "FA" } as any);
+    const dry = await mapUnmappedToFormative({ term: TERM, academicYear: YEAR, termId: null, dryRun: true });
+    expect(dry.moved_to_ca).toBe(1);
+    const done = await mapUnmappedToFormative({ term: TERM, academicYear: YEAR, termId: null });
+    expect(done.moved_to_ca).toBe(1);
+    expect((await SubjectAssessmentMapping.findOne({ where: { subject_id: SUBJ, academic_year: YEAR, assessment_id: old.id } }))?.category).toBe("CA");
+    expect((await ReportCardAssessment.findOne({ where: { report_card_id: card.id, assessment_id: old.id } }))?.category).toBe("CA");
   });
 });

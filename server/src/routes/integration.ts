@@ -12,6 +12,7 @@ import { buildHomeSummary, emptySummary } from "../integration/homeSummary";
 import { computeOverview } from "../controllers/instructorOverview.controller";
 import { PASS_MARK } from "../services/instructorOverview.service";
 import { callTool, listTools, ToolError } from "../integration/mcpTools";
+import marksEntryRoutes from "../integration/marksEntry";
 
 /**
  * /api/integration/* -- server-to-server reads for the NGA Central MIS,
@@ -233,6 +234,8 @@ router.get("/mcp/tools", misBearerAuth, integrationLimiter, mcpTools);
 router.post("/mcp/call", misBearerAuth, integrationLimiter, mcpCall);
 router.post("/home-summary", misBearerAuth, integrationLimiter, homeSummary);
 router.get("/student-standing", misBearerAuth, integrationLimiter, studentStanding);
+// Record marks from the MIS: assigned subjects and roster students only (integration/marksEntry.ts).
+router.use("/marks", misBearerAuth, integrationLimiter, marksEntryRoutes);
 router.get("/home-summary", misBearerAuth, integrationLimiter, homeSummary);
 
 export default router;

@@ -198,7 +198,38 @@ export interface MarksAttentionItem {
   missing: number;
   /** Has marks but sits in no report-card category. */
   unmapped: boolean;
+  /** The report card category it counts under, null = not mapped. */
+  category?: string | null;
   url: string;
+}
+
+/** none: no assessment yet · waiting: not over, no marks · incomplete: missing marks · complete. */
+export type CoverageStatus = "none" | "waiting" | "incomplete" | "complete";
+
+export interface CategoryCoverage {
+  category: string;
+  assessments: number;
+  with_marks: number;
+  missing_marks: number;
+  status: CoverageStatus;
+}
+
+export interface SubjectCoverage {
+  subject_id: number;
+  name: string;
+  code: string | null;
+  students: number | null;
+  categories: CategoryCoverage[];
+  gaps: number;
+}
+
+/** Per subject, each category of the school's report card (IA left out: given once, in any term). */
+export interface MarksCoverage {
+  builder: "normal" | "tvet";
+  categories: Array<{ key: string; label: string; short: string }>;
+  excluded: Array<{ key: string; label: string }>;
+  subjects: SubjectCoverage[];
+  totals: { subjects: number; subjects_with_gaps: number; empty: number; incomplete: number; complete: number };
 }
 
 export interface MarksAttention {
@@ -207,6 +238,7 @@ export interface MarksAttention {
   totals: { unmapped: number; incomplete: number; missing_marks: number };
   subjects: Array<{ subject_id: number; name: string; code: string | null; unmapped: number; incomplete: number }>;
   items: MarksAttentionItem[];
+  coverage?: MarksCoverage;
 }
 
 /** Marks not mapped to the report card, and finished assessments with missing marks, for the caller's subjects. */

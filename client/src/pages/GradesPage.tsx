@@ -1,6 +1,10 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import MarksAttentionBar, { type AttentionFilter } from "../components/Grades/MarksAttentionBar";
+import MarksCoveragePanel, { typeForCategory } from "../components/Grades/MarksCoveragePanel";
+import RecordMarksLauncher, { type LauncherRow } from "../components/Grades/RecordMarksLauncher";
+import type { SavedMeta } from "../components/Grades/CreateAssessmentModal";
+import type { AssessmentType } from "../services/manualAssessmentApi";
 import { getMarksAttention, type MarksAttention } from "../services/instructorOverviewApi";
 import {
   Plus,
@@ -23,6 +27,7 @@ import {
   CheckCircle2,
   X,
   Sparkles,
+  PencilLine,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { CourseApiService } from "../services/courseApi";
@@ -353,7 +358,7 @@ export default function GradesPage() {
 
   // ── Marks attention: unmapped marks + missing marks (server-computed) ─────
   const [params, setParams] = useSearchParams();
-  const attentionFilter = (["unmapped", "missing"].includes(params.get("attention") ?? "") ? params.get("attention") : null) as AttentionFilter;
+  const attentionFilter = (["unmapped", "missing", "coverage"].includes(params.get("attention") ?? "") ? params.get("attention") : null) as AttentionFilter;
   const setAttentionFilter = (f: AttentionFilter) => {
     const next = new URLSearchParams(params);
     if (f) next.set("attention", f);
@@ -391,6 +396,9 @@ export default function GradesPage() {
   const [modalOpen, setModalOpen]     = useState(false);
   const [editTarget, setEditTarget]   = useState<ManualAssessment | null>(null);
   const [presetCourseId, setPresetCourseId] = useState<number | undefined>(undefined);
+  const [presetType, setPresetType] = useState<AssessmentType | undefined>(undefined);
+  // "Record marks" launcher: the Record marks button, ?record=1, or the R key.
+  const [launcherOpen, setLauncherOpen] = useState(params.get("record") === "1");
 
   // ── Enrolled counts cache: courseId → studentCount ────────────────────────
   const [enrolledCounts, setEnrolledCounts] = useState<Map<number, number>>(new Map());
@@ -770,7 +778,11 @@ export default function GradesPage() {
     if (filtering) {
       base = base.map((g) => ({ ...g, rows: g.rows.filter((r) => passes(toFilterable(r), filters)) })).filter((g) => g.rows.length > 0);
     }
-    if (attentionFilter) {
+    if (attentionFilter === "coverage") {
+      // Subjects with an empty report card category, every assessment kept.
+      const gaps = new Set((attention?.coverage?.subjects ?? []).filter((s) => s.categories.some((c) => c.status === "none")).map((s) => s.subject_id));
+      base = base.filter((g) => gaps.has(g.courseId));
+    } else if (attentionFilter) {
       base = base
         .map((g) => ({
           ...g,
@@ -793,7 +805,7 @@ export default function GradesPage() {
         return { ...g, rows: matchingRows, matched: subjectMatches || matchingRows.length > 0 };
       })
       .filter((g) => g.matched);
-  }, [subjectGroups, q, showOnlyMissing, attentionFilter, attentionByKey, filtering, filters, toFilterable]);
+  }, [subjectGroups, q, showOnlyMissing, attentionFilter, attentionByKey, attention, filtering, filters, toFilterable]);
 
   const totalFilteredAssessments = useMemo(
     () => filteredGroups.reduce((sum, g) => sum + g.rows.length, 0),
@@ -840,11 +852,44 @@ export default function GradesPage() {
     else navigate(`/assignments/${row.id}`);
   };
 
-  const openAddModal = (courseId?: number) => {
+  const openAddModal = (courseId?: number, type?: AssessmentType) => {
     setEditTarget(null);
     setPresetCourseId(courseId);
+    setPresetType(type);
     setModalOpen(true);
   };
+
+  const canCreateAssessments = can("MANUAL_ASSESSMENTS_CREATE");
+  const launcherSubjects = useMemo(
+    () =>
+      subjectGroups.map((g) => ({
+        courseId: g.courseId,
+        title: g.course?.title ?? `Subject #${g.courseId}`,
+        rows: g.rows.filter((r) => r.partOf == null).map((r): LauncherRow => ({ key: r.key, kind: r.kind, id: r.id, title: r.title, date: r.date, recorded: r.recorded })),
+      })),
+    [subjectGroups],
+  );
+  const closeLauncher = useCallback(() => {
+    setLauncherOpen(false);
+    if (params.get("record")) {
+      const next = new URLSearchParams(params);
+      next.delete("record");
+      setParams(next, { replace: true });
+    }
+  }, [params, setParams]);
+  // R opens "Record marks" (not while typing in a field or with a dialog open).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "r" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      if (modalOpen || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setLauncherOpen(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [modalOpen]);
 
   const openEditModal = (a: ManualAssessment) => {
     setEditTarget(a);
@@ -853,18 +898,19 @@ export default function GradesPage() {
   };
 
   // ── After create/edit ─────────────────────────────────────────────────────
-  const handleSaved = (saved: ManualAssessment) => {
+  const handleSaved = (saved: ManualAssessment, meta?: SavedMeta) => {
     const isNew = !manualAssessments.some((x) => x.id === saved.id);
-    // TVET: the server maps new work to FA; show it straight away.
-    if (isNew && builder === "tvet" && term && academicYear) {
+    // The server put it on the card (end-of-term exam -> CA/EOT, TVET work -> FA): show it straight away.
+    if (isNew && meta?.category && term && academicYear) {
       void ReportCardApiService.getSubjectMapping({ subject_id: saved.course_id, term, academic_year: academicYear })
-        .then((res) => {
-          setMappings((prev) => new Map(prev).set(saved.course_id, res.data.assessments ?? []));
-          if ((res.data.assessments ?? []).some((m) => m.assessment_type === "manual" && m.assessment_id === saved.id)) {
-            toast.info("Mapped to Formative Assessment (FA). Change it in the Mapping column if it's a CA or IA.");
-          }
-        })
+        .then((res) => setMappings((prev) => new Map(prev).set(saved.course_id, res.data.assessments ?? [])))
         .catch(() => undefined);
+    }
+    if (isNew) void loadAttention(true);
+    if (meta?.recordNow) {
+      setModalOpen(false);
+      navigate(`/grades/${saved.id}/marks?filter=todo`);
+      return;
     }
     setManualAssessments((prev) => {
       const idx = prev.findIndex((x) => x.id === saved.id);
@@ -961,6 +1007,15 @@ export default function GradesPage() {
         <div className="space-y-4">
           <MarksAttentionBar data={attention} loading={attentionLoading} error={attentionError} active={attentionFilter} onFilter={setAttentionFilter} />
 
+          {attentionFilter === "coverage" && attention?.coverage && (
+            <MarksCoveragePanel
+              coverage={attention.coverage}
+              canCreate={canCreateAssessments}
+              onRecord={(subjectId, category) => openAddModal(subjectId, typeForCategory(category))}
+              onComplete={() => setAttentionFilter("missing")}
+            />
+          )}
+
           {/* Toolbar */}
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-3">
@@ -1023,10 +1078,20 @@ export default function GradesPage() {
               </span>
               <button
                 onClick={() => openAddModal()}
-                className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+                className="flex items-center gap-2 px-4 py-2 rounded-full border border-blue-200 text-blue-700 text-sm font-medium hover:bg-blue-50 transition-colors dark:border-blue-500/40 dark:text-blue-300 dark:hover:bg-blue-500/10"
               >
                 <Plus className="w-4 h-4" />
                 Add Assessment
+              </button>
+              <button
+                onClick={() => setLauncherOpen(true)}
+                data-testid="open-record-marks"
+                title="Record marks (R)"
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 text-white text-sm font-medium hover:bg-blue-700 transition-colors"
+              >
+                <PencilLine className="w-4 h-4" />
+                Record marks
+                <kbd className="hidden rounded border border-white/40 px-1 text-[10px] font-semibold sm:inline">R</kbd>
               </button>
             </div>
           </div>
@@ -1340,8 +1405,29 @@ export default function GradesPage() {
         term={term}
         academicYear={academicYear}
         presetCourseId={presetCourseId}
-        onClose={() => { setModalOpen(false); setEditTarget(null); setPresetCourseId(undefined); }}
+        presetType={presetType}
+        onClose={() => { setModalOpen(false); setEditTarget(null); setPresetCourseId(undefined); setPresetType(undefined); }}
         onSaved={handleSaved}
+      />
+
+      <RecordMarksLauncher
+        open={launcherOpen}
+        onClose={closeLauncher}
+        subjects={launcherSubjects}
+        enrolled={enrolledCounts}
+        coverage={attention?.coverage}
+        period={[term, academicYear].filter(Boolean).join(" · ")}
+        canCreate={canCreateAssessments}
+        onOpenRow={(r) => {
+          closeLauncher();
+          if (r.kind === "manual") navigate(`/grades/${r.id}/marks?filter=todo`);
+          else if (r.kind === "quiz") navigate(`/quizzes/${r.id}/submissions`);
+          else navigate(`/assignments/${r.id}`);
+        }}
+        onCreate={(courseId, type) => {
+          closeLauncher();
+          openAddModal(courseId, type);
+        }}
       />
 
       <ConfirmDialog

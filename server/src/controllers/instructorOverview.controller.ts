@@ -59,7 +59,7 @@ interface AssignedSubjectRaw {
   grades?: Array<{ class_group_id?: number; class_group_name?: string; grade_name?: string; academic_year_id?: number }>;
 }
 
-async function fetchAssignedSubjects(req: Request, termId: number | null): Promise<AssignedSubjectRaw[] | null> {
+export async function fetchAssignedSubjects(req: Request, termId: number | null): Promise<AssignedSubjectRaw[] | null> {
   const token = getMisToken(req, { quiet: true });
   if (!token) return null;
   try {
@@ -344,7 +344,9 @@ const ATTENTION_TTL_MS = 60_000;
 /** The caller's marks attention for the current term (cached 60s, like the overview). */
 export async function marksAttentionFor(req: Request, opts: { fresh?: boolean; result?: OverviewResult } = {}): Promise<MarksAttention> {
   const userId = (req as any).user?.id ?? 0;
-  const key = tk(`marks-attention:${userId}`);
+  // Per term too: after the app-bar switch the other term's attention must not be served.
+  const termKey = opts.result?.term_id ?? (await resolveAcademicTermId(req).catch(() => null));
+  const key = tk(`marks-attention:${userId}:${termKey ?? ""}`);
   const hit = attentionCache.get(key);
   if (!opts.fresh && hit && Date.now() - hit.at < ATTENTION_TTL_MS) return hit.body;
   const r = opts.result ?? (await computeOverview(req, { fresh: opts.fresh }));
