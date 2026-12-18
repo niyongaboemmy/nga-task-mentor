@@ -68,6 +68,21 @@ export const integrationLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Marks from the MIS (/api/integration/marks/*): typing a class's marks cell by
+// cell saves one request per mark, so this is roomier than integrationLimiter.
+export const marksIntegrationLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 240,
+  keyGenerator: (req) => `t${req.tenant?.tid ?? 1}:mis-marks:${(req as any).misUserId ?? req.ip}`,
+  message: {
+    success: false,
+    code: "RATE_LIMITED",
+    message: "Too many requests, please try again shortly",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // "Run" in the MIS lesson Code Playground (/api/integration/code/run): keyed
 // by the MIS user, who may have no Task Mentor account.
 export const lessonCodeRunLimiter = rateLimit({

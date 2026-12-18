@@ -5,10 +5,10 @@ import crypto from "crypto";
 import { QueryTypes } from "sequelize";
 import { buildTestApp, ensureModelsRegistered } from "./testApp";
 import { sequelize } from "../config/database";
-import { ManualAssessment, ManualAssessmentScore, Role, SubjectAssessmentMapping } from "../models";
+import { Assignment, ManualAssessment, ManualAssessmentScore, Role, Submission, SubjectAssessmentMapping } from "../models";
 import * as tenantSettings from "../services/tenantSettings";
 import { clearMisBearerCache } from "../middleware/misBearerAuth";
-import { integrationLimiter } from "../middleware/rateLimiter.middleware";
+import { integrationLimiter, marksIntegrationLimiter } from "../middleware/rateLimiter.middleware";
 import { clearInstructorOverviewCache, clearMarksAttentionCache } from "../controllers/instructorOverview.controller";
 import { clearMarksEntryCache } from "../integration/marksEntry";
 import { flushShadowWork } from "../access/policy";
@@ -96,7 +96,10 @@ beforeEach(() => {
   clearMarksEntryCache();
   clearInstructorOverviewCache();
   clearMarksAttentionCache();
-  for (const id of Object.values(MIS)) integrationLimiter.resetKey(`t1:mis:${id}`);
+  for (const id of Object.values(MIS)) {
+    integrationLimiter.resetKey(`t1:mis:${id}`);
+    marksIntegrationLimiter.resetKey(`t1:mis-marks:${id}`);
+  }
 });
 
 afterAll(async () => {
@@ -106,6 +109,11 @@ afterAll(async () => {
   const ids = (await ManualAssessment.findAll({ where: { academic_year: YEAR }, attributes: ["id"] })).map((a) => a.id!);
   if (ids.length) await ManualAssessmentScore.destroy({ where: { manual_assessment_id: ids } });
   await ManualAssessment.destroy({ where: { academic_year: YEAR } });
+  const asg = (await Assignment.findAll({ where: { course_id: MINE }, attributes: ["id"] })).map((a) => a.id!);
+  if (asg.length) {
+    await Submission.destroy({ where: { assignment_id: asg } });
+    await Assignment.destroy({ where: { id: asg }, force: true } as any);
+  }
   await SubjectAssessmentMapping.destroy({ where: { academic_year: YEAR } });
   if (userIds.length) {
     await sequelize.query("DELETE FROM access_shadow_diffs WHERE user_id IN (?)", { replacements: [userIds] });
@@ -222,5 +230,68 @@ describe("record marks from the MIS", () => {
     expect(s.rate).toBe(50);
     const other = await request(app).get("/api/integration/marks/completion").set(as("other"));
     expect(other.body.data.subjects).toEqual([]);
+  });
+
+  describe("marks details (students x every assessment)", () => {
+    let assignmentId: number;
+    const matrix = (who: keyof typeof T = "teacher") => request(app).get(`/api/integration/marks/subjects/${MINE}/matrix`).set(as(who));
+    const grade = (body: object, who: keyof typeof T = "teacher") => request(app).post(`/api/integration/marks/assignments/${assignmentId}/grade`).set(as(who)).send(body);
+
+    beforeAll(async () => {
+      await user("student", MIS.s1); // Ana has opened Task Mentor; Ben never has
+      const a = await Assignment.create({
+        title: `Essay ${RUN}`,
+        description: "marks matrix spec",
+        due_date: new Date(Date.now() - 86_400_000),
+        max_score: 20,
+        submission_type: "text",
+        course_id: MINE,
+        academic_term_id: null,
+        created_by: userIds[0],
+        status: "published",
+      } as any);
+      assignmentId = a.id!;
+    });
+
+    it("lays every assessment against the roster and counts what is missing", async () => {
+      const res = await matrix();
+      expect(res.status).toBe(200);
+      const d = res.body.data;
+      expect(d.assessments.map((a: any) => [a.kind, a.category, a.editable])).toEqual([
+        ["manual", "CA", true],
+        ["assignment", null, true],
+      ]);
+      expect(d.students.map((s: any) => s.name)).toEqual(["Ana One", "Ben Two"]);
+      const [ana, ben] = d.students;
+      expect(ana.cells[`manual:${d.assessments[0].id}`]).toEqual({ state: "scored", score: 40 });
+      expect(ben.cells[`manual:${d.assessments[0].id}`]).toEqual({ state: "absent", score: null });
+      expect(ana.cells[`assignment:${assignmentId}`]).toEqual({ state: "missing", score: null });
+      expect(d.totals).toEqual(expect.objectContaining({ students: 2, assessments: 2, recorded: 2, expected: 4, missing: 2, students_with_gaps: 2 }));
+      expect(d.can_edit).toBe(true);
+    });
+
+    it("stores a missing assignment mark for an enrolled student, once, within the maximum", async () => {
+      expect((await grade({ student_id: MIS.s1, score: 25 })).body.code).toBe("VALIDATION");
+      expect((await grade({ student_id: MIS.s1, score: "15" })).body.code).toBe("VALIDATION");
+      expect((await grade({ student_id: MIS.outsider, score: 10 })).body.code).toBe("NOT_ON_ROSTER");
+      expect((await grade({ student_id: MIS.s2, score: 10 })).body.code).toBe("NO_ACCOUNT");
+      const other = await grade({ student_id: MIS.s1, score: 10 }, "other");
+      expect([other.status, other.body.code]).toEqual([403, "NOT_YOUR_SUBJECT"]);
+      expect(await Submission.count({ where: { assignment_id: assignmentId } })).toBe(0);
+
+      const ok = await grade({ student_id: MIS.s1, score: 15.5 });
+      expect(ok.status).toBeLessThan(300);
+      const again = await grade({ student_id: MIS.s1, score: 9 });
+      expect([again.status, again.body.code]).toEqual([409, "ALREADY_GRADED"]);
+
+      const d = (await matrix()).body.data;
+      expect(d.students[0].cells[`assignment:${assignmentId}`]).toEqual({ state: "scored", score: 15.5 });
+      expect(d.totals.missing).toBe(1);
+    });
+
+    it("is closed to a teacher the subject isn't assigned to", async () => {
+      const res = await matrix("other");
+      expect([res.status, res.body.code]).toEqual([403, "NOT_YOUR_SUBJECT"]);
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { Router, Request, Response } from "express";
 import { misBearerAuth } from "../middleware/misBearerAuth";
-import { integrationLimiter, lessonCodeRunLimiter } from "../middleware/rateLimiter.middleware";
+import { integrationLimiter, lessonCodeRunLimiter, marksIntegrationLimiter } from "../middleware/rateLimiter.middleware";
 import { practiceRun } from "../controllers/codeRun.controller";
 import { getCodeRunner } from "../services/coderunner";
 import { Judge0Service } from "../services/Judge0Service";
@@ -235,7 +235,7 @@ router.post("/mcp/call", misBearerAuth, integrationLimiter, mcpCall);
 router.post("/home-summary", misBearerAuth, integrationLimiter, homeSummary);
 router.get("/student-standing", misBearerAuth, integrationLimiter, studentStanding);
 // Record marks from the MIS: assigned subjects and roster students only (integration/marksEntry.ts).
-router.use("/marks", misBearerAuth, integrationLimiter, marksEntryRoutes);
+router.use("/marks", misBearerAuth, marksIntegrationLimiter, marksEntryRoutes);
 router.get("/home-summary", misBearerAuth, integrationLimiter, homeSummary);
 
 export default router;

@@ -15,6 +15,15 @@ import { getReportCardScheme } from "../services/tenantSettings";
 import { fetchEnrolledStudents, getCurrentTermId, getMisToken, resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import { tk } from "../tenancy/keys";
 import { buildCompletion } from "../services/marksCompletion";
+import { buildMatrix, type MatrixAssessmentIn, type MatrixMarkIn } from "../services/marksMatrix";
+import { Assignment, COUNTED_MARKS } from "../models/Assignment.model";
+import { Quiz } from "../models/Quiz.model";
+import { QuizQuestion } from "../models/QuizQuestion.model";
+import { Submission } from "../models/Submission.model";
+import { QuizSubmission } from "../models/QuizSubmission.model";
+import { User } from "../models/User.model";
+import { gradeUnsubmittedStudent } from "../controllers/assignment.controller";
+import { getScopedSubjects } from "../utils/scopedSubjects";
 
 /**
  * /api/integration/marks/* -- record marks from the MIS ("Record marks"
@@ -40,6 +49,9 @@ import { buildCompletion } from "../services/marksCompletion";
  * GET  /marks/assessments/:id             one assessment: roster + marks
  * POST /marks/assessments                 new assessment (manual marks)
  * POST /marks/assessments/:id/scores      save marks (changed rows only)
+ * GET  /marks/subjects/:id/matrix         marks details: students x every assessment, quiz and
+ *                                         assignment of the term (assigned subject, or any for school-wide staff)
+ * POST /marks/assignments/:assignmentId/grade   a missing assignment mark for one student
  */
 
 const router = Router();
@@ -454,6 +466,208 @@ router.post(
   validate(upsertScoresSchema),
   guard("mark", withStudents("manual", "id", (req) => ({ mis: (Array.isArray(req.body?.scores) ? req.body.scores : []).map((s: { student_id?: unknown }) => Number(s?.student_id)) }))),
   upsertScores,
+);
+
+// ─── GET /marks/subjects/:id/matrix ──────────────────────────────────────────
+
+const HANDED_IN = new Set(["submitted", "late", "resubmitted"]);
+const gradeNumber = (g: unknown) => (String(g).includes("/") ? parseFloat(String(g).split("/")[0]) : Number(g));
+
+/**
+ * Marks details for one subject: the roster against every counted assessment
+ * of the term. Read by the subject's teachers, and by school-wide staff for
+ * any subject; marks can be typed only by a teacher the MIS assigns the
+ * subject (`can_edit`), and never into a quiz (marked per question).
+ */
+router.get("/subjects/:id/matrix", ready, authorizePermission("MANUAL_ASSESSMENTS_VIEW"), async (req: Request, res: Response) => {
+  try {
+    const subjectId = Number(req.params.id);
+    if (!Number.isInteger(subjectId) || subjectId <= 0) return fail(res, 404, "NOT_FOUND", "Subject not found");
+    const assigned = await assignedSubjects(req);
+    const mine = !!assigned?.has(subjectId);
+    if (!mine) {
+      const scoped = await getScopedSubjects(req);
+      if (scoped.scope !== "all") {
+        if (!assigned) return fail(res, 503, "MIS_UNAVAILABLE", "Your subjects couldn't be read from the MIS. Try again in a moment.");
+        return fail(res, 403, "NOT_YOUR_SUBJECT", "You can only open the marks of the subjects you are assigned this term.");
+      }
+      if (!scoped.subjects.some((s) => s.id === subjectId)) return fail(res, 404, "NOT_FOUND", "Subject not found");
+    }
+    const [{ term, academic_year }, scheme, termId, roster] = await Promise.all([
+      period(req),
+      getReportCardScheme().catch(() => null),
+      getCurrentTermId(req).catch(() => null),
+      rosterOf(req, subjectId),
+    ]);
+    if (!term || !academic_year) return fail(res, 409, "NO_PERIOD", "No current term is set in the MIS.");
+    const builder: "normal" | "tvet" = scheme?.builder === "tvet" ? "tvet" : "normal";
+    const structure = builderStructure(builder, scheme?.category_weights);
+    const now = new Date();
+    const endOfToday = new Date(now);
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const termWhere = termId ? { [Op.or]: [{ academic_term_id: termId }, { academic_term_id: null }] } : {};
+    const [assignments, quizzes, manuals, mappings] = await Promise.all([
+      Assignment.findAll({ where: { course_id: subjectId, status: "published", ...COUNTED_MARKS, ...termWhere } as any, attributes: ["id", "title", "due_date", "max_score"], raw: true }),
+      Quiz.findAll({
+        where: { course_id: subjectId, status: { [Op.in]: ["published", "completed"] }, ...termWhere } as any,
+        attributes: ["id", "title", "status", "end_date"],
+        include: [{ model: QuizQuestion, attributes: ["points"] }],
+      }),
+      ManualAssessment.findAll({
+        where: { course_id: subjectId, term, academic_year, add_to_final_grade: { [Op.ne]: false } } as any,
+        attributes: ["id", "title", "assessment_date", "max_score"],
+        raw: true,
+      }),
+      SubjectAssessmentMapping.findAll({ where: { subject_id: subjectId, term, academic_year }, attributes: ["assessment_type", "assessment_id", "category"], raw: true }),
+    ]);
+    const cat = new Map((mappings as any[]).map((m) => [`${m.assessment_type}:${m.assessment_id}`, categoryOfRow(builder, m.category)]));
+    const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
+
+    const cols: MatrixAssessmentIn[] = [
+      ...(manuals as any[]).map((m) => ({
+        kind: "manual" as const,
+        id: Number(m.id),
+        title: m.title,
+        category: cat.get(`manual:${m.id}`) ?? null,
+        max_score: Number(m.max_score),
+        at: iso(m.assessment_date),
+        closed: !m.assessment_date || new Date(m.assessment_date) <= endOfToday,
+      })),
+      ...quizzes.map((q: any) => ({
+        kind: "quiz" as const,
+        id: Number(q.id),
+        title: q.title,
+        category: cat.get(`quiz:${q.id}`) ?? null,
+        max_score: (q.questions ?? []).reduce((n: number, x: any) => n + Number(x.points || 0), 0),
+        at: iso(q.end_date),
+        closed: q.status === "completed" || (!!q.end_date && new Date(q.end_date) < now),
+      })),
+      ...(assignments as any[]).map((a) => ({
+        kind: "assignment" as const,
+        id: Number(a.id),
+        title: a.title,
+        category: cat.get(`assignment:${a.id}`) ?? null,
+        max_score: Number(a.max_score),
+        at: iso(a.due_date),
+        closed: !!a.due_date && new Date(a.due_date) < now,
+      })),
+    ];
+
+    const aIds = (assignments as any[]).map((a) => a.id);
+    const qIds = quizzes.map((q: any) => q.id);
+    const mIds = (manuals as any[]).map((m) => m.id);
+    const student = { model: User, as: "student", attributes: ["id", "mis_user_id"] };
+    const [subs, qsubs, scores] = await Promise.all([
+      aIds.length ? Submission.findAll({ where: { assignment_id: { [Op.in]: aIds } }, attributes: ["assignment_id", "student_id", "grade", "status"], include: [student] }) : [],
+      qIds.length
+        ? QuizSubmission.findAll({
+            where: { quiz_id: { [Op.in]: qIds }, status: { [Op.in]: ["completed", "timed_out"] } },
+            attributes: ["quiz_id", "student_id", "total_score", "grade_status"],
+            include: [student],
+          })
+        : [],
+      mIds.length ? ManualAssessmentScore.findAll({ where: { manual_assessment_id: { [Op.in]: mIds } }, attributes: ["manual_assessment_id", "student_id", "score", "status"], raw: true }) : [],
+    ]);
+
+    // Submissions carry the local user id: a mark belongs to a roster row only through that user's MIS id.
+    const onRoster = new Set(roster.map((s) => s.student_id));
+    const marks: MatrixMarkIn[] = [];
+    for (const s of scores as any[]) {
+      const sid = Number(s.student_id);
+      if (!onRoster.has(sid)) continue;
+      const st = s.status === "absent" || s.status === "exempt" ? s.status : "scored";
+      marks.push({ kind: "manual", assessment_id: Number(s.manual_assessment_id), student_id: sid, score: st === "scored" ? Number(s.score) : null, state: st });
+    }
+    for (const s of subs as any[]) {
+      const sid = Number(s.student?.mis_user_id);
+      if (!onRoster.has(sid)) continue;
+      const graded = s.grade !== null && s.grade !== undefined && s.grade !== "" && Number.isFinite(gradeNumber(s.grade));
+      if (graded) marks.push({ kind: "assignment", assessment_id: Number(s.assignment_id), student_id: sid, score: gradeNumber(s.grade), state: "scored" });
+      else if (HANDED_IN.has(String(s.status))) marks.push({ kind: "assignment", assessment_id: Number(s.assignment_id), student_id: sid, score: null, state: "to_grade" });
+    }
+    for (const s of qsubs as any[]) {
+      const sid = Number(s.student?.mis_user_id);
+      if (!onRoster.has(sid)) continue;
+      if (s.grade_status === "pending") marks.push({ kind: "quiz", assessment_id: Number(s.quiz_id), student_id: sid, score: null, state: "to_grade" });
+      else marks.push({ kind: "quiz", assessment_id: Number(s.quiz_id), student_id: sid, score: Number(s.total_score), state: "scored" });
+    }
+
+    const can = (p: string) => !!req.user?.permissions?.has(p);
+    const matrix = buildMatrix({
+      roster,
+      assessments: cols,
+      marks,
+      categoryOrder: structure.categories.map((c) => c.key),
+      canEdit: { manual: mine && can("MANUAL_ASSESSMENTS_EDIT"), assignment: mine && can("SUBMISSIONS_GRADE") },
+    });
+    res.status(200).json({
+      success: true,
+      data: {
+        subject_id: subjectId,
+        term,
+        academic_year,
+        builder,
+        categories: structure.categories.map((c) => ({ key: c.key, label: c.label, short: c.short })),
+        can_edit: matrix.assessments.some((a) => a.editable),
+        generated_at: now.toISOString(),
+        ...matrix,
+      },
+    });
+  } catch (error) {
+    console.error("marks matrix error:", error);
+    fail(res, 500, "SERVER_ERROR", "Server error");
+  }
+});
+
+// ─── POST /marks/assignments/:assignmentId/grade ─────────────────────────────
+
+const assignmentSubject = async (req: Request) => {
+  const id = Number(req.params.assignmentId);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  const a = await Assignment.findOne({ where: { id, status: "published", ...COUNTED_MARKS } as any, attributes: ["id", "course_id", "max_score"] });
+  if (!a) return null;
+  (req as any).__assignment = a;
+  return Number(a.course_id);
+};
+
+/**
+ * One missing assignment mark, for an enrolled student, within the maximum.
+ * A mark that is already given isn't replaced from here (409 ALREADY_GRADED):
+ * regrading happens in Task Mentor, with the student's work in view.
+ */
+async function missingAssignmentMark(req: Request, res: Response, next: NextFunction) {
+  try {
+    const a = (req as any).__assignment as Assignment;
+    const studentId = Number(req.body?.student_id);
+    const score = typeof req.body?.score === "number" ? req.body.score : NaN;
+    const max = Number(a.max_score);
+    if (!Number.isInteger(studentId) || studentId <= 0) return fail(res, 400, "VALIDATION", "A student is required.");
+    if (!Number.isFinite(score) || score < 0 || score > max) return fail(res, 400, "VALIDATION", `The mark must be between 0 and ${max}.`);
+    const roster = await rosterOf(req, (req as any).__subjectId as number);
+    if (!roster.length) return fail(res, 409, "NO_ROSTER", "The class list couldn't be read from the MIS. Try again in a moment.");
+    if (!roster.some((s) => s.student_id === studentId)) return fail(res, 400, "NOT_ON_ROSTER", "This student isn't enrolled in this subject this term.");
+    const local = await User.findOne({ where: { mis_user_id: studentId }, attributes: ["id"] });
+    if (!local) return fail(res, 409, "NO_ACCOUNT", "This student has never opened Task Mentor, so an assignment mark can't be stored for them yet.");
+    const existing = await Submission.findOne({ where: { assignment_id: a.id, student_id: local.id }, attributes: ["id", "grade"] });
+    if (existing && existing.grade !== null && existing.grade !== undefined && String(existing.grade) !== "") {
+      return fail(res, 409, "ALREADY_GRADED", "This work already has a mark. Change it in Task Mentor.");
+    }
+    req.body = { student_mis_id: studentId, score: Number(score.toFixed(2)) };
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+router.post(
+  "/assignments/:assignmentId/grade",
+  ready,
+  authorizePermission("SUBMISSIONS_GRADE"),
+  assignedOnly(assignmentSubject),
+  missingAssignmentMark,
+  guard("mark", withStudents("assignment", "assignmentId", (req) => ({ mis: [Number(req.body?.student_mis_id)] }))),
+  gradeUnsubmittedStudent,
 );
 
 export default router;
