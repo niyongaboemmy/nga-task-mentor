@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
-import SystemsMenu from "../components/Layout/SystemsMenu";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import AppsSwitcher from "../components/Layout/AppsSwitcher";
 import { withLaunchMarker } from "../pwa/ngaLaunch";
 
 const auth = vi.hoisted(() => ({ authorizeSSO: vi.fn() }));
@@ -15,14 +16,23 @@ const tendo = {
   icon_url: null,
 } as any;
 
+const openWith = (systems: any[]) => {
+  render(
+    <MemoryRouter>
+      <AppsSwitcher systems={systems} />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /switch app/i }));
+};
+
 describe("Task Mentor Apps menu opens apps with real links", () => {
   beforeEach(() => {
     auth.authorizeSSO.mockReset();
   });
 
-  it("tiles are new-tab noopener links with a pre-minted SSO code; Back to MIS is a link too", async () => {
+  it("tiles are new-tab noopener links with a pre-minted SSO code; Amashuri is a link too", async () => {
     auth.authorizeSSO.mockResolvedValue({ code: "c0de", state: "st" });
-    render(<SystemsMenu isOpen onClose={vi.fn()} systems={[tendo]} />);
+    openWith([tendo]);
 
     const tile = await screen.findByTitle("Open Tendo");
     await waitFor(() => expect(tile).toHaveAttribute("href", "https://tendo.amashuri.com/sso/callback?code=c0de&state=st"));
@@ -31,14 +41,14 @@ describe("Task Mentor Apps menu opens apps with real links", () => {
     expect(tile.getAttribute("rel")).toContain("noopener");
     expect(auth.authorizeSSO).toHaveBeenCalledWith("tendo_app", "https://tendo.amashuri.com/sso/callback", "code", expect.any(String));
 
-    const mis = screen.getByTitle("Open NGA MIS");
+    const mis = screen.getByTitle("Open Amashuri");
     expect(mis.tagName).toBe("A");
     expect(mis).toHaveAttribute("target", "_blank");
   });
 
   it("while the code is still coming, links to the app's home page (never a bare callback)", async () => {
     auth.authorizeSSO.mockReturnValue(new Promise(() => undefined));
-    render(<SystemsMenu isOpen onClose={vi.fn()} systems={[tendo]} />);
+    openWith([tendo]);
     const tile = await screen.findByTitle("Open Tendo");
     expect(tile).toHaveAttribute("href", "https://tendo.amashuri.com");
     expect(tile).toHaveAttribute("aria-busy", "true");
