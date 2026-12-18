@@ -195,6 +195,24 @@ afterAll(async () => {
 });
 
 describe("report card workflow", () => {
+  it("deleting a recorded assessment takes its marks, its category and its line on draft cards with it", async () => {
+    const extra = await ManualAssessment.create({ course_id: SUBJ, title: `WF duplicate ${RUN}`, assessment_type: "class_work", max_score: 20, term: TERM, academic_year: YEAR, created_by: null } as any);
+    const id = extra.id!;
+    await ManualAssessmentScore.create({ manual_assessment_id: id, student_id: misId, score: 12 } as any);
+    await SubjectAssessmentMapping.create({ subject_id: SUBJ, term: TERM, academic_year: YEAR, assessment_type: "manual", assessment_id: id, category: "CW", created_by: null } as any);
+    await ReportCardAssessment.create({ report_card_id: cardId, subject_id: SUBJ, assessment_type: "manual", assessment_id: id, category: "CW" } as any);
+
+    const del = await auth(request(app).delete(`/api/manual-assessments/${id}`));
+    expect(del.status).toBe(200);
+    expect(await ManualAssessment.findByPk(id)).toBeNull();
+    expect(await ManualAssessmentScore.count({ where: { manual_assessment_id: id } })).toBe(0);
+    expect(await SubjectAssessmentMapping.count({ where: { assessment_type: "manual", assessment_id: id } })).toBe(0);
+    expect(await ReportCardAssessment.count({ where: { assessment_type: "manual", assessment_id: id } })).toBe(0);
+    // The other assessment of the subject is untouched.
+    expect(await SubjectAssessmentMapping.count({ where: { assessment_type: "manual", assessment_id: assessmentId } })).toBe(1);
+    expect(await ReportCardAssessment.count({ where: { report_card_id: cardId, assessment_id: assessmentId } })).toBe(1);
+  });
+
   it("shows the class on the workbench with its blockers, restoring a subject mapping the card missed", async () => {
     // As if the fan-out never reached this student: the workbench copies the
     // subject's saved mapping onto the draft card.
