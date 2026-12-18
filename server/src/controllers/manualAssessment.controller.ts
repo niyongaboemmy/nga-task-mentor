@@ -3,6 +3,10 @@ import { autoMapNew, withinSeconds } from "../services/formativeAutoMap";
 import { Op } from "sequelize";
 import { ManualAssessment } from "../models/ManualAssessment.model";
 import { ManualAssessmentScore } from "../models/ManualAssessmentScore.model";
+import { SubjectAssessmentMapping } from "../models/SubjectAssessmentMapping.model";
+import { ReportCard } from "../models/ReportCard.model";
+import { ReportCardAssessment } from "../models/ReportCardAssessment.model";
+import { sequelize } from "../config/database";
 import type {
   CreateManualAssessmentPayload,
   UpdateManualAssessmentPayload,
@@ -224,8 +228,22 @@ export const deleteManualAssessment = async (req: Request, res: Response) => {
       return denyResponse(req, res, "Not authorized to delete this assessment");
     }
 
-    await ManualAssessmentScore.destroy({ where: { manual_assessment_id: id } });
-    await assessment.destroy();
+    // Everything that points at the assessment goes with it, or nothing does:
+    // its marks, its report card category, and its line on the draft cards.
+    // A card past draft keeps its line (the route's approval lock refuses the
+    // delete while an approved card holds the assessment).
+    await sequelize.transaction(async (transaction) => {
+      await ManualAssessmentScore.destroy({ where: { manual_assessment_id: id }, transaction });
+      await SubjectAssessmentMapping.destroy({ where: { assessment_type: "manual", assessment_id: id }, transaction });
+      const lines = await ReportCardAssessment.findAll({ where: { assessment_type: "manual", assessment_id: id }, attributes: ["id", "report_card_id"], transaction });
+      if (lines.length) {
+        const drafts = await ReportCard.findAll({ where: { id: { [Op.in]: [...new Set(lines.map((l) => l.report_card_id))] }, status: "draft" }, attributes: ["id"], transaction });
+        const draftIds = new Set(drafts.map((c) => c.id!));
+        const remove = lines.filter((l) => draftIds.has(l.report_card_id)).map((l) => l.id!);
+        if (remove.length) await ReportCardAssessment.destroy({ where: { id: { [Op.in]: remove } }, transaction });
+      }
+      await assessment.destroy({ transaction });
+    });
 
     res.status(200).json({ success: true, message: "Assessment deleted" });
   } catch (error) {
