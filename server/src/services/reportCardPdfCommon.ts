@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import type { ReportCardDocument } from "./reportCardDocument";
 import { currentTenantOrNull } from "../vendor/nga-tenancy";
 import type { Letterhead } from "./documentLetterhead";
+import { ImageLoader, drawImage, fitImage, imageFor, type PdfImage } from "./reportCardPdf/assets";
 
 /**
  * What every report card PDF template shares: the palette, fonts, the
@@ -65,19 +66,49 @@ export interface CardArt {
   watermark: string | null;
   url: string;
   qr: Buffer | null;
-  logo: string | null;
+  /** A built-in logo's file, or the bytes of the school's own card logo. */
+  logo: string | Buffer | null;
+  /** The school's logo size against the standard one (1 = standard), and how wide it may get. */
+  logoScale: number;
+  logoMaxWidth: number;
   /** Last y the card may draw at before it starts a new page (default: the page height less the card's margin). */
   bottom?: number;
 }
 
-export async function cardArt(doc: ReportCardDocument, opts: PdfOptions): Promise<CardArt> {
+/** The standard logo box of a card, in the brand kit's units (its logo_height x logo_max_width defaults). */
+const STANDARD_LOGO = { h: 64, w: 200 };
+
+/**
+ * The card's logo, fitted into a box: its size and a drawer. The box is the
+ * template's standard one (w x h); the school's size setting makes it larger
+ * or smaller, up to `maxW` x `maxH`. Null when the card has no logo.
+ */
+export function logoSize(
+  pdf: PDFKit.PDFDocument,
+  art: Pick<CardArt, "logo" | "logoScale" | "logoMaxWidth">,
+  box: { w: number; h: number; maxW: number; maxH: number },
+): { w: number; h: number; draw: (x: number, y: number) => void } | null {
+  if (!art.logo) return null;
+  // A path keeps pdfkit's own cache; bytes are opened once per document.
+  const img = typeof art.logo === "string" ? (pdf as unknown as { openImage(src: string): PdfImage }).openImage(art.logo) : imageFor(pdf, art.logo);
+  if (!img) return null;
+  const w = Math.min(box.maxW, (box.w * art.logoMaxWidth) / STANDARD_LOGO.w);
+  const h = Math.min(box.maxH, box.h * art.logoScale);
+  const fit = fitImage(img, w, h);
+  return { ...fit, draw: (x, y) => (typeof art.logo === "string" ? void pdf.image(art.logo, x, y, { width: fit.w, height: fit.h }) : drawImage(pdf, img, x, y, fit.w, fit.h)) };
+}
+
+export async function cardArt(doc: ReportCardDocument, opts: PdfOptions, loader = new ImageLoader()): Promise<CardArt> {
   const issued = isIssued(doc);
   const url = verificationUrl(doc, opts.verificationBaseUrl);
+  const own = await loader.load(doc.school.logo_ref);
   return {
     watermark: opts.watermark !== undefined ? opts.watermark : issued ? null : "PROVISIONAL",
     url,
     qr: issued ? await QRCode.toBuffer(url, { errorCorrectionLevel: "M", width: 140, margin: 0, color: { dark: C.navy, light: C.white } }) : null,
-    logo: logoPath(doc.school.logo),
+    logo: own ?? logoPath(doc.school.logo),
+    logoScale: own ? (doc.school.logo_height ?? STANDARD_LOGO.h) / STANDARD_LOGO.h : 1,
+    logoMaxWidth: own ? (doc.school.logo_max_width ?? STANDARD_LOGO.w) : STANDARD_LOGO.w,
   };
 }
 

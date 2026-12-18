@@ -14,6 +14,7 @@ import { BRAND_STRINGS as B } from "../strings";
 import { scopeTheme, writeAssetRef, type BrandScope } from "../scope";
 import { assetApi } from "./assetApi";
 import { assetName, kindOf } from "./assetKeys";
+import { closeAssetEditor, openAssetEditor } from "./editorStore";
 import { ACCEPT, PrepareError, prepareImage } from "./prepareImage";
 
 export type UploadPhase = "preparing" | "uploading" | "processing" | "error";
@@ -60,10 +61,11 @@ export interface UploadDeps {
   readOnly: boolean;
 }
 
-/** Write an image reference (or remove it with null) in the scope, as one undoable edit. */
-export function setAssetRef(actions: StudioActions, scope: BrandScope, key: string, ref: string | null, label: string): boolean {
+/** Write an image reference (or remove it with null) in the scope, with any change that goes with it, as one undoable edit. */
+export function setAssetRef(actions: StudioActions, scope: BrandScope, key: string, ref: string | null, label: string, also?: (doc: StudioDoc) => void): boolean {
   return actions.edit(label, (doc: StudioDoc) => {
     writeAssetRef(scopeTheme(doc, scope, true), key, ref);
+    also?.(doc);
     // An accreditation logo only prints in the header layout that has room for it.
     if (key === "accreditation_logo" && ref) {
       const h = doc.draft.layout.blocks.find((b) => b.type === "header");
@@ -103,7 +105,7 @@ function messageFor(err: StudioApiError): { message: string; retryable: boolean 
 
 const inflight = new Set<string>();
 
-export async function uploadAsset(key: string, file: File, deps: UploadDeps): Promise<boolean> {
+export async function uploadAsset(key: string, file: File, deps: UploadDeps, also?: (doc: StudioDoc) => void): Promise<boolean> {
   const name = assetName(key);
   if (deps.readOnly) {
     notify.error(B.assets.readOnly);
@@ -111,7 +113,7 @@ export async function uploadAsset(key: string, file: File, deps: UploadDeps): Pr
   }
   if (inflight.has(key)) return false;
   inflight.add(key);
-  const retry = () => void uploadAsset(key, file, deps);
+  const retry = () => void uploadAsset(key, file, deps, also).then((ok) => ok && closeAssetEditor());
   const pickAgain = () => pickAssetFile(key, deps);
   try {
     put(key, { phase: "preparing", pct: 0, file });
@@ -132,7 +134,7 @@ export async function uploadAsset(key: string, file: File, deps: UploadDeps): Pr
     );
     put(key, null);
     const label = out.deduped ? B.assets.reused(name) : B.assets.updated(name);
-    setAssetRef(deps.actions, deps.scope, key, out.asset.ref, label);
+    setAssetRef(deps.actions, deps.scope, key, out.asset.ref, label, also);
     return true;
   } catch (e) {
     const err = toStudioError(e);
@@ -148,6 +150,12 @@ export async function uploadAsset(key: string, file: File, deps: UploadDeps): Pr
 export function retryUpload(key: string, deps: UploadDeps) {
   const s = uploads.get(key);
   if (s?.file) void uploadAsset(key, s.file, deps);
+  else pickAssetFile(key, deps);
+}
+
+/** An image that is set opens in the Image Studio; an empty slot asks for a file. */
+export function editOrPickAsset(key: string, isSet: boolean, deps: UploadDeps) {
+  if (isSet && !deps.readOnly) openAssetEditor(key);
   else pickAssetFile(key, deps);
 }
 

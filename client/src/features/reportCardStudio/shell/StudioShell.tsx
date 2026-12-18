@@ -37,6 +37,7 @@ import ConflictDialog, { type ConflictChoice } from "../ui/ConflictDialog";
 import KeyboardMapDialog from "../ui/KeyboardMapDialog";
 import ExplainBubble from "../ui/ExplainBubble";
 import StudioPortal from "../ui/StudioPortal";
+import AssetEditor from "../brand/assets/AssetEditor";
 import StudioStyles from "../ui/StudioStyles";
 import { PaneTransition } from "../ui/motion";
 import { StudioToaster, notify } from "../ui/notify";
@@ -352,6 +353,7 @@ export default function StudioShell() {
           </span>
           <ManagerOverlays />
           <StudioGuideHost />
+          <AssetEditor />
           <StudioToaster />
         </div>
       </StudioActionsContext.Provider>

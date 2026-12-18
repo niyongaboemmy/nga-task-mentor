@@ -4,7 +4,8 @@
  *  - Design step section "brand.kit" (BrandPanel) via the design-section registry;
  *  - properties panels: "core.line" (replaces the shell's line panel) and
  *    "brand.qr" (the QR verification block);
- *  - canvas click handlers: images open the upload picker, lines open the
+ *  - canvas click handlers: images open the Image Studio (an empty slot the
+ *    upload picker), lines open the
  *    rail's Lines fold;
  *  - ⌘K commands.
  * registerBrandKit() is idempotent and returns a function that removes all.
@@ -19,12 +20,12 @@ import BrandStyles from "./BrandStyles";
 import { brandUi } from "./brandUi";
 import { attachDesignSections, registerDesignSection } from "./designSections";
 import { BRAND_STRINGS as B } from "./strings";
-import { overrideCount, scopeTheme } from "./scope";
+import { assetRefIn, overrideCount, scopeTheme } from "./scope";
 import LinePanel from "./lines/LinePanel";
 import { LINE_DEFS, LINE_KEYS, isLineKey } from "./lines/lineDefs";
 import { QrSettings } from "./qr/QrSettings";
 import { assetName, isAssetKey, signatureRoles } from "./assets/assetKeys";
-import { pickAssetFile } from "./assets/uploads";
+import { editOrPickAsset, pickAssetFile } from "./assets/uploads";
 
 function QrPanel() {
   return (
@@ -168,7 +169,9 @@ export function registerBrandKit(): () => void {
         if (hit.kind !== "asset" || !editingCanvas(state) || !isAssetKey(hit.asset)) return false;
         event.stopPropagation?.();
         if (hit.blockId) actions.select({ type: "block", id: hit.blockId });
-        pickAssetFile(hit.asset, { actions, scope: state.scope, readOnly: state.readOnly });
+        const doc = state.doc;
+        const isSet = !!doc && !!(assetRefIn(doc.draft.layout.theme, hit.asset) ?? assetRefIn(doc.brand, hit.asset));
+        editOrPickAsset(hit.asset, isSet, { actions, scope: state.scope, readOnly: state.readOnly });
         return true;
       },
     }),

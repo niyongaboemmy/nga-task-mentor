@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/theme.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:23c165b1e9fa822af55a1182e261a9a42eb27e7f906b3abde1d32a9135a6cefc
+// sha256:4567b6ab9dff3502b07b4e5751e6c51e4f9efa2ee3bd1c45e72f26eb9a721342
 /**
  * Brand kit: defaults, then the school brand, then this card's overrides.
  * resolveTheme never throws: an invalid value falls back to its default, and
@@ -47,6 +47,7 @@ export const DEFAULT_THEME: Theme = {
   watermark_opacity: 5,
   logo: null,
   logo_height: 64,
+  logo_max_width: 200,
   accreditation_logo: null,
   signatures: {},
   stamp: null,
@@ -75,7 +76,8 @@ export const THEME_RANGES: Record<string, [number, number, number]> = {
   base_size: [8, 13, 11],
   title_size: [10, 26, 14],
   margin: [10, 50, 30],
-  logo_height: [32, 110, 64],
+  logo_height: [24, 220, 64],
+  logo_max_width: [75, 480, 200],
   watermark_opacity: [0, 20, 5],
   title_rule_w: [0, 8, 3],
   header_rule_w: [0, 8, -1],
@@ -123,7 +125,8 @@ export function resolveTheme(def: Pick<TemplateDefinition, "layout">, school?: S
   t.base_size = compact ? 10 : num(t.base_size, 8, 13, 11);
   t.title_size = num(t.title_size, 10, 26, 14);
   t.margin = num(t.margin, 10, 50, 30);
-  t.logo_height = num(t.logo_height, 32, 110, 64);
+  t.logo_height = num(t.logo_height, 24, 220, 64);
+  t.logo_max_width = num(t.logo_max_width, 75, 480, 200);
   t.watermark_opacity = num(t.watermark_opacity, 0, 20, 5);
   t.watermark = String(t.watermark || "").slice(0, 24);
   for (const k of ["title_align", "title_case", "borders"] as const) if (ENUMS[k].indexOf(t[k] as string) < 0) (t as Record<string, unknown>)[k] = DEFAULT_THEME[k];
@@ -153,6 +156,20 @@ export function resolveTheme(def: Pick<TemplateDefinition, "layout">, school?: S
   t.signatures = sigs;
   return t;
 }
+
+/**
+ * Both limits of the logo for one size: the box keeps the default 200 x 64
+ * shape, so a wide logo grows with the slider as much as a tall one does.
+ */
+export function logoSizePatch(height: number): Pick<Theme, "logo_height" | "logo_max_width"> {
+  const [lo, hi] = THEME_RANGES.logo_height;
+  const [wLo, wHi] = THEME_RANGES.logo_max_width;
+  const h = Math.min(hi, Math.max(lo, Math.round(height)));
+  return { logo_height: h, logo_max_width: Math.min(wHi, Math.max(wLo, Math.round((h * DEFAULT_THEME.logo_max_width) / DEFAULT_THEME.logo_height))) };
+}
+
+/** The widest logo the crest layout has room for (the school's name and contacts sit beside it). */
+export const CREST_LOGO_MAX_WIDTH = 230;
 
 /** Width of the line under the header: automatic (-1) = none under the crest layout, 2 otherwise. */
 export function headerRuleWidth(block: { variant?: string } | null | undefined, t: Pick<Theme, "header_rule_w">): number {

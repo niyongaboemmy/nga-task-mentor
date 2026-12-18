@@ -10,6 +10,7 @@ import { qualificationOf } from "../reportCardDocument";
 import { sliceResultForStudent } from "../reportCardPdf/document";
 import type { SchoolDetails, StudioDocPayload } from "../reportCardPdf/types";
 import { getSchoolProfile } from "../schoolProfile";
+import { documentLogoUrl } from "../cardLogo";
 import { assetUrlMap } from "./assets";
 import { getBrand } from "./brand";
 import { approvedDecisions, proposedDecisions, waivedKeys, WAIVED_MARK } from "./decisions";
@@ -172,10 +173,12 @@ function assetUrlsFor(payload: Pick<StudioDocPayload, "brand" | "result">): Reco
 
 /**
  * The document as it is sent to a browser: a Studio card gets fresh signed
- * asset URLs (stored snapshots carry expired ones, or none). Other
- * documents are returned unchanged.
+ * asset URLs (stored snapshots carry expired ones, or none), and so does the
+ * logo of a Normal or TVET card.
  */
-export function withStudioAssetUrls<T extends { studio?: StudioDocPayload | unknown }>(doc: T): T {
+export function withStudioAssetUrls<T extends { studio?: StudioDocPayload | unknown; school?: ReportCardDocument["school"] }>(given: T): T {
+  const logo = documentLogoUrl(given?.school?.logo_ref);
+  const doc = logo ? { ...given, school: { ...given.school!, logo_url: logo } } : given;
   const p = doc?.studio as StudioDocPayload | undefined;
   if (!p || typeof p !== "object" || !p.result) return doc;
   return { ...doc, studio: { ...p, asset_urls: assetUrlsFor(p) } };

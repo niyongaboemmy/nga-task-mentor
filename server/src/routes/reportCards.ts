@@ -1,4 +1,5 @@
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 import { requireAi } from "../middleware/requireAi";
 import {
   saveBuilder,
@@ -33,6 +34,10 @@ import {
   putTemplateSchool,
   putModuleWeight,
   postMapFormative,
+  getCardLogo,
+  putCardLogo,
+  putSchoolLogo,
+  logoUpload,
 } from "../controllers/reportCardWorkflow.controller";
 import { transitionSchema } from "../validations/reportCardWorkflow.validation";
 // Report Card Studio (studio.enabled): V23 gate (422 MISSING_REQUIRED_DATA) + verification codes on approval.
@@ -48,6 +53,15 @@ import {
 } from "../validations/reportCard.validation";
 
 const router = Router();
+
+const logoLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 60,
+  keyGenerator: (req) => `t${req.tenant?.tid ?? 1}:u${(req as any).user?.id ?? req.ip}`,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ success: false, message: "Too many logo changes in the last hour. Wait a little and try again." }),
+});
 
 router.use(protect);
 
@@ -174,6 +188,11 @@ router.get("/templates/modules", authorizePermission("REPORT_CARDS_APPROVE", "US
 router.put("/templates/modules/:id(\\d+)/weight", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), putModuleWeight);
 router.get("/templates/school", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), getTemplateSchool);
 router.put("/templates/school", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), putTemplateSchool);
+// The logo on the cards (brand kit; works with the Studio on or off) and, on
+// request, the school's Documents logo in MIS, which checks its own permission too.
+router.get("/card-logo", authorizePermission("REPORT_CARDS_APPROVE", "REPORT_CARD_TEMPLATES_MANAGE"), getCardLogo);
+router.put("/card-logo", authorizePermission("REPORT_CARD_TEMPLATES_MANAGE"), logoLimiter, logoUpload, putCardLogo);
+router.put("/card-logo/school", authorizePermission("REPORT_CARD_TEMPLATES_MANAGE"), logoLimiter, logoUpload, putSchoolLogo);
 // TVET: map this term's unmapped work to FA (dry_run counts it first).
 router.post("/templates/map-formative", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), postMapFormative);
 

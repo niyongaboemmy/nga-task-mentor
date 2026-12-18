@@ -1,23 +1,45 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
-  CheckCircle2,
-  Loader2,
+  ArrowRight,
+  Award,
+  BookOpen,
+  Gauge,
+  Heart,
+  LayoutTemplate,
   Plus,
-  Save,
+  RotateCcw,
+  Scale,
   Settings2,
+  SlidersHorizontal,
   Trash2,
   X,
-  AlertCircle,
-  RotateCcw,
-  LayoutTemplate,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Skeleton } from "../components/ui/Skeleton";
 import Select from "../components/ui/Select";
+import CardLogoCard from "../components/ReportCard/settings/CardLogoCard";
+import {
+  Errors,
+  GHOST_BTN,
+  HINT,
+  ICON_BTN,
+  INPUT,
+  LABEL,
+  PANEL,
+  PageSkeleton,
+  SaveBar,
+  ScaleBar,
+  Section,
+  SectionNav,
+  Toggle,
+  WeightBar,
+  type NavItem,
+} from "../components/ReportCard/settings/parts";
 import { CourseApiService } from "../services/courseApi";
 import type { GradeBand } from "../services/reportCardApi";
 import {
@@ -28,7 +50,8 @@ import {
 } from "../services/reportCardWorkflowApi";
 
 /**
- * School report card settings (REPORT_CARDS_APPROVE): the grading scale
+ * School report card settings (REPORT_CARDS_APPROVE): the card logo
+ * (CardLogoCard, PUT /report-cards/card-logo), the grading scale
  * (PUT /settings/grading) and the scheme — weights, pass mark, behaviour
  * attributes, subject groups and what the card shows (PUT /report-cards/scheme).
  * The checks here mirror the server's (services/tenantSettings.ts).
@@ -172,98 +195,16 @@ const fromForm = (f: SchemeForm): ReportCardScheme => ({
 const toBandRows = (bands: GradeBand[]): BandRow[] =>
   [...bands].sort((a, b) => b.min - a.min).map((b) => ({ key: key(), min: String(b.min), letter: b.letter, remark: b.remark ?? "" }));
 
-// ─── Small parts ─────────────────────────────────────────────────────────────
+const BAND_GRID = "grid-cols-[4.25rem_4rem_minmax(0,1fr)_2.5rem] sm:grid-cols-[6rem_6rem_minmax(0,1fr)_2.5rem]";
 
-const INPUT =
-  "rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-text-primary-light placeholder-slate-400 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/30 disabled:opacity-60 dark:border-white/10 dark:bg-slate-800 dark:text-white/80 dark:placeholder-white/25";
-const ICON_BTN =
-  "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-text-secondary-light transition-colors hover:border-blue-300 hover:text-blue-600 disabled:opacity-30 disabled:hover:border-slate-200 disabled:hover:text-text-secondary-light dark:border-white/10 dark:text-text-secondary-dark dark:hover:text-blue-300";
-const GHOST_BTN =
-  "inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-text-primary-light transition-colors hover:border-blue-300 disabled:opacity-40 dark:border-white/10 dark:bg-white/5 dark:text-text-primary-dark";
-const PRIMARY_BTN =
-  "inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-40";
-
-function Section({ id, title, hint, children, footer }: { id: string; title: string; hint?: string; children: React.ReactNode; footer?: React.ReactNode }) {
-  return (
-    <section aria-labelledby={id} className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-white/5 md:p-5">
-      <h2 id={id} className="text-base font-semibold text-text-primary-light dark:text-text-primary-dark">{title}</h2>
-      {hint && <p className="mt-0.5 text-xs text-text-secondary-light dark:text-text-secondary-dark/70">{hint}</p>}
-      <div className="mt-4">{children}</div>
-      {footer && <div className="mt-4 border-t border-slate-100 pt-4 dark:border-white/5">{footer}</div>}
-    </section>
-  );
-}
-
-function Errors({ items, testId }: { items: string[]; testId: string }) {
-  if (!items.length) return null;
-  return (
-    <ul data-testid={testId} className="space-y-1 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-300">
-      {items.map((e) => (
-        <li key={e} className="flex items-start gap-1.5">
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden />
-          {e}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-start justify-between gap-4 py-2.5">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-text-primary-light dark:text-text-primary-dark">{label}</p>
-        {hint && <p className="text-xs text-text-secondary-light dark:text-text-secondary-dark/70">{hint}</p>}
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400/40 ${
-          checked ? "border-blue-600 bg-blue-600" : "border-slate-300 bg-slate-200 dark:border-white/15 dark:bg-white/10"
-        }`}
-      >
-        <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`} />
-      </button>
-    </div>
-  );
-}
-
-function SaveBar({ saving, disabled, dirty, onSave, label, testId }: { saving: boolean; disabled: boolean; dirty: boolean; onSave: () => void; label: string; testId: string }) {
-  return (
-    <div className="flex flex-wrap items-center justify-end gap-3">
-      {!dirty && !saving && (
-        <span className="flex items-center gap-1 text-xs text-text-secondary-light dark:text-text-secondary-dark/70">
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" aria-hidden /> No unsaved changes
-        </span>
-      )}
-      <button type="button" onClick={onSave} disabled={saving || disabled || !dirty} data-testid={testId} className={PRIMARY_BTN}>
-        {saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Save className="h-4 w-4" aria-hidden />}
-        {saving ? "Saving…" : label}
-      </button>
-    </div>
-  );
-}
-
-function PageSkeleton() {
-  return (
-    <div className="space-y-6" data-testid="settings-skeleton">
-      {[5, 2, 4, 3].map((rows, i) => (
-        <div key={i} className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-white/5">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="mt-2 h-3 w-64" />
-          <div className="mt-5 space-y-3">
-            {Array.from({ length: rows }, (_, j) => (
-              <Skeleton key={j} className="h-9 w-full" />
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
+const SECTIONS: Array<Omit<NavItem, "mark">> = [
+  { id: "rc-bands", label: "Grading scale", icon: <Award className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "rc-weights", label: "Weights", icon: <Scale className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "rc-competence", label: "Competence", icon: <Gauge className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "rc-attributes", label: "Behaviour", icon: <Heart className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "rc-groups", label: "Subject groups", icon: <BookOpen className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "rc-display", label: "Display", icon: <SlidersHorizontal className="h-4 w-4 flex-none" aria-hidden /> },
+];
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -403,439 +344,449 @@ export default function ReportCardSettingsPage() {
     }
   };
 
+  // ── Sections ──
+  const [active, setActive] = useState("rc-bands");
+  const ready = !loading && !!form;
+  useEffect(() => {
+    if (!ready || typeof IntersectionObserver === "undefined") return;
+    const seen = new Map<string, boolean>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((e) => seen.set(e.target.id, e.isIntersecting));
+        const first = SECTIONS.find((x) => seen.get(x.id));
+        if (first) setActive(first.id);
+      },
+      { rootMargin: "-15% 0px -55% 0px" },
+    );
+    SECTIONS.forEach((x) => {
+      const el = document.getElementById(x.id);
+      if (el) io.observe(el);
+    });
+    return () => io.disconnect();
+  }, [ready]);
+  const goTo = (id: string) => {
+    const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById(id)?.scrollIntoView?.({ behavior: calm ? "auto" : "smooth", block: "start" });
+  };
+  const nav: NavItem[] = SECTIONS.map((x) => ({
+    ...x,
+    mark: x.id !== "rc-bands" ? null : bandErrors.length ? "error" : bandsDirty ? "unsaved" : null,
+  }));
+
   return (
-    <div className="mx-auto max-w-4xl space-y-6 p-4 md:p-6">
+    <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
       <PageHeader
         breadcrumb={[{ label: "Report cards", to: "/report-cards" }, { label: "Settings" }]}
         icon={<Settings2 className="h-6 w-6 text-blue-600 dark:text-blue-400" aria-hidden />}
         title="Report card settings"
-        description="The grading scale, how subject totals are weighted, and what every card in the school shows."
+        description="The logo, the grading scale, how subject totals are weighted, and what every card in the school shows."
       />
+
+      <CardLogoCard />
 
       {loading ? (
         <PageSkeleton />
       ) : loadError || !form ? (
-        <div className="flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-white/10 dark:bg-white/5">
+        <div className={`${PANEL} flex flex-col items-center gap-3 p-8 text-center`}>
           <AlertCircle className="h-8 w-8 text-red-500" aria-hidden />
-          <p className="text-sm text-text-secondary-light dark:text-text-secondary-dark">{loadError ?? "Couldn't load the report card settings."}</p>
+          <p className="text-sm text-gray-600 dark:text-gray-400">{loadError ?? "Couldn't load the report card settings."}</p>
           <button type="button" onClick={() => setReload((n) => n + 1)} className={GHOST_BTN}>
             <RotateCcw className="h-4 w-4" aria-hidden /> Try again
           </button>
         </div>
       ) : (
         <>
-          {/* 0. The builder / template (managed on its own page) */}
-          <section
-            data-testid="settings-builder"
-            className="flex flex-col gap-3 rounded-2xl border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-500/30 dark:bg-blue-500/5 sm:flex-row sm:items-center md:p-5"
-          >
-            <div className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white">
+          {/* The builder / template (managed on its own page) */}
+          <section data-testid="settings-builder" className={`${PANEL} flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5`}>
+            <span className="grid h-11 w-11 flex-none place-items-center rounded-2xl bg-blue-600 text-white">
               <LayoutTemplate className="h-5 w-5" aria-hidden />
-            </div>
+            </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">
-                Report card builder: {builder === "tvet" ? "TVET (RTB / CAMIS)" : "Normal"}
-              </p>
-              <p className="text-xs text-text-secondary-light dark:text-text-secondary-dark">
+              <p className="text-sm font-semibold text-gray-900 dark:text-gray-50">Report card builder: {builder === "tvet" ? "TVET (RTB / CAMIS)" : "Normal"}</p>
+              <p className={`mt-0.5 ${HINT}`}>
                 {builder === "tvet"
                   ? "Teachers map marks into FA, CA and IA, each out of the module weight. The category weights below apply only to the Normal builder."
                   : "Teachers map marks into CW, HW, MD and EOT with the weights below."}
               </p>
             </div>
             <Link to="/report-cards/templates" className={GHOST_BTN} data-testid="manage-templates">
-              Builders and templates →
+              Builders and templates <ArrowRight className="h-4 w-4" aria-hidden />
             </Link>
           </section>
 
-          {/* 1. Grading scale */}
-          <Section
-            id="rc-bands"
-            title="Grading scale"
-            hint="A score gets the letter of the highest band whose minimum it reaches. One band must start at 0."
-            footer={<SaveBar saving={savingBands} disabled={bandErrors.length > 0} dirty={bandsDirty} onSave={() => void saveBands()} label="Save grading scale" testId="save-bands" />}
-          >
-            <div className="mb-3 flex flex-wrap gap-2">
-              <button type="button" onClick={() => setBands(toBandRows(NGA_BANDS))} className={GHOST_BTN} data-testid="nga-preset">
-                Use NGA scale (A*–U)
-              </button>
-              <button
-                type="button"
-                onClick={() => setBands((rows) => [...rows, { key: key(), min: "", letter: "", remark: "" }])}
-                disabled={bands.length >= 20}
-                className={GHOST_BTN}
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[210px_minmax(0,1fr)]">
+            <SectionNav items={nav} active={active} onPick={goTo} />
+            <div className="min-w-0 space-y-5">
+              {/* 1. Grading scale */}
+              <Section
+                id="rc-bands"
+                icon={<Award className="h-5 w-5" aria-hidden />}
+                title="Grading scale"
+                hint="A score gets the letter of the highest band whose minimum it reaches. One band must start at 0."
+                aside={
+                  <button type="button" onClick={() => setBands(toBandRows(NGA_BANDS))} className={GHOST_BTN} data-testid="nga-preset">
+                    Use NGA scale (A*–U)
+                  </button>
+                }
+                footer={<SaveBar saving={savingBands} disabled={bandErrors.length > 0} dirty={bandsDirty} onSave={() => void saveBands()} label="Save grading scale" testId="save-bands" />}
               >
-                <Plus className="h-4 w-4" aria-hidden /> Add band
-              </button>
-            </div>
-            <div className="hidden grid-cols-[5.5rem_5rem_1fr_2rem] gap-2 px-1 pb-1 text-[11px] font-semibold uppercase tracking-wider text-text-secondary-light dark:text-text-secondary-dark/60 sm:grid">
-              <span>Min %</span>
-              <span>Letter</span>
-              <span>Remark</span>
-              <span />
-            </div>
-            <ul className="space-y-2" data-testid="band-rows">
-              {bands.map((b, i) => (
-                <li key={b.key} className="grid grid-cols-[4.5rem_4.5rem_1fr_2rem] items-center gap-2 sm:grid-cols-[5.5rem_5rem_1fr_2rem]">
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    inputMode="decimal"
-                    value={b.min}
-                    onChange={(e) => setBand(b.key, { min: e.target.value })}
-                    aria-label={`Band ${i + 1} minimum percent`}
-                    className={`${INPUT} w-full`}
-                  />
-                  <input
-                    value={b.letter}
-                    maxLength={8}
-                    onChange={(e) => setBand(b.key, { letter: e.target.value })}
-                    aria-label={`Band ${i + 1} letter`}
-                    className={`${INPUT} w-full`}
-                  />
-                  <input
-                    value={b.remark}
-                    onChange={(e) => setBand(b.key, { remark: e.target.value })}
-                    aria-label={`Band ${i + 1} remark`}
-                    placeholder="Remark"
-                    className={`${INPUT} w-full min-w-0`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setBands((rows) => rows.filter((r) => r.key !== b.key))}
-                    disabled={bands.length <= 1}
-                    aria-label={`Remove band ${i + 1}`}
-                    className={ICON_BTN}
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-3">
-              <Errors items={bandErrors} testId="band-errors" />
-            </div>
-          </Section>
-
-          {/* 2. Weights + pass mark */}
-          <Section
-            id="rc-weights"
-            title={builder === "tvet" ? "Normal builder weights and pass mark" : "Category weights and pass mark"}
-            hint={
-              builder === "tvet"
-                ? "Your school uses the TVET builder, so these weights wait here for the Normal builder. The pass mark applies to both."
-                : "How much each kind of assessment counts towards a subject total. The four must add up to 100."
-            }
-          >
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {CATEGORIES.map((c) => (
-                <label key={c.key} className="flex flex-col gap-1">
-                  <span className="text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/80">
-                    {c.key} <span className="font-normal">· {c.label}</span>
-                  </span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    inputMode="decimal"
-                    value={form.weights[c.key]}
-                    onChange={(e) => patch({ weights: { ...form.weights, [c.key]: e.target.value } })}
-                    aria-label={`${c.key} weight`}
-                    className={`${INPUT} w-full`}
-                  />
-                </label>
-              ))}
-            </div>
-            <p
-              data-testid="weight-total"
-              className={`mt-3 text-sm font-semibold tabular-nums ${Math.abs(weightSum - 100) < 0.001 ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}`}
-            >
-              Total: {weightSum} / 100
-            </p>
-            <label className="mt-4 flex max-w-[12rem] flex-col gap-1">
-              <span className="text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/80">Pass mark (%)</span>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                inputMode="decimal"
-                value={form.pass_mark}
-                onChange={(e) => patch({ pass_mark: e.target.value })}
-                aria-label="Pass mark"
-                className={`${INPUT} w-full`}
-              />
-            </label>
-          </Section>
-
-          {/* Competence (RTB) */}
-          <Section
-            id="rc-competence"
-            title="Competence (RTB)"
-            hint="Each module is Competent when its mark (out of 100) reaches the threshold for its category, otherwise Not Yet Competent (NYC). RTB: competent from 70% of the module score; general and complementary modules commonly pass at 50%."
-          >
-            <div className="grid max-w-xl grid-cols-1 gap-3 sm:grid-cols-3">
-              {(
-                [
-                  ["specific", "Specific modules"],
-                  ["general", "General modules"],
-                  ["complementary", "Complementary modules"],
-                ] as const
-              ).map(([k, label]) => (
-                <label key={k} className="flex flex-col gap-1">
-                  <span className="text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/80">{label} (%)</span>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    inputMode="decimal"
-                    value={form.thresholds[k]}
-                    onChange={(e) => patch({ thresholds: { ...form.thresholds, [k]: e.target.value } })}
-                    aria-label={`Competence mark for ${label}`}
-                    className={`${INPUT} w-full`}
-                  />
-                </label>
-              ))}
-            </div>
-            <p className="mt-2 text-xs text-text-secondary-light dark:text-text-secondary-dark">
-              A module's category comes from its subject group above (named Specific / General / Complementary) or, by default, its MIS code: CCM… complementary, GEN… general, other trade codes specific.
-            </p>
-          </Section>
-
-          {/* 3. Attributes */}
-          <Section
-            id="rc-attributes"
-            title="Behaviour attributes"
-            hint="What class teachers rate on every card (Excellent / Very good / Good), in this order. 1 to 16."
-          >
-            <ol className="space-y-2" data-testid="attribute-rows">
-              {form.attributes.map((a, i) => (
-                <li key={a.key} className="flex items-center gap-2">
-                  <span className="w-5 text-right text-xs tabular-nums text-text-secondary-light dark:text-text-secondary-dark/60">{i + 1}.</span>
-                  <input
-                    value={a.name}
-                    onChange={(e) =>
-                      patch({ attributes: form.attributes.map((x) => (x.key === a.key ? { ...x, name: e.target.value } : x)) })
-                    }
-                    aria-label={`Attribute ${i + 1}`}
-                    className={`${INPUT} min-w-0 flex-1`}
-                  />
-                  <button type="button" onClick={() => moveAttribute(i, -1)} disabled={i === 0} aria-label={`Move ${a.name || "attribute"} up`} className={ICON_BTN}>
-                    <ArrowUp className="h-4 w-4" aria-hidden />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveAttribute(i, 1)}
-                    disabled={i === form.attributes.length - 1}
-                    aria-label={`Move ${a.name || "attribute"} down`}
-                    className={ICON_BTN}
-                  >
-                    <ArrowDown className="h-4 w-4" aria-hidden />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => patch({ attributes: form.attributes.filter((x) => x.key !== a.key) })}
-                    disabled={form.attributes.length <= 1}
-                    aria-label={`Remove ${a.name || "attribute"}`}
-                    className={ICON_BTN}
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ol>
-            <button
-              type="button"
-              onClick={() => patch({ attributes: [...form.attributes, { key: key(), name: "" }] })}
-              disabled={form.attributes.length >= 16}
-              className={`${GHOST_BTN} mt-3`}
-            >
-              <Plus className="h-4 w-4" aria-hidden /> Add attribute
-            </button>
-          </Section>
-
-          {/* 4. Subject groups */}
-          <Section
-            id="rc-groups"
-            title="Subject groups"
-            hint='Headings on the card, e.g. "Core modules" and "Specific modules". A subject sits in one group at most; ungrouped subjects are listed after them.'
-          >
-            {subjectsState === "loading" && (
-              <div className="mb-3 space-y-2" data-testid="subjects-loading">
-                <Skeleton className="h-3 w-48" />
-              </div>
-            )}
-            {subjectsState === "failed" && (
-              <p className="mb-3 flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-300">
-                <AlertCircle className="h-3.5 w-3.5" aria-hidden /> Couldn't load the subject list. Type subject ids instead, separated by commas.
-              </p>
-            )}
-            {form.groups.length === 0 && (
-              <p className="text-sm text-text-secondary-light dark:text-text-secondary-dark/70">No groups: subjects are listed in one block.</p>
-            )}
-            <ul className="space-y-3">
-              {form.groups.map((g, i) => {
-                const options = (subjects ?? []).filter((s) => !assigned.has(s.id));
-                return (
-                  <li key={g.key} className="rounded-xl border border-slate-200 p-3 dark:border-white/10" data-testid={`group-${i}`}>
-                    <div className="flex items-center gap-2">
+                <ScaleBar bands={bands.map((b) => ({ min: num(b.min), letter: b.letter.trim() }))} passMark={num(form.pass_mark)} />
+                <div className={`grid ${BAND_GRID} gap-2 pb-1.5 ${LABEL}`} aria-hidden>
+                  <span className="pl-1">From %</span>
+                  <span className="pl-1">Letter</span>
+                  <span className="pl-1">Remark</span>
+                  <span />
+                </div>
+                <ul className="space-y-2" data-testid="band-rows">
+                  {bands.map((b, i) => (
+                    <li key={b.key} className={`grid ${BAND_GRID} items-center gap-2`}>
                       <input
-                        value={g.name}
-                        onChange={(e) => setGroup(g.key, { name: e.target.value })}
-                        placeholder="Group name"
-                        aria-label={`Group ${i + 1} name`}
-                        className={`${INPUT} min-w-0 flex-1`}
+                        type="number"
+                        min={0}
+                        max={100}
+                        inputMode="decimal"
+                        value={b.min}
+                        onChange={(e) => setBand(b.key, { min: e.target.value })}
+                        aria-label={`Band ${i + 1} minimum percent`}
+                        className={`${INPUT} w-full tabular-nums`}
+                      />
+                      <input
+                        value={b.letter}
+                        maxLength={8}
+                        onChange={(e) => setBand(b.key, { letter: e.target.value })}
+                        aria-label={`Band ${i + 1} letter`}
+                        className={`${INPUT} w-full text-center font-semibold`}
+                      />
+                      <input
+                        value={b.remark}
+                        onChange={(e) => setBand(b.key, { remark: e.target.value })}
+                        aria-label={`Band ${i + 1} remark`}
+                        placeholder="Remark"
+                        className={`${INPUT} w-full min-w-0`}
                       />
                       <button
                         type="button"
-                        onClick={() => patch({ groups: form.groups.filter((x) => x.key !== g.key) })}
-                        aria-label={`Remove group ${g.name || i + 1}`}
+                        onClick={() => setBands((rows) => rows.filter((r) => r.key !== b.key))}
+                        disabled={bands.length <= 1}
+                        aria-label={`Remove band ${i + 1}`}
                         className={ICON_BTN}
                       >
                         <Trash2 className="h-4 w-4" aria-hidden />
                       </button>
-                    </div>
-                    {subjectsState === "failed" ? (
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => setBands((rows) => [...rows, { key: key(), min: "", letter: "", remark: "" }])}
+                  disabled={bands.length >= 20}
+                  className={`${GHOST_BTN} mt-3`}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Add band
+                </button>
+                {bandErrors.length ? (
+                  <div className="mt-3">
+                    <Errors items={bandErrors} testId="band-errors" />
+                  </div>
+                ) : null}
+              </Section>
+
+              {/* 2. Weights + pass mark */}
+              <Section
+                id="rc-weights"
+                icon={<Scale className="h-5 w-5" aria-hidden />}
+                title={builder === "tvet" ? "Normal builder weights and pass mark" : "Category weights and pass mark"}
+                hint={
+                  builder === "tvet"
+                    ? "Your school uses the TVET builder, so these weights wait here for the Normal builder. The pass mark applies to both."
+                    : "How much each kind of assessment counts towards a subject total. The four must add up to 100."
+                }
+              >
+                <WeightBar items={CATEGORIES.map((c) => ({ key: c.key, value: num(form.weights[c.key]) }))} />
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {CATEGORIES.map((c) => (
+                    <label key={c.key} className="flex min-w-0 flex-col gap-1.5">
+                      <span className={`truncate ${LABEL}`}>
+                        {c.label} ({c.key})
+                      </span>
                       <input
-                        value={manualIds[g.key] ?? ""}
-                        onChange={(e) => {
-                          const text = e.target.value;
-                          setManualIds((m) => ({ ...m, [g.key]: text }));
-                          const others = new Set(form.groups.filter((x) => x.key !== g.key).flatMap((x) => x.subject_ids));
-                          const ids = [...new Set(text.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0 && !others.has(n)))];
-                          setGroup(g.key, { subject_ids: ids });
-                        }}
-                        placeholder="Subject ids, e.g. 12, 15, 31"
-                        aria-label={`Group ${i + 1} subject ids`}
-                        className={`${INPUT} mt-2 w-full`}
+                        type="number"
+                        min={0}
+                        max={100}
+                        inputMode="decimal"
+                        value={form.weights[c.key]}
+                        onChange={(e) => patch({ weights: { ...form.weights, [c.key]: e.target.value } })}
+                        aria-label={`${c.key} weight`}
+                        className={`${INPUT} w-full tabular-nums`}
                       />
-                    ) : (
-                      <>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {g.subject_ids.length === 0 && (
-                            <span className="text-xs text-text-secondary-light dark:text-text-secondary-dark/60">No subjects yet.</span>
-                          )}
-                          {g.subject_ids.map((id) => (
-                            <span
-                              key={id}
-                              className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 py-0.5 pl-2.5 pr-1 text-xs font-medium text-blue-800 dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-200"
-                            >
-                              {subjectName.get(id) ?? `Subject #${id}`}
-                              <button
-                                type="button"
-                                onClick={() => setGroup(g.key, { subject_ids: g.subject_ids.filter((x) => x !== id) })}
-                                aria-label={`Remove ${subjectName.get(id) ?? `subject ${id}`} from ${g.name || "the group"}`}
-                                className="rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-blue-500/20"
-                              >
-                                <X className="h-3 w-3" aria-hidden />
-                              </button>
-                            </span>
-                          ))}
+                    </label>
+                  ))}
+                </div>
+                <p
+                  data-testid="weight-total"
+                  className={`mt-3 text-sm font-semibold tabular-nums ${Math.abs(weightSum - 100) < 0.001 ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}`}
+                >
+                  Total: {weightSum} / 100
+                </p>
+                <label className="mt-5 flex max-w-[12rem] flex-col gap-1.5">
+                  <span className={LABEL}>Pass mark (%)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    inputMode="decimal"
+                    value={form.pass_mark}
+                    onChange={(e) => patch({ pass_mark: e.target.value })}
+                    aria-label="Pass mark"
+                    className={`${INPUT} w-full tabular-nums`}
+                  />
+                </label>
+              </Section>
+
+              {/* Competence (RTB) */}
+              <Section
+                id="rc-competence"
+                icon={<Gauge className="h-5 w-5" aria-hidden />}
+                title="Competence (RTB)"
+                hint="Each module is Competent when its mark (out of 100) reaches the threshold for its category, otherwise Not Yet Competent (NYC). RTB: competent from 70% of the module score; general and complementary modules commonly pass at 50%."
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {(
+                    [
+                      ["specific", "Specific modules"],
+                      ["general", "General modules"],
+                      ["complementary", "Complementary modules"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <label key={k} className="flex min-w-0 flex-col gap-1.5">
+                      <span className={LABEL}>{label} (%)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        inputMode="decimal"
+                        value={form.thresholds[k]}
+                        onChange={(e) => patch({ thresholds: { ...form.thresholds, [k]: e.target.value } })}
+                        aria-label={`Competence mark for ${label}`}
+                        className={`${INPUT} w-full tabular-nums`}
+                      />
+                    </label>
+                  ))}
+                </div>
+                <p className={`mt-3 ${HINT}`}>
+                  A module's category comes from its subject group below (named Specific / General / Complementary) or, by default, its MIS code: CCM… complementary, GEN… general, other trade codes specific.
+                </p>
+              </Section>
+
+              {/* 3. Attributes */}
+              <Section
+                id="rc-attributes"
+                icon={<Heart className="h-5 w-5" aria-hidden />}
+                title="Behaviour attributes"
+                hint="What class teachers rate on every card (Excellent / Very good / Good), in this order. 1 to 16."
+              >
+                <ol className="space-y-2" data-testid="attribute-rows">
+                  {form.attributes.map((a, i) => (
+                    <li key={a.key} className="flex items-center gap-1 sm:gap-2">
+                      <span className="w-5 flex-none text-right text-xs tabular-nums text-gray-500 dark:text-gray-500">{i + 1}.</span>
+                      <input
+                        value={a.name}
+                        onChange={(e) => patch({ attributes: form.attributes.map((x) => (x.key === a.key ? { ...x, name: e.target.value } : x)) })}
+                        aria-label={`Attribute ${i + 1}`}
+                        className={`${INPUT} min-w-0 flex-1`}
+                      />
+                      <div className="flex flex-none">
+                        <button type="button" onClick={() => moveAttribute(i, -1)} disabled={i === 0} aria-label={`Move ${a.name || "attribute"} up`} className={`${ICON_BTN} max-sm:w-8`}>
+                          <ArrowUp className="h-4 w-4" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveAttribute(i, 1)}
+                          disabled={i === form.attributes.length - 1}
+                          aria-label={`Move ${a.name || "attribute"} down`}
+                          className={`${ICON_BTN} max-sm:w-8`}
+                        >
+                          <ArrowDown className="h-4 w-4" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => patch({ attributes: form.attributes.filter((x) => x.key !== a.key) })}
+                          disabled={form.attributes.length <= 1}
+                          aria-label={`Remove ${a.name || "attribute"}`}
+                          className={`${ICON_BTN} max-sm:w-8`}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+                <button
+                  type="button"
+                  onClick={() => patch({ attributes: [...form.attributes, { key: key(), name: "" }] })}
+                  disabled={form.attributes.length >= 16}
+                  className={`${GHOST_BTN} mt-3`}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Add attribute
+                </button>
+              </Section>
+
+              {/* 4. Subject groups */}
+              <Section
+                id="rc-groups"
+                icon={<BookOpen className="h-5 w-5" aria-hidden />}
+                title="Subject groups"
+                hint='Headings on the card, e.g. "Core modules" and "Specific modules". A subject sits in one group at most; ungrouped subjects are listed after them.'
+              >
+                {subjectsState === "loading" && (
+                  <div className="mb-3 space-y-2" data-testid="subjects-loading">
+                    <Skeleton className="h-3 w-48" />
+                  </div>
+                )}
+                {subjectsState === "failed" && (
+                  <p className="mb-3 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-none" aria-hidden /> Couldn't load the subject list. Type subject ids instead, separated by commas.
+                  </p>
+                )}
+                {form.groups.length === 0 && <p className="text-sm text-gray-600 dark:text-gray-400">No groups: subjects are listed in one block.</p>}
+                <ul className="grid gap-3 xl:grid-cols-2">
+                  {form.groups.map((g, i) => {
+                    const options = (subjects ?? []).filter((s) => !assigned.has(s.id));
+                    return (
+                      <li key={g.key} className="min-w-0 rounded-2xl border border-gray-200 p-3 dark:border-white/10" data-testid={`group-${i}`}>
+                        <div className="flex items-center gap-1">
+                          <input
+                            value={g.name}
+                            onChange={(e) => setGroup(g.key, { name: e.target.value })}
+                            placeholder="Group name"
+                            aria-label={`Group ${i + 1} name`}
+                            className={`${INPUT} min-w-0 flex-1 font-medium`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => patch({ groups: form.groups.filter((x) => x.key !== g.key) })}
+                            aria-label={`Remove group ${g.name || i + 1}`}
+                            className={ICON_BTN}
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden />
+                          </button>
                         </div>
-                        {subjectsState === "ready" && (
-                          <div className="mt-2 max-w-xs">
-                            <Select
-                              size="sm"
-                              variant="outline"
-                              value=""
-                              onValueChange={(v) => {
-                                const id = Number(v);
-                                if (id) setGroup(g.key, { subject_ids: [...g.subject_ids, id] });
-                              }}
-                              disabled={options.length === 0}
-                              aria-label={`Add a subject to group ${i + 1}`}
-                            >
-                              <option value="">{options.length ? "Add subject…" : "Every subject is grouped"}</option>
-                              {options.map((s) => (
-                                <option key={s.id} value={String(s.id)}>
-                                  {s.name}
-                                </option>
+                        {subjectsState === "failed" ? (
+                          <input
+                            value={manualIds[g.key] ?? ""}
+                            onChange={(e) => {
+                              const text = e.target.value;
+                              setManualIds((m) => ({ ...m, [g.key]: text }));
+                              const others = new Set(form.groups.filter((x) => x.key !== g.key).flatMap((x) => x.subject_ids));
+                              const ids = [...new Set(text.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0 && !others.has(n)))];
+                              setGroup(g.key, { subject_ids: ids });
+                            }}
+                            placeholder="Subject ids, e.g. 12, 15, 31"
+                            aria-label={`Group ${i + 1} subject ids`}
+                            className={`${INPUT} mt-2 w-full`}
+                          />
+                        ) : (
+                          <>
+                            <div className="mt-3 flex flex-wrap gap-1.5">
+                              {g.subject_ids.length === 0 && <span className={HINT}>No subjects yet.</span>}
+                              {g.subject_ids.map((id) => (
+                                <span
+                                  key={id}
+                                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-blue-50 py-1 pl-3 pr-1 text-xs font-medium text-blue-800 dark:bg-blue-500/10 dark:text-blue-200"
+                                >
+                                  <span className="truncate">{subjectName.get(id) ?? `Subject #${id}`}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setGroup(g.key, { subject_ids: g.subject_ids.filter((x) => x !== id) })}
+                                    aria-label={`Remove ${subjectName.get(id) ?? `subject ${id}`} from ${g.name || "the group"}`}
+                                    className="grid h-6 w-6 flex-none place-items-center rounded-full hover:bg-blue-100 dark:hover:bg-blue-500/20"
+                                  >
+                                    <X className="h-3 w-3" aria-hidden />
+                                  </button>
+                                </span>
                               ))}
-                            </Select>
-                          </div>
+                            </div>
+                            {subjectsState === "ready" && (
+                              <div className="mt-3">
+                                <Select
+                                  size="sm"
+                                  variant="outline"
+                                  value=""
+                                  onValueChange={(v) => {
+                                    const id = Number(v);
+                                    if (id) setGroup(g.key, { subject_ids: [...g.subject_ids, id] });
+                                  }}
+                                  disabled={options.length === 0}
+                                  aria-label={`Add a subject to group ${i + 1}`}
+                                >
+                                  <option value="">{options.length ? "Add subject…" : "Every subject is grouped"}</option>
+                                  {options.map((s) => (
+                                    <option key={s.id} value={String(s.id)}>
+                                      {s.name}
+                                    </option>
+                                  ))}
+                                </Select>
+                              </div>
+                            )}
+                          </>
                         )}
-                      </>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            <button
-              type="button"
-              onClick={() => patch({ groups: [...form.groups, { key: key(), name: "", subject_ids: [] }] })}
-              disabled={form.groups.length >= 10}
-              className={`${GHOST_BTN} mt-3`}
-            >
-              <Plus className="h-4 w-4" aria-hidden /> Add group
-            </button>
-          </Section>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => patch({ groups: [...form.groups, { key: key(), name: "", subject_ids: [] }] })}
+                  disabled={form.groups.length >= 10}
+                  className={`${GHOST_BTN} mt-3`}
+                >
+                  <Plus className="h-4 w-4" aria-hidden /> Add group
+                </button>
+              </Section>
 
-          {/* 5. Card display */}
-          <Section id="rc-display" title="Card display and approval">
-            <div className="divide-y divide-slate-100 dark:divide-white/5">
-              <Toggle
-                label="Show class average"
-                hint="Each subject's class average beside the student's total."
-                checked={form.show_class_average}
-                onChange={(v) => patch({ show_class_average: v })}
-              />
-              <Toggle
-                label="Show subject teacher"
-                hint="The teacher's name on each subject row."
-                checked={form.show_subject_teacher}
-                onChange={(v) => patch({ show_subject_teacher: v })}
-              />
-              <Toggle
-                label="Show position in class"
-                hint='E.g. "5th of 32".'
-                checked={form.show_position}
-                onChange={(v) => patch({ show_position: v })}
-              />
-              <Toggle
-                label="Show each module's position in class"
-                hint='E.g. "3/18" beside the module mark.'
-                checked={form.show_subject_rank}
-                onChange={(v) => patch({ show_subject_rank: v })}
-              />
-              <Toggle
-                label="Show Competent / NYC decision"
-                hint="The RTB competence decision for each module."
-                checked={form.show_competence}
-                onChange={(v) => patch({ show_competence: v })}
-              />
-              <Toggle
-                label="Approver must differ from reviewer"
-                hint="Four-eyes: whoever marked a card reviewed can't approve it too."
-                checked={form.require_distinct_approver}
-                onChange={(v) => patch({ require_distinct_approver: v })}
-              />
-            </div>
-            <label className="mt-4 flex max-w-sm flex-col gap-1">
-              <span className="text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/80">Head of school title</span>
-              <input
-                value={form.head_title}
-                onChange={(e) => patch({ head_title: e.target.value })}
-                placeholder="Principal"
-                aria-label="Head of school title"
-                className={`${INPUT} w-full`}
-              />
-              <span className="text-[11px] text-text-secondary-light dark:text-text-secondary-dark/60">Used for the head's comment and signature line.</span>
-            </label>
-          </Section>
+              {/* 5. Card display */}
+              <Section id="rc-display" icon={<SlidersHorizontal className="h-5 w-5" aria-hidden />} title="Card display and approval" hint="What every card shows, and who may approve it.">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <Toggle label="Show class average" hint="Each subject's class average beside the student's total." checked={form.show_class_average} onChange={(v) => patch({ show_class_average: v })} />
+                  <Toggle label="Show subject teacher" hint="The teacher's name on each subject row." checked={form.show_subject_teacher} onChange={(v) => patch({ show_subject_teacher: v })} />
+                  <Toggle label="Show position in class" hint='E.g. "5th of 32".' checked={form.show_position} onChange={(v) => patch({ show_position: v })} />
+                  <Toggle label="Show each module's position in class" hint='E.g. "3/18" beside the module mark.' checked={form.show_subject_rank} onChange={(v) => patch({ show_subject_rank: v })} />
+                  <Toggle label="Show Competent / NYC decision" hint="The RTB competence decision for each module." checked={form.show_competence} onChange={(v) => patch({ show_competence: v })} />
+                  <Toggle
+                    label="Approver must differ from reviewer"
+                    hint="Four-eyes: whoever marked a card reviewed can't approve it too."
+                    checked={form.require_distinct_approver}
+                    onChange={(v) => patch({ require_distinct_approver: v })}
+                  />
+                </div>
+                <label className="mt-5 flex max-w-sm flex-col gap-1.5">
+                  <span className={LABEL}>Head of school title</span>
+                  <input value={form.head_title} onChange={(e) => patch({ head_title: e.target.value })} placeholder="Principal" aria-label="Head of school title" className={`${INPUT} w-full`} />
+                  <span className={HINT}>Used for the head's comment and signature line.</span>
+                </label>
+              </Section>
 
-          <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/10 dark:bg-white/5 md:p-5">
-            <Errors items={schemeErrors} testId="scheme-errors" />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <Link to="/report-cards" className="text-sm text-blue-600 hover:underline dark:text-blue-300">
-                Back to report cards
-              </Link>
-              <SaveBar
-                saving={savingScheme}
-                disabled={schemeErrors.length > 0}
-                dirty={schemeDirty}
-                onSave={() => void saveScheme()}
-                label="Save report card settings"
-                testId="save-scheme"
-              />
+              {/* Everything but the grading scale is saved here; in reach while there is something to save */}
+              <div className={`space-y-3 rounded-3xl border bg-white p-3 dark:bg-panel-raised sm:px-5 ${schemeDirty ? "sticky bottom-3 z-sticky border-blue-400 dark:border-blue-500/60" : "border-gray-200 dark:border-panel-line"}`}>
+                <div className="max-h-32 overflow-y-auto empty:hidden">
+                  <Errors items={schemeErrors} testId="scheme-errors" />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <Link to="/report-cards" className="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300 max-sm:hidden">
+                    Back to report cards
+                  </Link>
+                  <div className="max-sm:w-full">
+                    <SaveBar
+                      saving={savingScheme}
+                      disabled={schemeErrors.length > 0}
+                      dirty={schemeDirty}
+                      onSave={() => void saveScheme()}
+                      label="Save report card settings"
+                      testId="save-scheme"
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </>

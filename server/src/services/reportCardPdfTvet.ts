@@ -1,5 +1,5 @@
 import type { ReportCardDocument } from "./reportCardDocument";
-import { C, F, drawWatermark, exact, type CardArt } from "./reportCardPdfCommon";
+import { C, F, drawWatermark, exact, logoSize, type CardArt } from "./reportCardPdfCommon";
 
 /**
  * The TVET report card template (PDF): the RTB / CAMIS learner's assessment
@@ -66,7 +66,7 @@ export const TVET_MARGIN = 22;
 /** Draws the card from the top of the current page; returns the y where it ends. */
 export function drawTvetCard(pdf: PDFKit.PDFDocument, doc: Doc, art: CardArt): number {
   const tv = doc.tvet!;
-  const { watermark, url, qr, logo } = art;
+  const { watermark, url, qr } = art;
   const M = TVET_MARGIN;
   const W = pdf.page.width - M * 2;
   const bottom = art.bottom ?? pdf.page.height - M;
@@ -127,7 +127,8 @@ export function drawTvetCard(pdf: PDFKit.PDFDocument, doc: Doc, art: CardArt): n
     ["SDMS ID No: ", doc.student.registration_number ?? "–"],
   ];
   const lh = 10.5;
-  const headH = Math.max(left.length, right.length) * lh + 12;
+  const logo = logoSize(pdf, art, { w: 120, h: 30, maxW: 170, maxH: 100 });
+  const headH = Math.max(Math.max(left.length, right.length) * lh + 12, (logo?.h ?? 0) + 10);
   pdf.rect(M, y, W, headH).lineWidth(0.6).stroke(GRID);
   const line = (k: string, v: string, x: number, yy: number, w: number, align: "left" | "right") => {
     pdf.font(F.bold).fontSize(7.4).fillColor(INK);
@@ -136,7 +137,7 @@ export function drawTvetCard(pdf: PDFKit.PDFDocument, doc: Doc, art: CardArt): n
   };
   left.forEach(([k, v], i) => line(k, v, M + 8, y + 7 + i * lh, W * 0.48, "left"));
   right.forEach(([k, v], i) => line(k, v, M + W * 0.5, y + 7 + i * lh, W * 0.5 - 8, "right"));
-  if (logo) pdf.image(logo, M + W * 0.5 - 60, y + headH / 2 - 15, { fit: [120, 30], align: "center", valign: "center" });
+  logo?.draw(M + (W - logo.w) / 2, y + (headH - logo.h) / 2);
   y += headH;
 
   // ── Title ────────────────────────────────────────────────────────────────

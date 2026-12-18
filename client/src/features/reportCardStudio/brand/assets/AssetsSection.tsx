@@ -6,8 +6,8 @@
  * the image library.
  */
 import { useMemo } from "react";
-import { ImagePlus, X } from "lucide-react";
-import { ROLE_LABELS } from "../../../../vendor/report-card-engine";
+import { ImagePlus, Pencil, X } from "lucide-react";
+import { ROLE_LABELS, THEME_RANGES, logoSizePatch } from "../../../../vendor/report-card-engine";
 import { Skeleton } from "../../../../components/ui/Skeleton";
 import { useAssetResolver } from "../../api/assets";
 import { useStudio } from "../../store/hooks";
@@ -17,6 +17,7 @@ import { assetRefIn, scopeTheme } from "../scope";
 import type { BrandApi } from "../useBrand";
 import { OriginBadge, RangeField } from "../controls/fields";
 import ProgressRing from "./ProgressRing";
+import { openAssetEditor } from "./editorStore";
 import { FIXED_ASSET_KEYS, assetHint, assetName, roleLabel, signatureRoles } from "./assetKeys";
 import { clearUploadError, pickAssetFile, retryUpload, setAssetRef, useUpload, type UploadDeps } from "./uploads";
 
@@ -71,6 +72,11 @@ function AssetRow({ assetKey, brand, url, pending, deps, removable }: { assetKey
             <button type="button" className="rcs-btn sm" disabled={busy || brand.readOnly} onClick={() => pickAssetFile(assetKey, deps)}>
               {url ? B.assets.replace : B.assets.upload}
             </button>
+            {url && !brand.readOnly ? (
+              <button type="button" className="rcs-btn sm pri" disabled={busy} aria-label={B.assets.editAria(name)} onClick={() => openAssetEditor(assetKey)}>
+                <Pencil size={13} aria-hidden="true" /> {B.assets.edit}
+              </button>
+            ) : null}
             {removable && !busy && !brand.readOnly ? (
               <button type="button" className="rcb-reset" aria-label={B.assets.removeAria(name)} title={B.assets.remove} onClick={() => setAssetRef(deps.actions, deps.scope, assetKey, null, B.assets.removed(name))}>
                 <X size={13} aria-hidden="true" />
@@ -125,7 +131,7 @@ export default function AssetsSection({ brand }: { brand: BrandApi }) {
           </select>
         </div>
       ) : null}
-      <RangeField brand={brand} field="logo_height" label={B.assets.logoSize} min={32} max={110} step={2} changed={B.assets.logoSizeChanged} />
+      <RangeField brand={brand} field="logo_height" label={B.assets.logoSize} min={THEME_RANGES.logo_height[0]} max={THEME_RANGES.logo_height[1]} step={2} changed={B.assets.logoSizeChanged} patch={logoSizePatch} resetKeys={["logo_height", "logo_max_width"]} />
       <p className="rcs-hint">{B.assets.hint}</p>
     </>
   );

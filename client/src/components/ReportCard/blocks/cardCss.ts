@@ -19,7 +19,8 @@ export const CARD_CSS = `
 .rc-card .wm { position:absolute; inset:0; display:grid; place-items:center; font:700 120px/1 var(--f-display); color:var(--navy); transform:rotate(-24deg); pointer-events:none; letter-spacing:.1em; overflow:hidden; }
 .rc-card .crest { color:var(--navy); flex:none; }
 .rc-card .logo-slot { display:inline-flex; }
-.rc-card .logo-img { display:block; max-width:200px; object-fit:contain; flex:none; }
+.rc-card .logo-img { display:block; object-fit:contain; object-position:center; flex:none; }
+.rc-card .gov .logo-img { object-position:right top; }
 .rc-card .hd.cca { display:grid; grid-template-columns:1fr 1fr 1fr; align-items:center; gap:12px; }
 .rc-card .cca-l { display:flex; align-items:center; gap:12px; }
 .rc-card .cca-name { font-size:19px; font-weight:700; color:var(--navy); line-height:1.15; max-width:230px; font-family:var(--head-font,inherit); }

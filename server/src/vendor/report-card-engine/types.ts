@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/types.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:1df68f7009f3227c78cead022026d33252236e779ca8c3e425cecab6fa1e3094
+// sha256:4569eee2c94a59bebaa1dfb90fdf39209b80f9e5e5166743bcee6217a983ab29
 /**
  * Report card template definition, cohort input and ResultSet types.
  *
@@ -294,6 +294,8 @@ export interface Theme {
   watermark_opacity: number;
   logo: string | null;
   logo_height: number;
+  /** The logo is never wider than this (px on the card). */
+  logo_max_width: number;
   accreditation_logo: string | null;
   signatures: Record<string, string>;
   stamp: string | null;

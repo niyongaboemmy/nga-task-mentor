@@ -303,7 +303,17 @@ export interface ReportCardDocument {
     approved_at: string | null;
     published_at: string | null;
   };
-  school: { name: string; address_line: string; contact_line?: string; logo?: string | null };
+  school: {
+    name: string;
+    address_line: string;
+    contact_line?: string;
+    /** A built-in logo's key. */
+    logo?: string | null;
+    /** The school's own card logo: a signed address, and its size in the brand kit. */
+    logo_url?: string | null;
+    logo_height?: number;
+    logo_max_width?: number;
+  };
   student: {
     id: number;
     name: string;
