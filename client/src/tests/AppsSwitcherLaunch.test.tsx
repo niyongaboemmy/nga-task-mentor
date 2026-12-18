@@ -34,14 +34,14 @@ describe("Task Mentor Apps menu opens apps with real links", () => {
     auth.authorizeSSO.mockResolvedValue({ code: "c0de", state: "st" });
     openWith([tendo]);
 
-    const tile = await screen.findByTitle("Open Tendo");
+    const tile = await screen.findByRole("link", { name: "Tendo" });
     await waitFor(() => expect(tile).toHaveAttribute("href", "https://tendo.amashuri.com/sso/callback?code=c0de&state=st"));
     expect(tile.tagName).toBe("A");
     expect(tile).toHaveAttribute("target", "_blank");
     expect(tile.getAttribute("rel")).toContain("noopener");
     expect(auth.authorizeSSO).toHaveBeenCalledWith("tendo_app", "https://tendo.amashuri.com/sso/callback", "code", expect.any(String));
 
-    const mis = screen.getByTitle("Open Amashuri");
+    const mis = screen.getByRole("link", { name: "Amashuri" });
     expect(mis.tagName).toBe("A");
     expect(mis).toHaveAttribute("target", "_blank");
   });
@@ -49,7 +49,7 @@ describe("Task Mentor Apps menu opens apps with real links", () => {
   it("while the code is still coming, links to the app's home page (never a bare callback)", async () => {
     auth.authorizeSSO.mockReturnValue(new Promise(() => undefined));
     openWith([tendo]);
-    const tile = await screen.findByTitle("Open Tendo");
+    const tile = await screen.findByRole("link", { name: "Tendo" });
     expect(tile).toHaveAttribute("href", "https://tendo.amashuri.com");
     expect(tile).toHaveAttribute("aria-busy", "true");
   });
