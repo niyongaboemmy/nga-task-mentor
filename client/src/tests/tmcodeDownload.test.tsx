@@ -7,7 +7,7 @@ vi.mock("../contexts/AuthContext", () => ({
 }));
 vi.mock("../hooks/usePermissions", () => ({ usePermissions: () => ({ can: () => false }) }));
 vi.mock("../components/ThemeToggle", () => ({ ThemeToggle: () => null }));
-vi.mock("../components/Layout/SystemsMenu", () => ({ default: () => null }));
+vi.mock("../components/Layout/AppsSwitcher", () => ({ default: () => null }));
 vi.mock("../components/Layout/AcademicPeriodSwitcher", () => ({ default: () => null }));
 
 import {

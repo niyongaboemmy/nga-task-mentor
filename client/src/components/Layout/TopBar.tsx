@@ -2,17 +2,16 @@ import React, { useEffect, useRef, useState } from "react";
 import UserAvatar from "../ui/UserAvatar";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Menu, LayoutGrid, LogOut, User as UserIcon, Code2, ArrowLeftRight, School } from "lucide-react";
+import { Menu, LogOut, User as UserIcon, Code2, ArrowLeftRight, School } from "lucide-react";
 import { useAuth } from "../../contexts/AuthContext";
 import { ThemeToggle } from "../ThemeToggle";
-import SystemsMenu from "./SystemsMenu";
+import AppsSwitcher from "./AppsSwitcher";
 import AcademicPeriodSwitcher from "./AcademicPeriodSwitcher";
 import NotificationBell from "./NotificationBell";
 import RankStandingChip from "./RankStandingChip";
 import { loadInstructorAlerts } from "../../services/instructorOverviewApi";
 import { loadStudentAlerts } from "../../services/studentOverviewApi";
 import { usePermissions } from "../../hooks/usePermissions";
-import Logo from "../Logo";
 import type { System } from "../../types/user.types";
 import { useSchoolInfo } from "../../tenancy/useSchool";
 import { misSwitchSchoolUrl } from "../../tenancy/schoolGuard";
@@ -33,7 +32,6 @@ const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
       : can("DASHBOARD_VIEW_STUDENT")
         ? "student"
         : null;
-  const [isSystemsMenuOpen, setIsSystemsMenuOpen] = React.useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   // The current school (header) and, with 2+ schools, "Switch school" (plan Appendix A.5).
@@ -55,43 +53,19 @@ const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
       className="fixed top-0 left-0 right-0 z-50 h-16 flex items-center justify-between gap-3 px-4 sm:px-6 bg-white/80 dark:bg-gray-800/50 backdrop-blur-md border-b border-border-light/50 dark:border-gray-800/50"
       role="banner"
     >
-      {/* Systems waffle + Logo — matches MIS's Navbar left cluster */}
+      {/* App switcher: the current app's logo and name, and the way to the others */}
       <div className="flex items-center gap-1 sm:gap-2 min-w-0">
-        <div className="relative">
-          <motion.button
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            onClick={() => setIsSystemsMenuOpen((v) => !v)}
-            className="p-2 rounded-xl text-text-secondary-light dark:text-text-secondary-dark hover:bg-surface-light dark:hover:bg-surface-dark hover:text-blue-600 dark:hover:text-blue-400 transition-all duration-200"
-            title="View Applications"
-          >
-            <LayoutGrid className="w-5 h-5" />
-          </motion.button>
-          <SystemsMenu
-            isOpen={isSystemsMenuOpen}
-            onClose={() => setIsSystemsMenuOpen(false)}
-            systems={((user?.systems as System[]) || []).filter(
-              (s) => s.client_id !== import.meta.env.VITE_SSO_CLIENT_ID,
-            )}
-          />
-        </div>
-        {/* A student's top bar also carries the standing chip; on the narrowest
-            phones the wordmark gives way so nothing overlaps. */}
-        <Logo
-          to="/dashboard"
-          size="medium"
-          textClassName={bellFor === "student" ? "hidden min-[440px]:inline" : ""}
-        />
+        <AppsSwitcher systems={(user?.systems as System[]) || []} />
         {user && schoolLoading && (
           <span
-            className="hidden md:inline-block h-6 w-32 rounded-full bg-gray-100 dark:bg-gray-700/60 animate-pulse"
+            className="hidden lg:inline-block h-6 w-32 rounded-full bg-gray-100 dark:bg-gray-700/60 animate-pulse"
             aria-hidden="true"
             data-testid="school-badge-skeleton"
           />
         )}
         {user && !schoolLoading && school?.name && (
           <span
-            className="hidden md:inline-flex items-center gap-2 min-w-0 max-w-[16rem] rounded-full border border-blue-100 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-900/20 pl-1 pr-3 py-0.5 text-sm text-blue-800 dark:text-blue-200"
+            className="hidden lg:inline-flex items-center gap-2 min-w-0 max-w-[16rem] rounded-full border border-blue-100 dark:border-blue-900/60 bg-blue-50/60 dark:bg-blue-900/20 pl-1 pr-3 py-0.5 text-sm text-blue-800 dark:text-blue-200"
             title={school.name}
             data-testid="school-badge"
           >
@@ -119,13 +93,14 @@ const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
         {bellFor === "instructor" && <NotificationBell loadAlerts={loadInstructorAlerts} />}
         {bellFor === "student" && <NotificationBell loadAlerts={loadStudentAlerts} pollMs={2 * 60 * 1000} />}
 
-        {/* TMCode desktop editor download page (public, /tmcode). */}
+        {/* TMCode desktop editor download page (public, /tmcode). Not on phones: it is a
+            desktop app, and a student's phone bar also carries the standing chip. */}
         <Link
           to="/tmcode"
           title="Get TMCode, the desktop code editor"
           aria-label="Get TMCode"
           data-testid="get-tmcode-button"
-          className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/30 px-2 sm:px-3 py-1.5 text-sm font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
+          className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/30 px-2 sm:px-3 py-1.5 text-sm font-medium text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
         >
           <Code2 className="h-4 w-4" />
           <span className="hidden lg:inline">Get TMCode</span>
