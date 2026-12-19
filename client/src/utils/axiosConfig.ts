@@ -1,6 +1,6 @@
 import axios, { isAxiosError } from "axios";
 import type { AxiosResponse } from "axios";
-import { isSchoolChangeError, onSignInPage, resignInToCurrentSchool } from "../tenancy/schoolGuard";
+import { followAmashuriSession, isSchoolChangeError, onSignInPage, resignInToCurrentSchool } from "../tenancy/schoolGuard";
 
 export { isAxiosError };
 
@@ -48,6 +48,13 @@ api.interceptors.response.use(
     // again into the current school -- not a sign-out (plan §4.5).
     if (isSchoolChangeError(error) && !onSignInPage()) {
       resignInToCurrentSchool(`API answered ${error.response?.data?.code}`);
+      return Promise.reject(error);
+    }
+
+    // This session ended, but the browser has a newer Amashuri session (the
+    // person signed in again there, or an administrator started or left
+    // "Sign in as this user"): sign in again through it, without a click.
+    if (error.response?.status === 401 && followAmashuriSession(`401 ${error.response?.data?.code ?? ""}`.trim())) {
       return Promise.reject(error);
     }
 

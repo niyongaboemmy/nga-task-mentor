@@ -18,7 +18,7 @@ import type {
 import { switchAcademicPeriod as switchAcademicPeriodApi } from "../services/authService";
 import { emitAcademicPeriodChanged } from "../utils/academicPeriodEvents";
 import { endActivity } from "../vendor/nga-activity";
-import { isSchoolChangeError, runSchoolGuard, SSO_ENTRY_PARAM } from "../tenancy/schoolGuard";
+import { isSchoolChangeError, resignInUnderway, runSchoolGuard, SSO_ENTRY_PARAM } from "../tenancy/schoolGuard";
 import { reconcileStorageIdentity } from "../tenancy/storageKey";
 
 const apiAxios = api;
@@ -230,6 +230,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           window.location.href = dashboardPath;
         }
       } catch (error: any) {
+        if (resignInUnderway()) {
+          // The axios interceptor is already signing in again (another school,
+          // or a newer Amashuri session): keep the loader until the page leaves.
+          return;
+        }
         if (error.response?.status === 401) {
           console.log("ℹ️ AuthContext: User not authenticated (guest)");
 
@@ -251,7 +256,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       } finally {
         isAuthInitializing.current = false;
-        setLoading(false);
+        if (!resignInUnderway()) setLoading(false);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -285,7 +290,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
       } catch (error: any) {
         // Another school now: the axios interceptor is already signing in
         // again into it -- this is not a sign-out.
-        if (isSchoolChangeError(error)) return;
+        if (isSchoolChangeError(error) || resignInUnderway()) return;
         if (error.response?.status === 401) {
           console.log("ℹ️ MIS session ended — logging out here too");
           logoutUser();

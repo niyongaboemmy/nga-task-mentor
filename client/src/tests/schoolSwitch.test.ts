@@ -32,6 +32,10 @@ vi.stubGlobal("sessionStorage", new MemoryStorage());
 
 import {
   allowSwitchAttempt,
+  followAmashuriSession,
+  resignInUnderway,
+  sessionReplacedDecision,
+  sessionSidOf,
   isSchoolChangeError,
   misSwitchSchoolUrl,
   parseSchoolCookie,
@@ -121,6 +125,94 @@ describe("the guard on a page", () => {
     const url = new URL(misSwitchSchoolUrl());
     expect(url.origin + url.pathname).toBe("https://mis.amashuri.com/switch-school");
     expect(url.searchParams.get("return")).toMatch(/\/login\?sso=1$/);
+  });
+});
+
+describe("following the Amashuri session after a 401", () => {
+  const SID_A = "adminSid0001";
+  const SID_B = "actingSid002";
+  const signedIn = (sid: string | undefined, misSid?: string) => {
+    localStorage.setItem("tm_auth_token", token({ id: 5, tid: 1, ...(sid ? { sid } : {}) }));
+    if (misSid) localStorage.setItem("misToken", token({ userId: 9, sid: misSid }));
+  };
+  const cookie = (v: string) => {
+    Object.defineProperty(document, "cookie", { configurable: true, get: () => v });
+    window.history.replaceState({}, "", "/dashboard");
+    return { mockRestore: () => undefined };
+  };
+
+  it("reads the session's sid from its token, else from the MIS token it carries", () => {
+    expect(sessionSidOf(token({ id: 5, sid: SID_A }), token({ sid: SID_B }))).toBe(SID_A);
+    expect(sessionSidOf(token({ id: 5 }), token({ sid: SID_B }))).toBe(SID_B);
+    expect(sessionSidOf(token({ id: 5, sid: "x" }), null)).toBeNull();
+    expect(sessionSidOf(null, null)).toBeNull();
+  });
+
+  it("only another sid, with both known, means the browser session was replaced", () => {
+    expect(sessionReplacedDecision({ tid: 1, sid: SID_B }, SID_A)).toBe(true);
+    expect(sessionReplacedDecision({ tid: 1, sid: SID_A }, SID_A)).toBe(false);
+    expect(sessionReplacedDecision(null, SID_A)).toBe(false); // signed out of Amashuri
+    expect(sessionReplacedDecision({ tid: 1, sid: SID_B }, null)).toBe(false); // an old session without sid
+  });
+
+  it("signs in again by itself when an administrator started 'Sign in as this user'", () => {
+    signedIn(SID_A);
+    const spy = cookie(`nga_school=1.${SID_B}`);
+    expect(followAmashuriSession("401 SESSION_ENDED")).toBe(true);
+    expect(sso.beginSsoLogin).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem("tm_auth_token")).toBeNull();
+    expect(document.getElementById("tm-school-switch-overlay")?.textContent).toContain("Signing you in");
+    expect(resignInUnderway()).toBe(true);
+    // A second refused request while leaving does not start a second sign-in.
+    expect(followAmashuriSession("401")).toBe(true);
+    expect(sso.beginSsoLogin).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("uses the MIS token's sid for a session whose own token has none", () => {
+    signedIn(undefined, SID_A);
+    const spy = cookie(`nga_school=1.${SID_B}`);
+    expect(followAmashuriSession("401")).toBe(true);
+    expect(sso.beginSsoLogin).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+
+  it("leaves a real sign-out alone: no cookie, the same session, or no known sid", () => {
+    signedIn(SID_A);
+    let spy = cookie("other=1");
+    expect(followAmashuriSession("401")).toBe(false);
+    spy.mockRestore();
+    spy = cookie(`nga_school=1.${SID_A}`);
+    expect(followAmashuriSession("401")).toBe(false);
+    spy.mockRestore();
+    localStorage.clear();
+    signedIn(undefined);
+    spy = cookie(`nga_school=1.${SID_B}`);
+    expect(followAmashuriSession("401")).toBe(false);
+    spy.mockRestore();
+    expect(sso.beginSsoLogin).not.toHaveBeenCalled();
+    expect(localStorage.getItem("tm_auth_token")).not.toBeNull();
+    expect(resignInUnderway()).toBe(false);
+  });
+
+  it("never runs on the sign-in pages, and stops after 3 tries in 2 minutes", () => {
+    signedIn(SID_A);
+    const spy = cookie(`nga_school=1.${SID_B}`);
+    window.history.replaceState({}, "", "/sso/callback");
+    expect(followAmashuriSession("401")).toBe(false);
+    window.history.replaceState({}, "", "/dashboard");
+    for (let i = 0; i < MAX_SWITCH_ATTEMPTS; i++) {
+      resetSchoolGuardForTests();
+      signedIn(SID_A);
+      expect(followAmashuriSession("401")).toBe(true);
+    }
+    expect(sso.beginSsoLogin).toHaveBeenCalledTimes(MAX_SWITCH_ATTEMPTS);
+    resetSchoolGuardForTests();
+    signedIn(SID_A);
+    expect(followAmashuriSession("401")).toBe(true); // handled: the normal sign-in page
+    expect(sso.beginSsoLogin).toHaveBeenCalledTimes(MAX_SWITCH_ATTEMPTS);
+    expect(localStorage.getItem("tm_auth_token")).toBeNull();
+    spy.mockRestore();
   });
 });
 
