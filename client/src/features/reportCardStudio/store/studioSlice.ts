@@ -184,6 +184,11 @@ const studioSlice = createSlice({
       const terms = p.data.terms;
       if (state.view.card !== "year" && !terms.includes(Number(state.view.card.slice(1)))) state.view.card = "year";
     },
+    /** A subject's weight in the preview class (the canvas weight editor: tried, saved or put back). */
+    sampleSubjectWeight(state, a: PayloadAction<{ code: string; weight: number | null }>) {
+      const sub = state.sample.data?.subjects.find((x) => x.code === a.payload.code);
+      if (sub) sub.weight = a.payload.weight ?? undefined;
+    },
     sampleFailed(state, a: PayloadAction<{ error: string; keepPrevious: boolean }>) {
       state.sample.status = a.payload.keepPrevious && state.sample.data ? "ready" : "error";
       state.sample.error = a.payload.error;

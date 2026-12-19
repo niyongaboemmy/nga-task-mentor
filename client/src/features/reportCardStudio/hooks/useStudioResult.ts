@@ -1,8 +1,20 @@
 import { useMemo } from "react";
 import { compute, suggestions, validate } from "../../../vendor/report-card-engine";
-import type { ResultSet, Suggestion, ValidationIssue } from "../../../vendor/report-card-engine";
+import type { CohortData, ResultSet, Suggestion, TemplateDefinition, ValidationIssue } from "../../../vendor/report-card-engine";
 import { useStudio } from "../store/hooks";
 import { cardKeyToView } from "../store/selectors";
+
+/**
+ * A school that gave a subject its own weight gets a weighted overall average
+ * on a card that takes the plain mean, exactly as the server does when it
+ * builds the real cards. Module weights (sum_scaled) are a different thing
+ * and are left alone.
+ */
+export function withSubjectWeights(def: TemplateDefinition, data: CohortData): TemplateDefinition {
+  if (def.calculation?.overall?.weighting !== "equal" || def.calculation.term_total?.op === "sum_scaled") return def;
+  if (!data.subjects.some((x) => x.weight != null && Number(x.weight) !== 1)) return def;
+  return { ...def, calculation: { ...def.calculation, overall: { ...def.calculation.overall, weighting: "by_weight" } } };
+}
 
 export interface StudioResult {
   result: ResultSet | null;
@@ -34,7 +46,7 @@ export function useStudioResult(): StudioResult {
   const computed = useMemo((): { result: ResultSet | null; error: string | null } => {
     if (!draft || !data) return { result: null, error: null };
     try {
-      return { result: compute(draft, data, cardKeyToView(card)), error: null };
+      return { result: compute(withSubjectWeights(draft, data), data, cardKeyToView(card)), error: null };
     } catch (e) {
       return { result: null, error: e instanceof Error ? e.message : String(e) };
     }

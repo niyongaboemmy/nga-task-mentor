@@ -19,6 +19,7 @@ import { registerInspectorPanel } from "../shell/inspectorRegistry";
 import { registerCanvasClickHandler } from "../shell/canvasRegistry";
 import { registerCommands } from "../commands/registry";
 import { doubleClickHandler } from "../canvas/doubleClick";
+import { subjectWeightClickHandler } from "../canvas/subjectWeightUi";
 import BlockSettingsPanel from "../inspector/BlockSettingsPanel";
 import ColumnPanel, { columnHeader } from "../inspector/ColumnPanel";
 import SuggestionsPanel from "../inspector/SuggestionsPanel";
@@ -67,6 +68,7 @@ export function registerGuidedEditing(): () => void {
     }),
     registerInspectorPanel({ id: "core.column", when: "column", order: 10, header: columnHeader, Component: ColumnPanel }),
     registerCanvasClickHandler(doubleClickHandler),
+    registerCanvasClickHandler(subjectWeightClickHandler),
     registerCommands("phase6.guide", guideCommands, 15),
   ];
   undo = () => {

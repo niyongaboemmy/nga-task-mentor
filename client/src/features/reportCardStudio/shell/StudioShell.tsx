@@ -33,6 +33,7 @@ import { FullScreenPreview } from "../preview";
 import { PublishDialog, registerPublishFeatures } from "../publish";
 import { ManagerOverlays } from "../manager";
 import { StudioGuideHost } from "../guide";
+import SubjectWeightHost from "../canvas/SubjectWeightHost";
 import ConflictDialog, { type ConflictChoice } from "../ui/ConflictDialog";
 import KeyboardMapDialog from "../ui/KeyboardMapDialog";
 import ExplainBubble from "../ui/ExplainBubble";
@@ -353,6 +354,7 @@ export default function StudioShell() {
           </span>
           <ManagerOverlays />
           <StudioGuideHost />
+          <SubjectWeightHost />
           <AssetEditor />
           <StudioToaster />
         </div>

@@ -62,6 +62,7 @@ export const GUIDE_STRINGS = {
     weightOf: (label: string, code: string) => `Weight of ${label} (${code})`,
     parts: "Parts",
     partsNote: "Each part reads one or more kinds of stored marks.",
+    subjectWeightHint: (scaled: boolean) => (scaled ? "To change one module's weight, click its weight on the card." : "To change how much one subject counts in the average, click its name on the card."),
     partLabel: (code: string) => `Name of part ${code}`,
     reads: (code: string) => `Marks that ${code} reads`,
     addPart: "Add a part",

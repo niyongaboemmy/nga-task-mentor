@@ -217,6 +217,7 @@ function TermMethod({ draft, issues, readOnly }: { draft: TemplateDefinition; is
       <GroupTitle term={scaled ? "module_weight" : "weighted_parts"} aside={scaled ? null : <Pill tone={total === 100 ? "ok" : "bad"}>{S.total(total)}</Pill>}>
         {S.term}
       </GroupTitle>
+      {readOnly ? null : <p className="rcs-hint">{S.subjectWeightHint(scaled)}</p>}
       <Seg
         small
         label={S.term}

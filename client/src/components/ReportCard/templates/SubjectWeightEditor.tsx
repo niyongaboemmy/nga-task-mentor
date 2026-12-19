@@ -160,13 +160,20 @@ export function WeightPopover({
       setPos({ top: Math.max(MARGIN, below ? a.bottom + 6 : a.top - h - 6), left });
     };
     place();
-    const raf = requestAnimationFrame(place);
-    window.addEventListener("scroll", place, true);
-    window.addEventListener("resize", place);
+    let raf = requestAnimationFrame(place);
+    // An anchor that is itself moved by a scroll listener (the Studio's marker) may move
+    // after this one has run: place now, and once more on the next frame.
+    const follow = () => {
+      place();
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(place);
+    };
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener("scroll", place, true);
-      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", follow, true);
+      window.removeEventListener("resize", follow);
     };
   }, [anchor, problem, preview]);
 
@@ -190,10 +197,12 @@ export function WeightPopover({
       if (box.current?.contains(e.target as Node)) return;
       onCancel();
     };
-    document.addEventListener("keydown", onKey);
+    // Escape belongs to the editor alone: caught on the way down, so the page behind
+    // (the Studio's own Escape, a dialog under the card) doesn't also act on it.
+    document.addEventListener("keydown", onKey, true);
     document.addEventListener("mousedown", onDown);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("mousedown", onDown);
     };
   }, [onCancel]);
