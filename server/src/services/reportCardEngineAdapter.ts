@@ -144,7 +144,8 @@ export function schemeToDefinition(
       // Legacy: a module without a category is judged as specific.
       default_threshold: th.specific ?? scheme.pass_mark,
     },
-    overall: { weighting: tvet ? "by_max" : "equal" },
+    // Normal: the plain mean, unless the school gave some subjects their own weight.
+    overall: { weighting: tvet ? "by_max" : hasSubjectWeights(scheme) ? "by_weight" : "equal" },
     // Legacy documents always carry positions; the layout decides whether they print.
     rank: { enabled: true, per_subject: true },
     decision: tvet
@@ -167,6 +168,16 @@ export function schemeToDefinition(
   return def;
 }
 
+/** Normal builder: has the school given any subject its own weight in the overall average? */
+export const hasSubjectWeights = (scheme: ReportCardScheme): boolean => Object.keys(scheme.subject_weights ?? {}).length > 0;
+
+/** Normal builder: a subject's weight in the overall average (null when the school uses the plain mean). */
+export const subjectWeightOf = (scheme: ReportCardScheme, subjectId: number): number | null => {
+  if (!hasSubjectWeights(scheme)) return null;
+  const w = Number(scheme.subject_weights[String(subjectId)]);
+  return Number.isFinite(w) && w > 0 ? w : 1;
+};
+
 // ─── cohort -> engine data ───────────────────────────────────────────────────
 
 export interface EngineCohortMember {
@@ -176,6 +187,8 @@ export interface EngineCohortMember {
   grades: SubjectGrade[];
   /** TVET final-term cards: the earlier terms of the year (snapshot grades when frozen). */
   earlier: Array<{ term: string; grades: SubjectGrade[]; behaviour: number | null; comment?: string | null }>;
+  /** false = left out of class averages and positions (complete marks only, marks missing). Default true. */
+  counted?: boolean;
 }
 
 export interface EngineAdapterContext {
@@ -257,7 +270,14 @@ export function runCohort(ctx: EngineAdapterContext, def: TemplateDefinition, me
       if (t != null && t < current) addTerm(t, e.grades, e.behaviour);
     }
     addTerm(current, m.grades, m.behaviour);
-    return { id: m.cardId, enrolled: enrolled.sort((a, b) => a - b), marks, behaviour, decision: ctx.decisions?.get(m.cardId) ?? null };
+    return {
+      id: m.cardId,
+      enrolled: enrolled.sort((a, b) => a - b),
+      marks,
+      behaviour,
+      decision: ctx.decisions?.get(m.cardId) ?? null,
+      ...(m.counted === false ? { unranked: true } : {}),
+    };
   });
   // Ascending subject id: the order the legacy average adds subject totals in
   // (reportCardDocument averageOf), so a mean at an exact .005 rounds the same way.
@@ -265,7 +285,7 @@ export function runCohort(ctx: EngineAdapterContext, def: TemplateDefinition, me
     code: String(sid),
     name: `Subject #${sid}`,
     group: ctx.categoryOf(sid) ?? "specific",
-    weight: tvet ? ctx.weightOf(sid) : null,
+    weight: tvet ? ctx.weightOf(sid) : subjectWeightOf(ctx.scheme, sid),
   }));
   const data: CohortData = { terms: [...terms].sort((a, b) => a - b), subjects, students };
   const R = compute(def, data, final ? { kind: "annual" } : { kind: "termly", term: current });

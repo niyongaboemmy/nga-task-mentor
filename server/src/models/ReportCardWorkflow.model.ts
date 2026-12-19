@@ -155,3 +155,92 @@ export class ReportCycleSubjectSignoff extends Model {
   @Column({ type: DataType.STRING(500), allowNull: true, field: "returned_reason" })
   public returned_reason!: string | null;
 }
+
+/**
+ * Report card controls (migration 20261218100000-report-card-controls):
+ *  - ReportCardScopeSetting   a grade's or a class's own release settings for a term (null = inherit)
+ *  - ReportCardControlEvent   the audit trail of every release switch and hold
+ */
+export type ReleaseScope = "grade" | "class_group";
+
+@Table({ tableName: "report_card_scope_settings", timestamps: true, underscored: true, modelName: "ReportCardScopeSetting" })
+export class ReportCardScopeSetting extends Model {
+  @Column({ type: DataType.INTEGER, autoIncrement: true, primaryKey: true })
+  public id!: number;
+
+  @Column({ type: DataType.ENUM("grade", "class_group"), allowNull: false })
+  public scope!: ReleaseScope;
+
+  @Column({ type: DataType.INTEGER, allowNull: false, field: "scope_id" })
+  public scope_id!: number;
+
+  @Column({ type: DataType.STRING(50), allowNull: false })
+  public term!: string;
+
+  @Column({ type: DataType.STRING(20), allowNull: false, field: "academic_year" })
+  public academic_year!: string;
+
+  @Column({ type: DataType.BOOLEAN, allowNull: true, field: "complete_marks_only" })
+  public complete_marks_only!: boolean | null;
+
+  @Column({ type: DataType.BOOLEAN, allowNull: true, field: "audience_student" })
+  public audience_student!: boolean | null;
+
+  @Column({ type: DataType.BOOLEAN, allowNull: true, field: "audience_parent" })
+  public audience_parent!: boolean | null;
+
+  @Column({ type: DataType.BOOLEAN, allowNull: true, field: "audience_teacher" })
+  public audience_teacher!: boolean | null;
+
+  @Column({ type: DataType.BOOLEAN, allowNull: true, field: "student_download" })
+  public student_download!: boolean | null;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "updated_by" })
+  public updated_by!: number | null;
+}
+
+@Table({ tableName: "report_card_control_events", timestamps: true, underscored: true, modelName: "ReportCardControlEvent" })
+export class ReportCardControlEvent extends Model {
+  @Column({ type: DataType.INTEGER, autoIncrement: true, primaryKey: true })
+  public id!: number;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "report_card_id" })
+  public report_card_id!: number | null;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "student_id" })
+  public student_id!: number | null;
+
+  /** school | grade | class_group | card */
+  @Column({ type: DataType.STRING(16), allowNull: false })
+  public scope!: string;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "scope_id" })
+  public scope_id!: number | null;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "class_group_id" })
+  public class_group_id!: number | null;
+
+  @Column({ type: DataType.STRING(50), allowNull: true })
+  public term!: string | null;
+
+  @Column({ type: DataType.STRING(20), allowNull: true, field: "academic_year" })
+  public academic_year!: string | null;
+
+  @Column({ type: DataType.STRING(40), allowNull: false })
+  public field!: string;
+
+  @Column({ type: DataType.STRING(60), allowNull: true, field: "old_value" })
+  public old_value!: string | null;
+
+  @Column({ type: DataType.STRING(60), allowNull: true, field: "new_value" })
+  public new_value!: string | null;
+
+  @Column({ type: DataType.STRING(500), allowNull: true })
+  public reason!: string | null;
+
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "actor_id" })
+  public actor_id!: number | null;
+
+  @Column({ type: DataType.STRING(160), allowNull: true, field: "actor_name" })
+  public actor_name!: string | null;
+}

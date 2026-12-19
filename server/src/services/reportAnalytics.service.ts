@@ -26,6 +26,8 @@ export interface AnalyticsRow {
   /** Mean of the subject totals; null with no marks. */
   average: number | null;
   attendance: { present: number; absent: number; late: number; excused: number; sick: number };
+  /** false = not ranked: the class counts complete cards only and this one has marks missing. */
+  counted?: boolean;
 }
 
 export interface AnalyticsOptions {
@@ -109,7 +111,7 @@ export function classPositions(rows: AnalyticsRow[]): Map<number, { position: nu
   const out = new Map<number, { position: number; of: number }>();
   const byClass = new Map<string, AnalyticsRow[]>();
   for (const r of rows) {
-    if (r.average == null) continue;
+    if (r.average == null || r.counted === false) continue;
     const k = String(r.class_group_id ?? "none");
     byClass.set(k, [...(byClass.get(k) ?? []), r]);
   }

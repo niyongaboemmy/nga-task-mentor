@@ -9,9 +9,19 @@ import { X, Download, Printer, Loader2, AlertCircle, RefreshCw, ZoomIn, ZoomOut,
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "react-toastify";
 import Tooltip from "../ui/Tooltip";
+import AccessNotice, { accessNoticeText } from "./controls/AccessNotice";
 import {
   ReportCardApiService,
   scoreToLetterGrade,
+  canDownloadCard,
+  isNotRanked,
+  isReportCardAccessCode,
+  readReportCardError,
+  savePdfBlob,
+  NOT_RANKED_TEXT,
+  type ReportCardAccess,
+  type ReportCardAccessCode,
+  type ReportCardAudience,
   type ReportCardData,
   type ReportCardPreviewMeta,
   type PreviewSubject,
@@ -53,6 +63,11 @@ export interface ReportCardPreviewProps {
    * mark is recorded (GET /report-cards/preview). Watermarked, no QR, no PDF.
    */
   mode?: "official" | "provisional";
+  /**
+   * Who is reading, when the opener knows (a student's own dashboard, a staff
+   * page). Only used for the wording of a refusal; the server's answer wins.
+   */
+  audience?: ReportCardAudience;
 }
 
 // ─── Small helpers ────────────────────────────────────────────────────────────
@@ -967,6 +982,7 @@ export default function ReportCardPreview({
   onClose,
   verificationBaseUrl = window.location.origin,
   mode = "official",
+  audience: viewer,
 }: ReportCardPreviewProps) {
   const provisional = mode === "provisional";
   const inRouter = useInRouterContext();
@@ -974,6 +990,10 @@ export default function ReportCardPreview({
   const [previewMeta, setPreviewMeta] = useState<ReportCardPreviewMeta | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState<string | null>(null);
+  // The card is closed to this reader (not published, not released, on hold).
+  const [refusal, setRefusal] = useState<ReportCardAccessCode | null>(null);
+  // A download / print refusal learnt from a failed PDF call.
+  const [learnt, setLearnt]   = useState<ReportCardAccess | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [printMode, setPrintMode]     = useState(false);
   const [zoom, setZoom]               = useState(() => calcAutoZoom());
@@ -987,6 +1007,7 @@ export default function ReportCardPreview({
   const fetchData = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setRefusal(null);
     try {
       if (provisional) {
         const res = await ReportCardApiService.getReportCardPreview(studentId, { term, academic_year: academicYear });
@@ -1008,40 +1029,64 @@ export default function ReportCardPreview({
       } else {
         setError("Report card not found for the selected term.");
       }
-    } catch {
-      setError(provisional ? "Failed to build the provisional report card. Please try again." : "Failed to load report card. Please try again.");
+    } catch (e) {
+      const err = provisional ? null : await readReportCardError(e);
+      const closed = isReportCardAccessCode(err?.code) && (err.code === "NOT_PUBLISHED" || err.code === "AUDIENCE_OFF" || err.code === "VIEW_HELD");
+      if (err && closed) {
+        setData(null);
+        setRefusal(err.code as ReportCardAccessCode);
+      } else if (err?.status === 404 && (viewer === "student" || viewer === "parent")) {
+        // No card for the term: to a student or parent, the same as "not published yet".
+        setData(null);
+        setRefusal("NOT_PUBLISHED");
+      } else {
+        setError(provisional ? "Failed to build the provisional report card. Please try again." : "Failed to load report card. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
-  }, [studentId, term, academicYear, provisional]);
+  }, [studentId, term, academicYear, provisional, viewer]);
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
 
+  // What the reader may do: the server's answer, or what a refused PDF call taught us.
+  const access: ReportCardAccess | null = provisional ? null : learnt ?? data?.access ?? null;
+  const audience: ReportCardAudience | undefined = access?.audience ?? viewer;
+  const outputBlocked = !canDownloadCard(access);
+  const blockedCode: ReportCardAccessCode = access?.download_code ?? "DOWNLOAD_OFF";
+  const blockedReason = outputBlocked ? accessNoticeText(blockedCode, audience) : "";
+  const notRanked = !provisional && isNotRanked(data?.document);
+
   const handleDownloadPdf = async () => {
-    if (!data) return;
+    if (!data || outputBlocked) return;
     setDownloading(true);
     try {
       const blob = await ReportCardApiService.generatePdf(data.report_card.id);
-      const url = URL.createObjectURL(blob);
-      const a   = document.createElement("a");
-      a.href     = url;
       const issued = data.report_card.status === "approved" || data.report_card.status === "published";
-      a.download = `ReportCard-${studentName.replace(/\s+/g, "_")}-${data.report_card.term}-${data.report_card.academic_year}${issued ? `-v${data.report_card.version ?? 1}` : "-PROVISIONAL"}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      await savePdfBlob(
+        blob,
+        `ReportCard-${studentName.replace(/\s+/g, "_")}-${data.report_card.term}-${data.report_card.academic_year}${issued ? `-v${data.report_card.version ?? 1}` : "-PROVISIONAL"}.pdf`,
+      );
       toast.success("Report card PDF downloaded.");
-    } catch {
-      toast.error("PDF download failed. Please try again.");
+    } catch (e) {
+      // A refusal arrives as a blob: say what the server said and save nothing.
+      const err = await readReportCardError(e);
+      toast.error(err.message ?? "PDF download failed. Please try again.");
+      if (isReportCardAccessCode(err.code)) {
+        setLearnt({ audience: audience ?? "student", can_download: false, download_code: err.code, download_message: err.message });
+      }
     } finally {
       setDownloading(false);
     }
   };
 
   const handleBrowserPrint = () => {
+    if (outputBlocked) {
+      toast.error(blockedReason);
+      return;
+    }
     setPrintMode(true);
     requestAnimationFrame(() => {
       window.print();
@@ -1132,30 +1177,41 @@ export default function ReportCardPreview({
 
             {/* Right: actions */}
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={handleBrowserPrint}
-                disabled={!data}
-                data-track="tm.report_card.print"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-xs font-medium transition-colors disabled:opacity-40"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Print</span>
-              </button>
+              {/* aria-disabled, not disabled: the button stays focusable so the reason can be read. */}
+              <Tooltip label={blockedReason} disabled={!outputBlocked} side="bottom">
+                <button
+                  type="button"
+                  onClick={handleBrowserPrint}
+                  disabled={!data}
+                  aria-disabled={outputBlocked || !data}
+                  data-track="tm.report_card.print"
+                  data-testid="preview-print"
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-slate-700 hover:bg-slate-600 text-white text-xs font-medium transition-colors disabled:opacity-40 ${outputBlocked ? "opacity-40 cursor-not-allowed hover:bg-slate-700" : ""}`}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Print</span>
+                </button>
+              </Tooltip>
 
               {!provisional && (
-              <button
-                onClick={handleDownloadPdf}
-                disabled={!data || downloading}
-                data-track="tm.report_card.download_pdf"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors disabled:opacity-40"
-              >
-                {downloading ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Download className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden sm:inline">{downloading ? "Generating…" : "Download PDF"}</span>
-              </button>
+              <Tooltip label={blockedReason} disabled={!outputBlocked} side="bottom">
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={!data || downloading}
+                  aria-disabled={outputBlocked || !data || downloading}
+                  data-track="tm.report_card.download_pdf"
+                  data-testid="preview-download"
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white transition-colors disabled:opacity-40 ${outputBlocked ? "opacity-40 cursor-not-allowed hover:bg-blue-600" : ""}`}
+                >
+                  {downloading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">{downloading ? "Generating…" : "Download PDF"}</span>
+                </button>
+              </Tooltip>
               )}
 
               <Tooltip label="Close preview">
@@ -1171,6 +1227,22 @@ export default function ReportCardPreview({
           </div>
         )}
 
+        {/* ── What the reader should know about this card (never printed) ── */}
+        {!printMode && data && !loading && (outputBlocked || notRanked) && (
+          <div
+            data-toolbar="true"
+            className="flex flex-wrap items-center gap-x-5 gap-y-1 px-3 sm:px-5 py-2 flex-shrink-0"
+            style={{ background: "#0f172a", borderBottom: "1px solid #1e293b" }}
+          >
+            {outputBlocked && <AccessNotice variant="bar" code={blockedCode} audience={audience} />}
+            {notRanked && (
+              <p role="note" className="text-xs text-amber-200" data-testid="not-ranked">
+                {NOT_RANKED_TEXT}
+              </p>
+            )}
+          </div>
+        )}
+
         {/* ── Scrollable content area ── */}
         <div
           data-scroll-area="true"
@@ -1179,13 +1251,27 @@ export default function ReportCardPreview({
         >
           {loading && <ReportCardSkeleton />}
 
+          {refusal && !loading && (
+            <div className="my-16 w-full max-w-md self-start">
+              <AccessNotice code={refusal} audience={audience}>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex min-h-[40px] items-center rounded-full bg-blue-600 px-5 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  Close
+                </button>
+              </AccessNotice>
+            </div>
+          )}
+
           {error && !loading && (
             <div className="flex flex-col items-center justify-center gap-4 text-white/70 my-20">
               <AlertCircle className="w-10 h-10 text-orange-400" />
               <p className="text-sm text-orange-300 text-center">{error}</p>
               <button
                 onClick={fetchData}
-                className="flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors"
+                className="flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors"
               >
                 <RefreshCw className="w-4 h-4" />
                 Retry
@@ -1236,8 +1322,8 @@ export default function ReportCardPreview({
           @media print {
             /* Hide all UI chrome */
             body > * { display: none !important; }
-            /* Show only the modal overlay */
-            body > div[data-report-card-overlay] { display: flex !important; }
+            /* Show only the modal overlay (nothing at all when printing is closed to this reader) */
+            ${outputBlocked ? "" : "body > div[data-report-card-overlay] { display: flex !important; }"}
 
             /* Within the overlay, hide the toolbar */
             [data-toolbar] { display: none !important; }

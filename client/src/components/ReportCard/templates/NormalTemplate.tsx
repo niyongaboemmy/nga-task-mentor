@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { DocumentSubject, UnmappedMark } from "../../../services/reportCardApi";
-import type { TemplateProps } from "./types";
+import { SampleWeightsContext, type TemplateProps } from "./types";
 import { statusMeta } from "../../../services/reportCardApi";
 import { cardLogoOf } from "./logo";
 
@@ -89,6 +89,8 @@ function Pill({ children, tone }: { children: React.ReactNode; tone: "navy" | "r
 }
 
 export function NormalTemplate({ doc, verificationUrl, unmapped, onOpen }: TemplateProps) {
+  // The sample card's weight editor (templates page); null on every real card.
+  const weightSlot = useContext(SampleWeightsContext);
   const issued = doc.card.status === "approved" || doc.card.status === "published";
   const school = doc.school;
   const logo = cardLogoOf(school, { height: 74, width: 306, maxHeight: 170, maxWidth: 330 });
@@ -505,7 +507,14 @@ export function NormalTemplate({ doc, verificationUrl, unmapped, onOpen }: Templ
                               ▸
                             </span>
                             <div style={{ minWidth: 0, lineHeight: 1.35 }}>
-                              <div style={{ fontWeight: 500 }}>{s.name}</div>
+                              <div style={{ fontWeight: 500 }}>
+                                {s.name}
+                                {weightSlot && (
+                                  <span className="rc-no-print" style={{ marginLeft: 6 }}>
+                                    {weightSlot.cell(s)}
+                                  </span>
+                                )}
+                              </div>
                               {showT && s.teacher && <div style={{ fontSize: 9, color: C.muted, marginTop: 1 }}>{s.teacher}</div>}
                               {(s.missing_marks > 0 && !issued) || nUnmapped > 0 || (guide && none && s.mapped === false) ? (
                                 <div className="rc-no-print" style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 3 }}>

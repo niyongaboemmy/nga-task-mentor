@@ -20,6 +20,33 @@ vi.mock("../services/reportCardWorkflowApi", async (importOriginal) => {
   };
 });
 
+// The release and access sections have their own file (ReportCardReleaseSettings.test.tsx); here they load empty.
+vi.mock("../services/reportCardControlsApi", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../services/reportCardControlsApi")>();
+  const flags = { complete_marks_only: false, audience_student: true, audience_parent: true, audience_teacher: true, student_download: true };
+  return {
+    ...orig,
+    ReportCardControlsApi: {
+      overview: vi.fn(async () => ({ term: "Term 1", academic_year: "2030-2031", fields: Object.keys(flags), school: flags, grades: [], classes: [], can: flags, can_hold: true })),
+      saveRelease: vi.fn(),
+      classAccess: vi.fn(),
+      setHolds: vi.fn(),
+      events: vi.fn(async () => []),
+    },
+  };
+});
+vi.mock("../hooks/useTermYearSelector", () => ({
+  useTermYearSelector: () => ({
+    years: [{ academic_year_id: 1, name: "2030-2031" }],
+    terms: [{ academic_term_id: 1, name: "Term 1" }],
+    loading: false,
+    academicYear: "2030-2031",
+    term: "Term 1",
+    setAcademicYear: vi.fn(),
+    setTerm: vi.fn(),
+  }),
+}));
+
 vi.mock("../services/courseApi", () => ({
   CourseApiService: { getCourses: vi.fn() },
 }));

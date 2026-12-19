@@ -118,8 +118,11 @@ export interface GradeConfig {
 }
 
 export interface OverallConfig {
-  /** equal: plain mean of subject %; by_max: sum of totals over sum of maxima. */
-  weighting: "equal" | "by_max";
+  /**
+   * equal: plain mean of subject %; by_max: sum of totals over sum of maxima;
+   * by_weight: mean of subject % weighted by each subject's weight (1 when it has none).
+   */
+  weighting: "equal" | "by_max" | "by_weight";
 }
 
 export interface RankConfig {
@@ -322,7 +325,7 @@ export interface CohortSubject {
   /** Subject group key (structure.subject_groups[].key). */
   group: string;
   teacher?: string | null;
-  /** Module weight (sum_scaled). */
+  /** Module weight (sum_scaled), or the subject's weight in the overall average (by_weight). */
   weight?: number | null;
 }
 
@@ -346,6 +349,12 @@ export interface CohortStudent {
   term_comments?: Record<number, string>;
   /** Custom field key -> value. */
   fields?: Record<string, unknown>;
+  /**
+   * Left out of class averages and positions (e.g. marks still missing when
+   * the school counts complete cards only). The learner's own results are
+   * still computed; they get no position.
+   */
+  unranked?: boolean;
 }
 
 export interface CohortData {

@@ -5,6 +5,7 @@ import { ReportCycle, ReportCycleSubjectSignoff } from "../models/ReportCardWork
 import { resolveCurrentAcademicPeriodNames } from "../utils/misUtils";
 import type { DashboardAlert } from "./instructorOverview.service";
 import type { StudentReminder } from "./studentOverview.service";
+import { decideCardAccess, releaseResolver } from "./reportCardRelease";
 import { studioEnabled } from "./reportCardTemplates/flags";
 import { studioBellAlerts } from "./reportCardTemplates/notifications";
 
@@ -24,11 +25,14 @@ export async function studentReportCardReminders(userId: number, misUserId: numb
   try {
     const ids = [userId, ...(misUserId != null ? [misUserId] : [])];
     const since = new Date(Date.now() - FRESH_DAYS * 86_400_000);
-    const cards = await ReportCard.findAll({
+    const found = await ReportCard.findAll({
       where: { student_id: { [Op.in]: ids }, status: "published", published_at: { [Op.gte]: since } },
       order: [["published_at", "DESC"]],
-      limit: 3,
+      limit: 6,
     });
+    // Only cards the student can actually open (the class's audience switch, the student's own hold).
+    const release = await releaseResolver(found);
+    const cards = found.filter((c) => decideCardAccess("view", "student", c, release(c).settings).allowed).slice(0, 3);
     return cards.map((c) => ({
       id: `report-card-${c.id}-v${c.version}`,
       severity: "info" as const,

@@ -58,7 +58,7 @@ export const reportCardReadAccess = async (
 };
 
 /** Legacy "own": the caller is this student (local id or MIS id). */
-async function isOwnStudent(req: Request, studentId: number): Promise<boolean> {
+export async function isOwnStudent(req: Request, studentId: number): Promise<boolean> {
   const user = (req as any).user;
   if (!user) return false;
   if (Number(user.id) === studentId) return true;

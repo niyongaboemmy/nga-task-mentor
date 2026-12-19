@@ -10,6 +10,7 @@ import {
   ReportCardTransition,
   ReportCycle,
   ReportCycleSubjectSignoff,
+  ReportCardScopeSetting,
 } from "../models/ReportCardWorkflow.model";
 import { Quiz } from "../models/Quiz.model";
 import { Assignment } from "../models/Assignment.model";
@@ -28,6 +29,9 @@ import {
 import {
   buildCardDocuments,
   computeCardGrades,
+  normalAverage,
+  tvetCell,
+  tvetTotals,
   resolveSubjectNames,
   resolveSubjectInfo,
   listSubjectInfo,
@@ -41,7 +45,7 @@ import { activeSnapshot, frozenDocument, supersedeSnapshots, verificationBase, w
 import { renderClassReportCardsPdf } from "../services/reportCardDocumentPdf";
 import { loadLetterhead } from "../services/documentLetterhead";
 import { loadSchoolDirectory, type SchoolDirectory } from "../services/schoolDirectory";
-import { getReportCardScheme, setReportCardScheme, getGradingBands } from "../services/tenantSettings";
+import { getReportCardScheme, setReportCardScheme, getGradingBands, schemeEtag } from "../services/tenantSettings";
 import { builderStructure, gradingOf } from "../services/reportCardBuilders";
 import { SCHOOL_PROFILE_FIELDS, getSchoolProfile, saveModuleWeight, saveSchoolDocumentsLogo, saveSchoolProfile } from "../services/schoolProfile";
 import { getCardLogo as readCardLogo, saveCardLogo } from "../services/cardLogo";
@@ -59,6 +63,8 @@ import {
   userPermissions,
 } from "../utils/reportCardAccess";
 import { sendControllerError } from "../utils/controllerErrors";
+import { countsInClass, decideCardAccess, isCardManager, missingMarksOf, recordControlEvents, releaseResolver, scopeValuesOf } from "../services/reportCardRelease";
+import { RELEASE_FIELDS } from "../services/tenantSettings";
 import type {
   CycleSettingsPayload,
   SignoffPayload,
@@ -176,7 +182,7 @@ export interface TransitionResult {
 
 /** Run one workflow action over cards; every card gets its own result. */
 export async function runTransition(req: Request, body: TransitionPayload): Promise<TransitionResult[]> {
-    const { card_ids, action, reason, publish_at, reopen_subject_ids } = body;
+    const { card_ids, action, reason, publish_at, reopen_subject_ids, audience } = body;
     const ids = [...new Set(card_ids)].slice(0, MAX_BULK);
     const cards = await ReportCard.findAll({ where: { id: { [Op.in]: ids } } });
     const byId = new Map(cards.map((c) => [c.id!, c]));
@@ -212,7 +218,38 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
         });
         continue;
       }
+      // Left out of this round on purpose: say why, and leave the card where it is.
+      if (card.approval_hold && (action === "review" || action === "approve" || action === "publish")) {
+        results.push({
+          report_card_id: id,
+          student_id: card.student_id,
+          ok: false,
+          status: card.status,
+          code: "LEFT_OUT",
+          message: card.approval_hold_reason ? `Left out: ${card.approval_hold_reason}` : "This student is left out of this round. Include them again first.",
+        });
+        continue;
+      }
       let readiness: ReadinessFacts | null = null;
+      // Marks can change between review and approval (a reviewed card is not locked the way an approved one is).
+      if (action === "approve") {
+        const g = await computeCardGrades(card, gradingOf(scheme));
+        gradesOf.set(card.id!, g);
+        const missing = missingMarksOf(g);
+        if (missing > 0) {
+          const message = `${missing} mark${missing === 1 ? " is" : "s are"} missing since the review. Return the card to draft, record ${missing === 1 ? "it" : "them"} (or mark absent / exempt), then review again.`;
+          results.push({
+            report_card_id: id,
+            student_id: card.student_id,
+            ok: false,
+            status: card.status,
+            code: "NOT_READY",
+            message,
+            blockers: [{ code: "MISSING_MARKS", message }],
+          });
+          continue;
+        }
+      }
       if (action === "review") {
         const g = await computeCardGrades(card, gradingOf(scheme));
         gradesOf.set(card.id!, g);
@@ -220,7 +257,8 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
         const cycle = cg != null ? await ReportCycle.findOne({ where: { class_group_id: cg, term: card.term, academic_year: card.academic_year } }) : null;
         const signoffs = cycle ? await ReportCycleSubjectSignoff.findAll({ where: { cycle_id: cycle.id, status: "submitted" } }) : [];
         const names = await resolveSubjectNames(req, [...g.mappedSubjects]);
-        readiness = readinessOf(card, g, new Set(signoffs.map((s) => s.subject_id)), [], names, scheme.attributes.length);
+        const classSubjects = cg != null ? (directory?.class_group_subjects.get(cg) ?? []) : [];
+        readiness = readinessOf(card, g, new Set(signoffs.map((s) => s.subject_id)), classSubjects, names, scheme.attributes.length);
       }
       const check = checkTransition(action, card.status, {
         reason,
@@ -254,7 +292,7 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
         if (cg === "null") continue;
         cohort.push(...(await ReportCard.findAll({ where: { class_group_id: Number(cg), term, academic_year: year } })));
       }
-      docs = await buildCardDocuments(req, candidates, { directory, cohort });
+      docs = await buildCardDocuments(req, candidates, { directory, cohort, computed: gradesOf });
     }
 
     for (const card of candidates) {
@@ -317,7 +355,49 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
       }
     }
 
+    // Publishing can say who sees the cards: saved on each class of the cards that went through.
+    if (action === "publish" && audience && results.some((r) => r.ok)) {
+      const okIds = new Set(results.filter((r) => r.ok).map((r) => r.report_card_id));
+      await applyPublishAudience(req, candidates.filter((c) => okIds.has(c.id!)), audience);
+    }
+
     return results;
+}
+
+/** The audience chosen in the publish dialog, written as each class's own release settings. */
+async function applyPublishAudience(req: Request, cards: ReportCard[], audience: NonNullable<TransitionPayload["audience"]>) {
+  const patch: Record<string, boolean> = {};
+  if (typeof audience.student === "boolean") patch.audience_student = audience.student;
+  if (typeof audience.parent === "boolean") patch.audience_parent = audience.parent;
+  if (typeof audience.teacher === "boolean") patch.audience_teacher = audience.teacher;
+  if (!Object.keys(patch).length) return;
+  const classes = new Map<string, { class_group_id: number; term: string; academic_year: string }>();
+  for (const c of cards) {
+    if (c.class_group_id == null) continue;
+    classes.set(`${c.class_group_id}|${c.term}|${c.academic_year}`, { class_group_id: c.class_group_id, term: c.term, academic_year: c.academic_year });
+  }
+  for (const k of classes.values()) {
+    const [row] = await ReportCardScopeSetting.findOrCreate({
+      where: { scope: "class_group", scope_id: k.class_group_id, term: k.term, academic_year: k.academic_year },
+      defaults: { scope: "class_group", scope_id: k.class_group_id, term: k.term, academic_year: k.academic_year } as any,
+    });
+    const before = scopeValuesOf(row);
+    await row.update({ ...patch, updated_by: (req as any).user?.id ?? null });
+    await recordControlEvents(
+      req,
+      Object.entries(patch).map(([field, value]) => ({
+        scope: "class_group" as const,
+        scope_id: k.class_group_id,
+        class_group_id: k.class_group_id,
+        term: k.term,
+        academic_year: k.academic_year,
+        field,
+        old_value: (before as any)[field],
+        new_value: value,
+        reason: "Chosen when publishing",
+      })),
+    );
+  }
 }
 
 export const transitionCards = async (req: Request, res: Response) => {
@@ -478,6 +558,7 @@ export const getCardDiff = async (req: Request, res: Response) => {
 export const getScheme = async (_req: Request, res: Response) => {
   try {
     const [scheme, bands] = await Promise.all([getReportCardScheme(), getGradingBands()]);
+    res.set("ETag", schemeEtag(scheme));
     res.status(200).json({ success: true, data: { scheme, bands } });
   } catch (error) {
     sendControllerError(res, error, "getScheme");
@@ -486,9 +567,12 @@ export const getScheme = async (_req: Request, res: Response) => {
 
 export const putScheme = async (req: Request, res: Response) => {
   try {
-    const scheme = await setReportCardScheme(req.body?.scheme ?? req.body, (req as any).user?.id ?? null);
+    const ifMatch = typeof req.headers["if-match"] === "string" ? (req.headers["if-match"] as string) : null;
+    const scheme = await setReportCardScheme(req.body?.scheme ?? req.body, (req as any).user?.id ?? null, { ifMatch });
+    res.set("ETag", schemeEtag(scheme));
     res.status(200).json({ success: true, data: { scheme } });
   } catch (error: any) {
+    if (error?.status === 412) return res.status(412).json({ success: false, code: error.code, message: error.message });
     if (error instanceof Error && !(error as any).name?.startsWith?.("Sequelize")) {
       return res.status(400).json({ success: false, message: error.message });
     }
@@ -672,6 +756,11 @@ const callerActions = (req: Request) => ({
   publish: legacyCan(req, "REPORT_CARDS_PUBLISH") || accessV2Enforced(),
   edit_settings: legacyCan(req, "REPORT_CARDS_APPROVE|REPORT_CARDS_REVIEW") || accessV2Enforced(),
   comment: legacyCan(req, "REPORT_CARDS_COMMENT|REPORT_CARDS_EDIT") || accessV2Enforced(),
+  /** Release settings, audiences and the view / download / print holds. */
+  manage_release: legacyCan(req, "REPORT_CARDS_PUBLISH") || accessV2Enforced(),
+  /** Leave a student out of a round (and include them again). */
+  leave_out: legacyCan(req, "REPORT_CARDS_REVIEW|REPORT_CARDS_APPROVE|REPORT_CARDS_PUBLISH") || accessV2Enforced(),
+  export_pdf: legacyCan(req, "REPORT_CARDS_EXPORT_PDF") || accessV2Enforced(),
 });
 const accessV2Enforced = () => (process.env.ACCESS_V2_MODE ?? "off").toLowerCase() === "enforce";
 
@@ -700,6 +789,7 @@ export const getWorkbench = async (req: Request, res: Response) => {
     const studentIds = roster.filter((id) => visible.has(id));
     const scheme = await getReportCardScheme();
     const cycle = await findOrCreateCycle(classGroupId, term, year, group?.name ?? null);
+    const gradeId = group?.grade_id ?? null;
 
     // Cards for every visible roster student (create draft shells), stamped with the class.
     const existing = await ReportCard.findAll({ where: { student_id: { [Op.in]: studentIds.length ? studentIds : [-1] }, term, academic_year: year } });
@@ -720,12 +810,13 @@ export const getWorkbench = async (req: Request, res: Response) => {
             attendance_late: 0,
             class_group_id: classGroupId,
             class_name: group?.name ?? null,
+            grade_id: gradeId,
           } as any,
         });
         byStudent.set(sid, card);
       }
-      if (card.class_group_id !== classGroupId || (group?.name && card.class_name !== group.name)) {
-        await card.update({ class_group_id: classGroupId, class_name: group?.name ?? card.class_name });
+      if (card.class_group_id !== classGroupId || (group?.name && card.class_name !== group.name) || (gradeId != null && card.grade_id !== gradeId)) {
+        await card.update({ class_group_id: classGroupId, class_name: group?.name ?? card.class_name, grade_id: gradeId ?? card.grade_id ?? null });
       }
     }
     const cards = studentIds.map((id) => byStudent.get(id)!).filter(Boolean);
@@ -748,6 +839,16 @@ export const getWorkbench = async (req: Request, res: Response) => {
     };
     const thresholdOf = (sid: number) => scheme.competence_thresholds[categoryOf(sid) ?? "specific"] ?? scheme.pass_mark;
     const structure = builderStructure(scheme.builder, scheme.category_weights);
+    // The class's release settings (its own, else its grade's, else the school's) and the card's own average rule.
+    const release = (await releaseResolver([{ term, academic_year: year }]))({ class_group_id: classGroupId, grade_id: gradeId, term, academic_year: year });
+    const moduleWeight = (sid: number) => {
+      const own = scheme.tvet.module_weights[String(sid)];
+      if (own != null && own > 0) return own;
+      const mis = subjectInfo[sid]?.learning_hours;
+      return mis != null && mis > 0 ? mis : scheme.tvet.default_module_weight;
+    };
+    const averageOf = (g: CardGrades) =>
+      structure.key === "tvet" ? tvetTotals(g.grades.map((x) => tvetCell(x, moduleWeight(x.subject_id)))).pct : normalAverage(g.grades, scheme.subject_weights);
 
     const signoffs = await ReportCycleSubjectSignoff.findAll({ where: { cycle_id: cycle.id } });
     const signoffBy = new Map(signoffs.map((s) => [s.subject_id, s]));
@@ -834,7 +935,9 @@ export const getWorkbench = async (req: Request, res: Response) => {
           }),
         };
       }
-      const avg = g.grades.length ? Math.round((g.grades.reduce((a, x) => a + x.total_score, 0) / g.grades.length) * 100) / 100 : null;
+      // The same average the card prints (weighted by module on TVET, by subject weight when the school set any).
+      const avg = averageOf(g);
+      const missingMarks = missingMarksOf(g);
       const snap = snapBy.get(card.id!);
       const changed = snap ? diffDocumentTotals(snap.payload as ReportCardDocument, g).length : 0;
       return {
@@ -853,8 +956,20 @@ export const getWorkbench = async (req: Request, res: Response) => {
           publish_at: card.publish_at,
           returned_reason: card.returned_reason,
           editable: isEditable(card.status),
+          holds: {
+            view: !!card.view_hold,
+            download: !!card.download_hold,
+            print: !!card.print_hold,
+            approval: !!card.approval_hold,
+            reason: card.hold_reason ?? null,
+            approval_reason: card.approval_hold_reason ?? null,
+            at: card.hold_at ?? null,
+          },
         },
         subjects: totals,
+        missing_marks: missingMarks,
+        /** false = left out of the class average and positions (complete marks only). */
+        counted: countsInClass(release.settings, g),
         average: avg,
         has_comment: facts.has_comment,
         attributes_rated: facts.attributes_rated,
@@ -867,11 +982,16 @@ export const getWorkbench = async (req: Request, res: Response) => {
       };
     });
 
-    const counts = { draft: 0, reviewed: 0, approved: 0, published: 0, scheduled: 0, ready: 0 };
+    const counts = { draft: 0, reviewed: 0, approved: 0, published: 0, scheduled: 0, ready: 0, left_out: 0, incomplete: 0, print_held: 0, view_held: 0, download_held: 0 };
     for (const s of students) {
-      counts[s.card.status as keyof typeof counts] += 1;
+      counts[s.card.status as "draft" | "reviewed" | "approved" | "published"] += 1;
       if (s.card.publish_at && s.card.status === "approved") counts.scheduled += 1;
-      if (s.card.status === "draft" && s.blockers.length === 0) counts.ready += 1;
+      if (s.card.status === "draft" && s.blockers.length === 0 && !s.card.holds.approval) counts.ready += 1;
+      if (s.card.holds.approval) counts.left_out += 1;
+      if (s.missing_marks > 0) counts.incomplete += 1;
+      if (s.card.holds.print) counts.print_held += 1;
+      if (s.card.holds.view) counts.view_held += 1;
+      if (s.card.holds.download) counts.download_held += 1;
     }
     // Class-level blockers: grouped by code with how many students each affects.
     const blockerSummary = new Map<string, { code: string; students: number; example: string }>();
@@ -889,6 +1009,7 @@ export const getWorkbench = async (req: Request, res: Response) => {
         class_group: {
           id: classGroupId,
           name: group?.name ?? cycle.class_name ?? `Class ${classGroupId}`,
+          grade_id: gradeId,
           grade_name: group?.grade_name ?? null,
           program_name: group?.program_name ?? null,
         },
@@ -910,6 +1031,7 @@ export const getWorkbench = async (req: Request, res: Response) => {
           builder: scheme.builder,
           structure: builderStructure(scheme.builder, scheme.category_weights),
         },
+        release: { settings: release.settings, sources: release.sources, fields: RELEASE_FIELDS },
         subjects,
         students,
         counts,
@@ -1039,12 +1161,31 @@ export const putCycleSettings = async (req: Request, res: Response) => {
     });
     if (!ok) return denyResponse(req, res, "Not authorized to change report card deadlines");
     const ids = [...new Set(body.class_group_ids)];
+    // Only classes of this school that the caller can see: an unknown id would create a stray cycle.
+    const directory = await directoryFor(req);
+    const known = new Set(directory.class_groups.map((g) => g.id));
+    const unknown = ids.filter((id) => !known.has(id));
+    if (unknown.length) {
+      return res.status(404).json({ success: false, code: "UNKNOWN_CLASS", message: `${unknown.length === 1 ? "A class" : `${unknown.length} classes`} in this request ${unknown.length === 1 ? "is" : "are"} not in your school's list. Reload the page and try again.` });
+    }
     const patch: Record<string, unknown> = { updated_by: (req as any).user?.id ?? null };
     for (const k of ["marks_due_at", "review_due_at", "publish_at", "next_term_begins_on"] as const) {
       if (k in body) patch[k] = (body as any)[k] ?? null;
     }
+    const order: Array<["marks_due_at" | "review_due_at" | "publish_at", string]> = [
+      ["marks_due_at", "Marks due"],
+      ["review_due_at", "Review due"],
+      ["publish_at", "Release"],
+    ];
     for (const cg of ids) {
-      const cycle = await findOrCreateCycle(cg, body.term, body.academic_year);
+      const cycle = await findOrCreateCycle(cg, body.term, body.academic_year, directory.class_groups.find((g) => g.id === cg)?.name ?? null);
+      // The dates run in order: marks, then review, then release (checked against what the class already has).
+      const dates = order.map(([k, label]) => ({ label, at: k in patch ? (patch[k] ? new Date(patch[k] as string) : null) : (cycle[k] ?? null) })).filter((d) => d.at != null);
+      for (let i = 1; i < dates.length; i++) {
+        if ((dates[i].at as Date).getTime() < (dates[i - 1].at as Date).getTime()) {
+          return res.status(400).json({ success: false, code: "DATES_OUT_OF_ORDER", message: `"${dates[i].label}" can't be before "${dates[i - 1].label}".` });
+        }
+      }
       await cycle.update(patch);
     }
     res.status(200).json({ success: true, message: `Settings saved for ${ids.length} class${ids.length === 1 ? "" : "es"}`, data: { updated: ids.length } });
@@ -1185,8 +1326,10 @@ export const signoffSubject = async (req: Request, res: Response) => {
     // Apply absent/exempt resolutions to draft cards only, then require nothing missing.
     if (resolutions?.length) {
       const cardIds = [...new Set(resolutions.map((r) => r.report_card_id))];
-      const cards = await ReportCard.findAll({ where: { id: { [Op.in]: cardIds } } });
-      const draftIds = new Set(cards.filter((c) => isEditable(c.status)).map((c) => c.id!));
+      const cards = await ReportCard.findAll({ where: { id: { [Op.in]: cardIds }, term, academic_year } });
+      // Only this class's cards of this term: a card id from elsewhere is ignored, never changed.
+      const roster = new Set((await directoryFor(req)).rosters.get(class_group_id) ?? []);
+      const draftIds = new Set(cards.filter((c) => isEditable(c.status) && (c.class_group_id === class_group_id || roster.has(c.student_id))).map((c) => c.id!));
       for (const r of resolutions) {
         if (!draftIds.has(r.report_card_id)) continue;
         await ReportCardAssessment.update(
@@ -1312,20 +1455,63 @@ export const getClassPdf = async (req: Request, res: Response) => {
     if (!Number.isInteger(classGroupId) || classGroupId <= 0 || !term || !year) {
       return res.status(400).json({ success: false, message: "class_group_id, term and academic_year are required" });
     }
+    // Printing a class is an export like any other PDF.
+    if (!accessV2Enforced() && !legacyCan(req, "REPORT_CARDS_EXPORT_PDF")) {
+      return res.status(403).json({ success: false, code: "EXPORT_NOT_ALLOWED", message: "Your role can't export report card PDFs. Ask an administrator." });
+    }
+    const only = String(req.query.card_ids ?? "")
+      .split(",")
+      .map((x) => Number(x))
+      .filter((n) => Number.isInteger(n) && n > 0);
+    if (only.length > 500) return res.status(400).json({ success: false, message: "Pick at most 500 cards to print." });
     const directory = await directoryFor(req);
     const group = directory.class_groups.find((g) => g.id === classGroupId);
     const roster = directory.rosters.get(classGroupId) ?? [];
     const visible = await filterCardStudents(req, roster, ["REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_COMMENT"], {
       minDepth: "detail",
     });
-    const cards = visible.length ? await ReportCard.findAll({ where: { student_id: { [Op.in]: visible }, term, academic_year: year } }) : [];
-    if (!cards.length) {
-      return res.status(404).json({ success: false, message: "No report cards for this class and term yet. Open the class to create them." });
+    const found = visible.length ? await ReportCard.findAll({ where: { student_id: { [Op.in]: visible }, term, academic_year: year } }) : [];
+    const wanted = only.length ? found.filter((c) => only.includes(c.id!)) : found;
+    if (!wanted.length) {
+      return res.status(404).json({ success: false, message: only.length ? "None of the chosen report cards are in this class and term." : "No report cards for this class and term yet. Open the class to create them." });
     }
     // Positions are within the whole class, whoever can see which card.
     const cohort = await ReportCard.findAll({ where: { class_group_id: classGroupId, term, academic_year: year } });
+    // Release rules: a print hold keeps a card out for everyone; teachers follow their audience switch;
+    // when the class counts complete cards only, a card with marks missing isn't printed.
+    const release = (await releaseResolver([{ term, academic_year: year }]))({ class_group_id: classGroupId, grade_id: group?.grade_id ?? found[0]?.grade_id ?? null, term, academic_year: year });
+    const skipped = { print_held: 0, not_released: 0, incomplete: 0 };
+    const cards: ReportCard[] = [];
+    const scheme = await getReportCardScheme();
+    const computed = new Map<number, CardGrades>();
+    for (const c of wanted) {
+      const audience = (await isCardManager(req, c.student_id)) ? "manager" : "teacher";
+      const d = decideCardAccess("print", audience, c, release.settings);
+      if (!d.allowed) {
+        if (d.code === "PRINT_HELD") skipped.print_held += 1;
+        else skipped.not_released += 1;
+        continue;
+      }
+      if (release.settings.complete_marks_only && !isFrozen(c.status)) {
+        const g = await computeCardGrades(c, gradingOf(scheme));
+        computed.set(c.id!, g);
+        if (!countsInClass(release.settings, g)) {
+          skipped.incomplete += 1;
+          continue;
+        }
+      }
+      cards.push(c);
+    }
+    if (!cards.length) {
+      const why = skipped.print_held
+        ? `${skipped.print_held === 1 ? "This card is" : `All ${skipped.print_held} cards are`} on a print hold.`
+        : skipped.incomplete
+          ? "Every card here still has marks missing, and this class prints complete cards only."
+          : "These published cards are not open to teachers for this class.";
+      return res.status(409).json({ success: false, code: "NOTHING_TO_PRINT", message: `Nothing to print. ${why}`, data: { skipped } });
+    }
     const live = cards.filter((c) => !isFrozen(c.status));
-    const docsLive = live.length ? await buildCardDocuments(req, live, { directory, cohort: cohort.length ? cohort : cards }) : new Map<number, ReportCardDocument>();
+    const docsLive = live.length ? await buildCardDocuments(req, live, { directory, cohort: cohort.length ? cohort : cards, computed }) : new Map<number, ReportCardDocument>();
     const docs: ReportCardDocument[] = [];
     for (const c of cards) {
       const d = isFrozen(c.status) ? await frozenDocument(req, c) : docsLive.get(c.id!);
@@ -1339,6 +1525,11 @@ export const getClassPdf = async (req: Request, res: Response) => {
       "Content-Disposition": `inline; filename="ReportCards-${safe(className)}-${safe(term)}-${safe(year)}.pdf"`,
       "Content-Length": pdf.length,
       "Cache-Control": "no-store",
+      // What was left out and why (the client says so next to the preview).
+      "X-Card-Count": String(docs.length),
+      "X-Cards-Print-Held": String(skipped.print_held),
+      "X-Cards-Incomplete": String(skipped.incomplete),
+      "X-Cards-Not-Released": String(skipped.not_released),
     });
     res.status(200).send(pdf);
   } catch (error) {

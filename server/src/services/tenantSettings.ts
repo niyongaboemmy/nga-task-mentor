@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { AppSetting } from "../models";
 import { tk } from "../tenancy/keys";
 import { currentTenantOrNull } from "../vendor/nga-tenancy";
@@ -195,6 +196,38 @@ export const DEFAULT_TVET_OPTIONS: Readonly<TvetTemplateOptions> = Object.freeze
   show_attributes: false,
 });
 
+/**
+ * Who sees a published card and which students count, as the school's default
+ * (a grade or a class may set its own: services/reportCardRelease.ts).
+ */
+export interface ReleaseSettings {
+  /** Only students with every mapped mark recorded count in class averages and positions. */
+  complete_marks_only: boolean;
+  /** Students may open their published card. */
+  audience_student: boolean;
+  /** Parents / guardians may open their child's published card. */
+  audience_parent: boolean;
+  /** Teachers who don't review, approve or publish may open the published card. */
+  audience_teacher: boolean;
+  /** Students and parents may download the PDF of a card they can open. */
+  student_download: boolean;
+}
+export const RELEASE_FIELDS = ["complete_marks_only", "audience_student", "audience_parent", "audience_teacher", "student_download"] as const;
+export type ReleaseField = (typeof RELEASE_FIELDS)[number];
+
+/** Today's behaviour: everyone with a published card sees and downloads it, every student counts. */
+export const DEFAULT_RELEASE_SETTINGS: Readonly<ReleaseSettings> = Object.freeze({
+  complete_marks_only: false,
+  audience_student: true,
+  audience_parent: true,
+  audience_teacher: true,
+  student_download: true,
+});
+
+/** A subject's weight in the Normal card's overall average, when the school sets none. */
+export const DEFAULT_SUBJECT_WEIGHT = 1;
+export const MAX_SUBJECT_WEIGHT = 1000;
+
 export interface ReportCardScheme {
   /** Which builder structure (and card template) the school uses. */
   builder: ReportCardBuilderKind;
@@ -225,6 +258,13 @@ export interface ReportCardScheme {
   require_distinct_approver: boolean;
   /** TVET template options (kept while the school uses Normal, so switching back loses nothing). */
   tvet: TvetTemplateOptions;
+  /** The school's default release settings (who sees a published card, who counts). */
+  release: ReleaseSettings;
+  /**
+   * Normal builder: subject id -> its weight in the overall average. A subject
+   * without an entry weighs 1, so an empty map is the plain mean.
+   */
+  subject_weights: Record<string, number>;
 }
 
 export const REPORT_CARD_SCHEME_KEY = "report_card.scheme";
@@ -255,7 +295,41 @@ export const DEFAULT_REPORT_CARD_SCHEME: Readonly<ReportCardScheme> = Object.fre
   head_title: "Principal",
   require_distinct_approver: false,
   tvet: DEFAULT_TVET_OPTIONS,
+  release: DEFAULT_RELEASE_SETTINGS,
+  subject_weights: {},
 });
+
+/** Valid subject weights (ids -> 0 < w <= 1000, 2 decimals; 1 is the default and isn't stored), or an error message. */
+export function normalizeSubjectWeights(raw: unknown): Record<string, number> | string {
+  const out: Record<string, number> = {};
+  if (raw == null) return out;
+  if (typeof raw !== "object" || Array.isArray(raw)) return "Subject weights must be an object of subject id to weight.";
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > 500) return "Set at most 500 subject weights.";
+  for (const [id, v] of entries) {
+    if (!/^\d+$/.test(id) || Number(id) <= 0) return "Subject weights are keyed by subject id.";
+    if (v == null || v === "") continue;
+    const n = typeof v === "number" ? v : Number(v);
+    if (!Number.isFinite(n) || n <= 0 || n > MAX_SUBJECT_WEIGHT) return `A subject weight must be more than 0 and at most ${MAX_SUBJECT_WEIGHT}.`;
+    const w = Math.round(n * 100) / 100;
+    if (w <= 0) return `A subject weight must be more than 0 and at most ${MAX_SUBJECT_WEIGHT}.`;
+    if (w !== DEFAULT_SUBJECT_WEIGHT) out[id] = w;
+  }
+  return out;
+}
+
+/** Valid release settings (missing fields take the default), or an error message. */
+export function normalizeRelease(raw: unknown): ReleaseSettings | string {
+  if (raw != null && (typeof raw !== "object" || Array.isArray(raw))) return "Release settings must be an object.";
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const out = { ...DEFAULT_RELEASE_SETTINGS } as ReleaseSettings;
+  for (const k of RELEASE_FIELDS) {
+    if (r[k] === undefined) continue;
+    if (typeof r[k] !== "boolean") return `Release setting "${k}" must be on or off.`;
+    out[k] = r[k] as boolean;
+  }
+  return out;
+}
 
 /** Valid TVET options (missing fields take the default), or an error message. */
 export function normalizeTvetOptions(raw: unknown): TvetTemplateOptions | string {
@@ -331,6 +405,7 @@ export function normalizeScheme(raw: unknown): ReportCardScheme | string {
   if (attributes.some((a) => a.length > 100)) return "Attribute names are at most 100 characters.";
   if (new Set(attributes.map((a) => a.toLowerCase())).size !== attributes.length) return "Attribute names must be distinct.";
   const groups = Array.isArray(r.subject_groups) ? r.subject_groups : [];
+  if (groups.length > 10) return "Use at most 10 subject groups.";
   const subject_groups: ReportCardScheme["subject_groups"] = [];
   const seen = new Set<number>();
   for (const g of groups.slice(0, 10)) {
@@ -350,6 +425,10 @@ export function normalizeScheme(raw: unknown): ReportCardScheme | string {
     thresholds[k] = t;
   }
   const head = String(r.head_title ?? d.head_title).trim().slice(0, 60) || d.head_title;
+  const release = normalizeRelease(r.release);
+  if (typeof release === "string") return release;
+  const subject_weights = normalizeSubjectWeights(r.subject_weights);
+  if (typeof subject_weights === "string") return subject_weights;
   return {
     builder: builder as ReportCardBuilderKind,
     category_weights,
@@ -365,7 +444,38 @@ export function normalizeScheme(raw: unknown): ReportCardScheme | string {
     head_title: head,
     require_distinct_approver: bool(r.require_distinct_approver, d.require_distinct_approver),
     tvet,
+    release,
+    subject_weights,
   };
+}
+
+/** A scheme's version tag (If-Match on PUT /report-cards/scheme). */
+export function schemeEtag(scheme: ReportCardScheme): string {
+  return `"${createHash("sha256").update(JSON.stringify(scheme)).digest("hex").slice(0, 16)}"`;
+}
+
+/**
+ * One key of a map inside the scheme (a module's weight override, a subject's
+ * weight), without resending the whole map: null removes the entry.
+ */
+export async function setSchemeMapEntry(
+  map: "tvet.module_weights" | "subject_weights",
+  subjectId: number,
+  value: number | null,
+  by: number | null,
+): Promise<ReportCardScheme> {
+  const stored = await readSetting(REPORT_CARD_SCHEME_KEY);
+  const current = normalizeScheme(stored ?? {});
+  const base = (typeof current === "string" ? normalizeScheme({}) : current) as ReportCardScheme;
+  const next: ReportCardScheme = { ...base, tvet: { ...base.tvet, module_weights: { ...base.tvet.module_weights } }, subject_weights: { ...base.subject_weights } };
+  const target = map === "subject_weights" ? next.subject_weights : next.tvet.module_weights;
+  if (value == null) delete target[String(subjectId)];
+  else target[String(subjectId)] = value;
+  const parsed = normalizeScheme(next);
+  if (typeof parsed === "string") throw Object.assign(new Error(parsed), { status: 400 });
+  await AppSetting.upsert({ key: REPORT_CARD_SCHEME_KEY, value: JSON.stringify(parsed), updated_by: by, updated_at: new Date() } as any);
+  schemeCache.delete(tk("report-card-scheme"));
+  return parsed;
 }
 
 /** The current tenant's report card scheme (cached 60 s). */
@@ -385,15 +495,20 @@ export async function getReportCardScheme(): Promise<ReportCardScheme> {
  * settings page doesn't send the builder; the templates page sends only the
  * builder and its options), so neither page undoes the other's choices.
  */
-export async function setReportCardScheme(raw: unknown, by: number | null): Promise<ReportCardScheme> {
+export async function setReportCardScheme(raw: unknown, by: number | null, opts: { ifMatch?: string | null } = {}): Promise<ReportCardScheme> {
   const stored = await readSetting(REPORT_CARD_SCHEME_KEY);
   const current = normalizeScheme(stored ?? {});
   const base = typeof current === "string" ? {} : current;
+  // Two people saving the settings at once: the second is told, not silently overwritten.
+  if (opts.ifMatch && typeof current !== "string" && opts.ifMatch !== schemeEtag(current)) {
+    throw Object.assign(new Error("These settings were changed by someone else while you were editing. Reload and try again."), { status: 412, code: "SCHEME_CHANGED" });
+  }
   const body = (raw && typeof raw === "object" ? raw : {}) as Partial<ReportCardScheme>;
   const merged = {
     ...base,
     ...body,
     ...(body.tvet ? { tvet: { ...(base as Partial<ReportCardScheme>).tvet, ...body.tvet } } : {}),
+    ...(body.release ? { release: { ...(base as Partial<ReportCardScheme>).release, ...body.release } } : {}),
   };
   const parsed = normalizeScheme(merged);
   if (typeof parsed === "string") throw new Error(parsed);

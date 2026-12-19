@@ -16,6 +16,11 @@ export const transitionSchema = z.object({
   publish_at: isoDate.optional().nullable(),
   /** return only: subjects whose sign-off reopens with the card. */
   reopen_subject_ids: z.array(id).max(50).optional(),
+  /** publish only: who may see the cards (saved as each class's release settings). */
+  audience: z
+    .object({ student: z.boolean().optional(), parent: z.boolean().optional(), teacher: z.boolean().optional() })
+    .strict()
+    .optional(),
 });
 
 export const cycleSettingsSchema = z.object({

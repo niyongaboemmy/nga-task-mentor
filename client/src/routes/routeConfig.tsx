@@ -494,7 +494,8 @@ export const appRoutes: AppRoute[] = [
   {
     path: "/report-cards/settings",
     element: <ReportCardSettingsPage />,
-    permissions: ["REPORT_CARDS_APPROVE"],
+    // Publishers manage release settings and student access there.
+    permissions: ["REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"],
   },
   // Builders (Normal / TVET) and their card templates.
   {

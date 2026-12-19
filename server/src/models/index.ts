@@ -266,12 +266,16 @@ import {
   ReportCardTransition,
   ReportCycle,
   ReportCycleSubjectSignoff,
+  ReportCardScopeSetting,
+  ReportCardControlEvent,
 } from "./ReportCardWorkflow.model";
 export const REPORT_CARD_WORKFLOW_MODELS = [
   ReportCardSnapshot,
   ReportCardTransition,
   ReportCycle,
   ReportCycleSubjectSignoff,
+  ReportCardScopeSetting,
+  ReportCardControlEvent,
 ];
 
 export default {

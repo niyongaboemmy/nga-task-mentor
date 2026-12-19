@@ -10,6 +10,7 @@ import TemplatePreviewModal from "../components/ReportCard/templates/TemplatePre
 import { sampleNormalDocument, sampleTvetDocument } from "../components/ReportCard/templates/sampleDocuments";
 import SchoolProfileCard from "../components/ReportCard/templates/SchoolProfileCard";
 import ModuleWeightsEditor from "../components/ReportCard/templates/ModuleWeightsEditor";
+import SampleWeightsSection from "../components/ReportCard/templates/SampleWeightsSection";
 import FormativeDefaultPanel from "../components/ReportCard/templates/FormativeDefaultPanel";
 import SchoolComponentWeightsPanel from "../components/ReportCard/templates/SchoolComponentWeightsPanel";
 import { describeKinds } from "../components/ReportCard/templates/formativeText";
@@ -46,7 +47,7 @@ const GHOST =
   "inline-flex items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm font-semibold text-text-primary-light transition-colors hover:border-blue-300 hover:text-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-40 dark:border-panel-line dark:bg-panel-raised dark:text-text-primary-dark dark:hover:text-blue-300";
 const PRIMARY =
   "inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40";
-const CARD = "rounded-3xl border border-gray-200 bg-white p-4 dark:border-panel-line dark:bg-panel-dark md:p-5";
+const CARD = "min-w-0 rounded-3xl border border-gray-200 bg-white p-4 dark:border-panel-line dark:bg-panel-dark md:p-5";
 
 /** Problems with the TVET options; empty when the server will accept them (mirrors normalizeTvetOptions). */
 // eslint-disable-next-line react-refresh/only-export-components
@@ -314,7 +315,7 @@ function LegacyTemplatesPage() {
                     role="radio"
                     aria-checked={active}
                     data-testid={`template-${t.key}`}
-                    className={`flex flex-col rounded-3xl border bg-white p-3 transition-colors dark:bg-panel-dark ${
+                    className={`flex min-w-0 flex-col rounded-3xl border bg-white p-3 transition-colors dark:bg-panel-dark ${
                       active ? "border-blue-600 ring-2 ring-blue-500/20 dark:border-blue-500" : "border-gray-200 hover:border-blue-300 dark:border-panel-line dark:hover:border-blue-500/40"
                     }`}
                   >
@@ -410,8 +411,11 @@ function LegacyTemplatesPage() {
           {/* 2. The school's details, kept in MIS (per tenant) */}
           <SchoolProfileCard template={opts} onDraft={setSchoolDraft} refreshKey={schoolKey} />
 
+          {/* The sample card of the builder in use, with each subject's weight editable on it */}
+          <SampleWeightsSection builder={builder} decorate={decorate} />
+
           {/* 3. TVET template options + live preview */}
-          <section aria-labelledby="tpl-tvet" className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <section aria-labelledby="tpl-tvet" className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
             <div className={CARD}>
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>

@@ -41,6 +41,15 @@ export interface IReportCardAttributes {
   published_at?: Date | null;
   publish_at?: Date | null;
   returned_reason?: string | null;
+  grade_id?: number | null;
+  view_hold?: boolean;
+  download_hold?: boolean;
+  print_hold?: boolean;
+  approval_hold?: boolean;
+  hold_reason?: string | null;
+  approval_hold_reason?: string | null;
+  hold_by?: number | null;
+  hold_at?: Date | null;
   created_at?: Date;
   updated_at?: Date;
 }
@@ -215,6 +224,31 @@ export class ReportCard extends Model<
   /** Why the card was last returned or reopened to draft. */
   @Column({ type: DataType.STRING(500), allowNull: true, field: "returned_reason" })
   public returned_reason!: string | null;
+
+  // ── Report card controls (services/reportCardRelease.ts) ──────────────────
+  /** The class's grade in MIS, stamped with the class group (release settings inherit class -> grade -> school). */
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "grade_id" })
+  public grade_id!: number | null;
+  /** The student (and parents) may not open this card even when it is published. */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: "view_hold" })
+  public view_hold!: boolean;
+  /** The student (and parents) may not download this card's PDF. */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: "download_hold" })
+  public download_hold!: boolean;
+  /** Nobody may print this card or get its PDF until the hold is lifted. */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: "print_hold" })
+  public print_hold!: boolean;
+  /** Left out of review / approve / publish rounds until included again. */
+  @Column({ type: DataType.BOOLEAN, allowNull: false, defaultValue: false, field: "approval_hold" })
+  public approval_hold!: boolean;
+  @Column({ type: DataType.STRING(500), allowNull: true, field: "hold_reason" })
+  public hold_reason!: string | null;
+  @Column({ type: DataType.STRING(500), allowNull: true, field: "approval_hold_reason" })
+  public approval_hold_reason!: string | null;
+  @Column({ type: DataType.INTEGER, allowNull: true, field: "hold_by" })
+  public hold_by!: number | null;
+  @Column({ type: DataType.DATE, allowNull: true, field: "hold_at" })
+  public hold_at!: Date | null;
 
   @BelongsTo(() => User, { foreignKey: "student_id", constraints: false })
   public student!: User;

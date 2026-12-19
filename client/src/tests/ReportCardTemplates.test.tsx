@@ -35,9 +35,14 @@ vi.mock("../services/reportCardWorkflowApi", async (importOriginal) => {
       saveTemplateSchool: vi.fn(),
       saveModuleWeight: vi.fn(),
       mapFormative: vi.fn(),
+      // The sample card's class picker (covered in ReportCardSubjectWeights.test.tsx).
+      cycles: vi.fn(async () => ({ success: true, data: { term: "Term 2", academic_year: "2025-2026", classes: [], can: {} } })),
     },
   };
 });
+vi.mock("../hooks/useTermYearSelector", () => ({
+  useTermYearSelector: () => ({ years: [], terms: [], loading: false, academicYear: "2025-2026", term: "Term 2", setAcademicYear: vi.fn(), setTerm: vi.fn() }),
+}));
 
 describe("TVET template (RTB / CAMIS)", () => {
   it("lays out the Term 3 card like the issued one: school and learner blocks, three terms, the year, conduct, decision", () => {

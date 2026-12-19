@@ -80,6 +80,8 @@ import {
 import { loadSchoolDirectory } from "../services/schoolDirectory";
 import { loadTermAssessments, pickUnmapped, type UnmappedMark } from "../services/marksAttention";
 import { sendControllerError } from "../utils/controllerErrors";
+import { audienceFor, decideCardAccess, releaseResolver, type AccessDecision, type Audience } from "../services/reportCardRelease";
+import { setSchemeMapEntry, MAX_SUBJECT_WEIGHT } from "../services/tenantSettings";
 
 // ─── Access control v2: report-card scoping ──────────────────────────────────
 // Report-card chain (docs/REPORTS_AND_REPORT_CARD_REVIEW.md §6): marks =
@@ -679,21 +681,43 @@ export const getStudentReportCard = async (req: Request, res: Response) => {
     const where: Record<string, unknown> = {};
     if (term) where.term = term;
     if (academic_year) where.academic_year = academic_year;
-    if (!canViewAll) where.status = "published";
 
     const reportCard = await findStudentCard(studentId, where);
     if (!reportCard) {
       return res.status(404).json({
         success: false,
+        code: "NOT_FOUND",
         message: !canViewAll ? "No published report card found for this term" : "Report card not found",
       });
     }
+    // Who may see it (services/reportCardRelease.ts): published, the audience's switch, the student's holds.
+    const audience = await audienceFor(req, studentId, access);
+    const settings = (await releaseResolver([reportCard]))(reportCard).settings;
+    const view = decideCardAccess("view", audience, reportCard, settings);
+    if (!view.allowed) {
+      // An unpublished card answers as before (nothing to show yet); the other refusals say why.
+      if (view.code === "NOT_PUBLISHED") return res.status(404).json({ success: false, code: view.code, message: "No published report card found for this term" });
+      return res.status(403).json({ success: false, code: view.code, message: view.message });
+    }
+    const download = decideCardAccess("download", audience, reportCard, settings);
     const doc = await documentFor(req, reportCard, { staff: canViewAll });
     const rawMappings = canViewAll ? await ReportCardAssessment.findAll({ where: { report_card_id: reportCard.id } }) : [];
     // The mapping guidance is for the card preview (?guide=1), not bulk readers like the comments page.
     const wantsGuide = String(req.query.guide ?? "") === "1";
     const unmapped = canViewAll && wantsGuide ? await unmappedFor(req, reportCard, doc, rawMappings).catch(() => ({})) : undefined;
-    res.status(200).json({ success: true, data: { ...readShape(reportCard, doc, rawMappings), ...(unmapped ? { unmapped } : {}) } });
+    res.status(200).json({
+      success: true,
+      data: {
+        ...readShape(reportCard, doc, rawMappings),
+        ...(unmapped ? { unmapped } : {}),
+        access: {
+          audience,
+          can_download: download.allowed,
+          download_code: download.allowed ? null : download.code,
+          download_message: download.allowed ? null : download.message,
+        },
+      },
+    });
   } catch (error) {
     sendControllerError(res, error, "getStudentReportCard");
   }
@@ -871,11 +895,31 @@ export const getReportCardPreview = async (req: Request, res: Response) => {
 
 // ─── Annual (combined terms) ─────────────────────────────────────────────────
 
-async function annualData(req: Request, studentId: number, academicYear: string, canViewAll: boolean, academicYearId?: string | number) {
+async function annualData(
+  req: Request,
+  studentId: number,
+  academicYear: string,
+  canViewAll: boolean,
+  academicYearId?: string | number,
+  /** "download" for the PDF: a term card the caller may read but not download refuses the whole summary. */
+  action: "view" | "download" = "view",
+) {
   const ids = await cardStudentIds(studentId);
   const where: Record<string, unknown> = { student_id: { [Op.in]: ids }, academic_year: academicYear };
-  if (!canViewAll) where.status = "published";
-  const termCards = await ReportCard.findAll({ where, order: [["term", "ASC"]] });
+  const found = await ReportCard.findAll({ where, order: [["term", "ASC"]] });
+  // Each term card follows its own release rules (published, the audience's switch, the student's holds).
+  const audience: Audience = await audienceFor(req, studentId, { canViewAll });
+  const release = await releaseResolver(found);
+  let refused: Exclude<AccessDecision, { allowed: true }> | null = null;
+  const termCards = found.filter((c) => {
+    const settings = release(c).settings;
+    if (!decideCardAccess("view", audience, c, settings).allowed) return false;
+    if (action === "download") {
+      const d = decideCardAccess("download", audience, c, settings);
+      if (!d.allowed) refused = refused ?? d;
+    }
+    return true;
+  });
   // One card per term (MIS-keyed first).
   const perTermCard = new Map<string, ReportCard>();
   for (const c of termCards) {
@@ -937,7 +981,7 @@ async function annualData(req: Request, studentId: number, academicYear: string,
       console.error("annualData: could not resolve term catalog:", error?.message ?? error);
     }
   }
-  return { cards, perTerm: perTerm.map(({ names: _n, ...t }) => t), annualGrades, subjectNames, missingTerms };
+  return { cards, perTerm: perTerm.map(({ names: _n, ...t }) => t), annualGrades, subjectNames, missingTerms, refused: refused as Exclude<AccessDecision, { allowed: true }> | null };
 }
 
 export const getAnnualReportCard = async (req: Request, res: Response) => {
@@ -979,9 +1023,10 @@ export const generatePdf = async (req: Request, res: Response) => {
 
     const access = await reportCardReadAccess(req, reportCard.student_id);
     if (!access.allowed) return denyResponse(req, res, "Not authorized to export this student's report card");
-    if (!access.canViewAll && reportCard.status !== "published") {
-      return res.status(403).json({ success: false, message: "This report card has not been published yet" });
-    }
+    const audience = await audienceFor(req, reportCard.student_id, access);
+    const settings = (await releaseResolver([reportCard]))(reportCard).settings;
+    const allowed = decideCardAccess("download", audience, reportCard, settings);
+    if (!allowed.allowed) return res.status(403).json({ success: false, code: allowed.code, message: allowed.message });
 
     const doc = await documentFor(req, reportCard, { staff: access.canViewAll });
     const snap = isFrozen(reportCard.status) ? await activeSnapshot(reportCard.id!) : null;
@@ -1018,7 +1063,8 @@ export const generateAnnualPdf = async (req: Request, res: Response) => {
     }
     const access = await reportCardReadAccess(req, Number(student_id));
     if (!access.allowed) return denyResponse(req, res, "Not authorized to export this student's report card");
-    const d = await annualData(req, Number(student_id), academic_year, access.canViewAll, academic_year_id);
+    const d = await annualData(req, Number(student_id), academic_year, access.canViewAll, academic_year_id, "download");
+    if (d.refused) return res.status(403).json({ success: false, code: d.refused.code, message: d.refused.message });
     if (d.cards.length === 0) {
       return res.status(404).json({
         success: false,
@@ -1273,7 +1319,7 @@ export const putSubjectComponentWeights = async (req: Request, res: Response) =>
   try {
     const subjectId = Number(req.params.id);
     if (!Number.isInteger(subjectId) || subjectId <= 0) return res.status(400).json({ success: false, message: "Unknown subject." });
-    const mayMap = await scopedAllow(req, { caps: ["REPORT_CARDS_CREATE", "REPORT_CARDS_EDIT"], target: { subjectId }, legacy: true });
+    const mayMap = await scopedAllow(req, { caps: ["REPORT_CARDS_CREATE", "REPORT_CARDS_EDIT"], target: { subjectId }, legacy: await legacyOwnsSubject(req, subjectId) });
     if (!mayMap) return denyResponse(req, res, "Not authorized to set weights for this subject");
     const category = String(req.body?.category ?? "");
     const config = await setSubjectComponentWeights(subjectId, category, req.body?.weights ?? null, (req as any).user?.id ?? null);
@@ -1281,5 +1327,42 @@ export const putSubjectComponentWeights = async (req: Request, res: Response) =>
   } catch (error: any) {
     if (error?.status) return res.status(error.status).json({ success: false, message: error.message });
     sendControllerError(res, error, "putSubjectComponentWeights");
+  }
+};
+
+/**
+ * Legacy access mode: may the caller set a subject's own weights? School-wide
+ * managers (approve / manage-any) may for every subject; a teacher only for a
+ * subject MIS assigns to them. When MIS can't be reached the old answer
+ * (anyone who maps marks) stands, so a save is never lost to an outage.
+ */
+async function legacyOwnsSubject(req: Request, subjectId: number): Promise<boolean> {
+  const perms = userPermissions(req);
+  if (perms.has("REPORT_CARDS_APPROVE") || perms.has("ASSIGNMENTS_MANAGE_ANY") || perms.has("USERS_EDIT")) return true;
+  try {
+    const yearId = await resolveAcademicYearId(req).catch(() => null);
+    const directory = await loadSchoolDirectory(req, yearId ?? null);
+    if (!directory.assignments_available) return true;
+    const myId = (req as any).user?.mis_user_id != null ? Number((req as any).user.mis_user_id) : null;
+    if (myId == null) return false;
+    return (directory.subject_teachers.get(subjectId) ?? []).some((t) => t.mis_user_id === myId);
+  } catch {
+    return true;
+  }
+}
+
+// ─── Subject weights (Normal builder: each subject's weight in the overall average) ──
+
+/** PUT /report-cards/subject-weights/:id { weight | null }: one subject's weight (null = back to 1). */
+export const putSubjectWeight = async (req: Request, res: Response) => {
+  try {
+    const subjectId = Number(req.params.id);
+    if (!Number.isInteger(subjectId) || subjectId <= 0) return res.status(400).json({ success: false, message: "Unknown subject." });
+    const { weight } = req.body as { weight: number | null };
+    const scheme = await setSchemeMapEntry("subject_weights", subjectId, weight == null ? null : Math.round(weight * 100) / 100, (req as any).user?.id ?? null);
+    res.status(200).json({ success: true, data: { subject_id: subjectId, weight: scheme.subject_weights[String(subjectId)] ?? 1, subject_weights: scheme.subject_weights, max: MAX_SUBJECT_WEIGHT } });
+  } catch (error: any) {
+    if (error?.status) return res.status(error.status).json({ success: false, message: error.message });
+    sendControllerError(res, error, "putSubjectWeight");
   }
 };

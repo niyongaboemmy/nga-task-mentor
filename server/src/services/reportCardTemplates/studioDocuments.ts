@@ -3,7 +3,7 @@ import { Op } from "sequelize";
 import { AppSetting } from "../../models/AiSettings.model";
 import { ReportCardInput, ReportCardSubjectComment } from "../../models/ReportCardTemplate.models";
 import { compute, type CohortData, type CohortStudent, type CohortSubject, type TemplateDefinition } from "../../vendor/report-card-engine";
-import { engineV2Mode, normalStored, overlay, schemeGroupLabel, tvetStored, type EngineAdapterContext, type EngineCohortMember } from "../reportCardEngineAdapter";
+import { engineV2Mode, hasSubjectWeights, normalStored, overlay, schemeGroupLabel, subjectWeightOf, tvetStored, type EngineAdapterContext, type EngineCohortMember } from "../reportCardEngineAdapter";
 import { currentTenantOrNull } from "../../vendor/nga-tenancy";
 import type { ReportCardDocument } from "../reportCardDocument";
 import { qualificationOf } from "../reportCardDocument";
@@ -220,7 +220,6 @@ export async function attachStudioPayloads(req: Request | null, docs: Map<number
         annual = false;
       }
       if (!resolved || resolved.version_id === skipVersion) continue;
-      const def = resolved.definition;
       const current = ctx.termIndex(cohort.members[0].term) ?? 1;
 
       const cardIds = cohort.members.map((m) => m.cardId);
@@ -238,7 +237,14 @@ export async function attachStudioPayloads(req: Request | null, docs: Map<number
         for (const e of earlierOf.get(m.cardId) ?? []) for (const g of e.grades) memberSubjects.add(g.subject_id);
       }
       const cohortDocs = cohort.members.map((m) => docs.get(m.cardId) as Doc | undefined).filter((d): d is Doc => !!d);
-      const { subjects, codeOf } = subjectsOf(def, cohortDocs, memberSubjects);
+      const { subjects, codeOf } = subjectsOf(resolved.definition, cohortDocs, memberSubjects);
+      // The school's own subject weights (Normal builder) apply to a template that takes the plain mean.
+      let def = resolved.definition;
+      if (ctx.builder !== "tvet" && hasSubjectWeights(ctx.scheme) && def.calculation?.overall?.weighting === "equal") {
+        def = { ...def, calculation: { ...def.calculation, overall: { ...def.calculation.overall, weighting: "by_weight" } } };
+        const sidOf = new Map([...codeOf].map(([sid, code]) => [code, sid]));
+        for (const sub of subjects) sub.weight = subjectWeightOf(ctx.scheme, sidOf.get(sub.code) ?? -1);
+      }
       const recode = (marks: Record<string, Record<string, number | null>>) => {
         const r: Record<string, Record<string, number | null>> = {};
         for (const [sid, cats] of Object.entries(marks)) r[codeOf.get(Number(sid)) ?? `S${sid}`] = cats;
@@ -284,6 +290,7 @@ export async function attachStudioPayloads(req: Request | null, docs: Map<number
           term_comments: termComments,
           fields: {},
           decision: approved.get(m.cardId) ?? (issued ? null : (proposed.get(m.cardId) ?? null)),
+          ...(m.counted === false ? { unranked: true } : {}),
         };
         return st;
       });

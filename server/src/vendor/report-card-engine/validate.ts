@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/validate.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:b7cd7033601319c3c8fbb1542f62710edbf5025971025264cfd8d6b260e82aa1
+// sha256:cd465bea0fb42c0563cb0b4beca2bc016c10d100fe746fce0b6a0bef0806f3d8
 /**
  * Definition validation (plan section 7: V1-V15, and V21 from 11.4).
  *
@@ -184,7 +184,7 @@ function run(raw: unknown, opts: ValidateOptions, out: ValidationIssue[]) {
       }
     }
   }
-  if (!isObj(calc.overall) || (calc.overall.weighting !== "equal" && calc.overall.weighting !== "by_max"))
+  if (!isObj(calc.overall) || (calc.overall.weighting !== "equal" && calc.overall.weighting !== "by_max" && calc.overall.weighting !== "by_weight"))
     block("calculation.overall.weighting", "INVALID_SHAPE", "Pick how the overall average is made.");
   if (!isObj(calc.rank) || typeof calc.rank.enabled !== "boolean") block("calculation.rank.enabled", "INVALID_SHAPE", "Ranking is on or off.");
 

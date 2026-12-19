@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { DocumentSubject, ReportCardDocument, TvetTermCell, UnmappedMark } from "../../../services/reportCardApi";
 import { cardLogoOf } from "./logo";
-import type { TemplateProps } from "./types";
+import { SampleWeightsContext, type TemplateProps } from "./types";
 
 /**
  * The TVET report card template (screen): the RTB / CAMIS learner's
@@ -91,6 +91,8 @@ function tvetSections(doc: ReportCardDocument) {
 export function TvetTemplate({ doc, verificationUrl, unmapped, onOpen, editor }: TemplateProps) {
   const tv = doc.tvet!;
   const final = tv.final;
+  // The sample card's weight editor (templates page); null on every real card.
+  const weightSlot = useContext(SampleWeightsContext);
   const issued = doc.card.status === "approved" || doc.card.status === "published";
   const school = doc.school;
   const logo = cardLogoOf(school, { height: 44, width: 138, maxHeight: 130, maxWidth: 230 });
@@ -314,8 +316,8 @@ export function TvetTemplate({ doc, verificationUrl, unmapped, onOpen, editor }:
               </span>
             )}
           </td>
-          <td style={cellBase} title={t ? `Weight ${exact(t.weight)}: ${t.weight_source === "school" ? "set by the school" : t.weight_source === "mis" ? "MIS learning hours" : "default"}` : undefined}>
-            {t ? exact(t.weight) : "–"}
+          <td style={weightSlot ? { ...cellBase, overflow: "visible", padding: "2px 1px" } : cellBase} title={weightSlot ? undefined : t ? `Weight ${exact(t.weight)}: ${t.weight_source === "school" ? "set by the school" : t.weight_source === "mis" ? "MIS learning hours" : "default"}` : undefined}>
+            {weightSlot ? weightSlot.cell(s) : t ? exact(t.weight) : "–"}
             {t?.weight_source === "default" && guide && (
               <span className="rc-no-print" style={{ color: C.blue }}>
                 *

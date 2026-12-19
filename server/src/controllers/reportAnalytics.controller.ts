@@ -10,6 +10,7 @@ import { loadSchoolDirectory } from "../services/schoolDirectory";
 import { getGradingBands, getReportCardScheme } from "../services/tenantSettings";
 import { gradingOf } from "../services/reportCardBuilders";
 import { computeSchoolAnalytics, normalizeGender, type AnalyticsRow } from "../services/reportAnalytics.service";
+import { countsInClass, releaseResolver } from "../services/reportCardRelease";
 import { getMisToken, resolveAcademicYearId, resolveCurrentAcademicPeriodNames } from "../utils/misUtils";
 import { filterCardStudents } from "../utils/reportCardAccess";
 import { sendControllerError } from "../utils/controllerErrors";
@@ -97,17 +98,21 @@ export const getSchoolReports = async (req: Request, res: Response) => {
     const snapBy = new Map<number, ReportCardDocument>();
     for (const s of snaps.sort((a, b) => a.version - b.version)) snapBy.set(s.report_card_id, s.payload as ReportCardDocument);
 
+    // "Complete marks only" classes rank only the cards with every mark in.
+    const release = await releaseResolver(cards);
     const rows: AnalyticsRow[] = [];
     let drafts = 0;
     let truncated = false;
     for (const c of cards) {
       let subjects: Record<number, number> = {};
+      let counted = true;
       let docStudent: ReportCardDocument["student"] | null = null;
       if (isFrozen(c.status)) {
         const doc = snapBy.get(c.id!) ?? (await frozenDocument(req, c));
         if (!doc) continue;
         docStudent = doc.student;
         for (const g of doc.groups) for (const s of g.subjects) if (s.total != null) subjects[s.subject_id] = s.total;
+        counted = doc.completeness?.counted !== false;
       } else {
         if (drafts >= MAX_DRAFTS) {
           truncated = true;
@@ -116,6 +121,7 @@ export const getSchoolReports = async (req: Request, res: Response) => {
         drafts++;
         const g = await computeCardGrades(c, gradingOf(scheme));
         subjects = Object.fromEntries(g.grades.map((x) => [x.subject_id, x.total_score]));
+        counted = countsInClass(release({ class_group_id: classOf(c), grade_id: c.grade_id ?? null, term: c.term, academic_year: c.academic_year }).settings, g);
       }
       const totals = Object.values(subjects);
       const d = dirBy.get(c.student_id);
@@ -132,6 +138,7 @@ export const getSchoolReports = async (req: Request, res: Response) => {
         program_name: (cg != null ? groupBy.get(cg)?.program_name : null) ?? docStudent?.program_name ?? null,
         term: c.term,
         status: c.status,
+        counted,
         subjects,
         average: totals.length ? Math.round((totals.reduce((a, b) => a + b, 0) / totals.length) * 100) / 100 : null,
         attendance: {

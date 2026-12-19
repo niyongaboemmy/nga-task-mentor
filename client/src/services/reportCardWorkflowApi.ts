@@ -68,7 +68,32 @@ export interface CallerCan {
   edit_settings: boolean;
   /** May write class-teacher comments / rate attributes (older servers omit it). */
   comment?: boolean;
+  /** Release settings, audiences and the view / download / print holds. */
+  manage_release?: boolean;
+  /** May leave a student out of a round (and include them again). */
+  leave_out?: boolean;
+  export_pdf?: boolean;
 }
+
+/** A card's holds (services/reportCardControlsApi.ts). */
+export interface CardHolds {
+  /** The student and parents can't open the card. */
+  view: boolean;
+  /** The student and parents can't download the PDF. */
+  download: boolean;
+  /** Nobody can print the card or get its PDF. */
+  print: boolean;
+  /** Left out of review / approve / publish rounds. */
+  approval: boolean;
+  reason: string | null;
+  approval_reason: string | null;
+  at?: string | null;
+}
+
+export const RELEASE_FIELDS = ["complete_marks_only", "audience_student", "audience_parent", "audience_teacher", "student_download"] as const;
+export type ReleaseField = (typeof RELEASE_FIELDS)[number];
+export type ReleaseSettings = Record<ReleaseField, boolean>;
+export type ReleaseSource = "class_group" | "grade" | "school";
 
 export interface CycleRow {
   class_group_id: number;
@@ -147,9 +172,15 @@ export interface WorkbenchStudent {
     publish_at: string | null;
     returned_reason: string | null;
     editable: boolean;
+    /** Absent on servers before report card controls. */
+    holds?: CardHolds;
   };
   /** total: mark out of 100 over the assessed work; covered: weight (of 100) that has marks. */
   subjects: Record<number, WorkbenchCell>;
+  /** Marks mapped on the card that are not recorded (nor absent / exempt). */
+  missing_marks?: number;
+  /** false = left out of the class average and positions (the class counts complete cards only). */
+  counted?: boolean;
   average: number | null;
   has_comment: boolean;
   attributes_rated: number;
@@ -162,7 +193,9 @@ export interface WorkbenchStudent {
 }
 
 export interface WorkbenchData {
-  class_group: { id: number; name: string; grade_name: string | null; program_name: string | null };
+  class_group: { id: number; name: string; grade_id?: number | null; grade_name: string | null; program_name: string | null };
+  /** The class's release settings and where each comes from (its own, its grade's, the school's). */
+  release?: { settings: ReleaseSettings; sources: Record<ReleaseField, ReleaseSource> };
   term: string;
   academic_year: string;
   cycle: CycleSettings & { id: number };
@@ -177,7 +210,19 @@ export interface WorkbenchData {
   };
   subjects: WorkbenchSubject[];
   students: WorkbenchStudent[];
-  counts: { draft: number; reviewed: number; approved: number; published: number; scheduled: number; ready: number };
+  counts: {
+    draft: number;
+    reviewed: number;
+    approved: number;
+    published: number;
+    scheduled: number;
+    ready: number;
+    left_out?: number;
+    incomplete?: number;
+    print_held?: number;
+    view_held?: number;
+    download_held?: number;
+  };
   blockers: Array<{ code: string; students: number; example: string }>;
   can: CallerCan;
   roster_complete: boolean;
@@ -415,6 +460,8 @@ export const ReportCardWorkflowApi = {
     reason?: string | null;
     publish_at?: string | null;
     reopen_subject_ids?: number[];
+    /** publish only: who may see the cards (saved as each class's release settings). */
+    audience?: { student?: boolean; parent?: boolean; teacher?: boolean };
   }): Promise<TransitionResponse> {
     // A refused batch answers 409 with the same body; hand it back either way.
     try {
@@ -432,9 +479,28 @@ export const ReportCardWorkflowApi = {
     return (await axios.get("/report-cycles/workbench", { params })).data;
   },
   /** Every card of the class in one PDF, ranking order: ranking cover + one card per page. */
-  async classPdf(params: { class_group_id: number; term: string; academic_year: string }): Promise<Blob> {
+  async classPdf(params: { class_group_id: number; term: string; academic_year: string; card_ids?: number[] }): Promise<Blob> {
+    return (await this.classPdfWithInfo(params)).blob;
+  },
+  /** The class PDF plus what the server left out of it (print holds, incomplete cards, cards not open to teachers). */
+  async classPdfWithInfo(params: { class_group_id: number; term: string; academic_year: string; card_ids?: number[] }): Promise<{
+    blob: Blob;
+    cards: number | null;
+    skipped: { print_held: number; incomplete: number; not_released: number };
+  }> {
+    const { card_ids, ...rest } = params;
     try {
-      return (await axios.get("/report-cycles/class-pdf", { params, responseType: "blob" })).data as Blob;
+      const res = await axios.get("/report-cycles/class-pdf", { params: { ...rest, ...(card_ids?.length ? { card_ids: card_ids.join(",") } : {}) }, responseType: "blob" });
+      const n = (h: string) => {
+        const v = Number((res.headers as Record<string, string | undefined>)?.[h]);
+        return Number.isFinite(v) ? v : 0;
+      };
+      const count = Number((res.headers as Record<string, string | undefined>)?.["x-card-count"]);
+      return {
+        blob: res.data as Blob,
+        cards: Number.isFinite(count) && count > 0 ? count : null,
+        skipped: { print_held: n("x-cards-print-held"), incomplete: n("x-cards-incomplete"), not_released: n("x-cards-not-released") },
+      };
     } catch (e) {
       // A blob error body hides the server's message: read it back out.
       const data = (e as { response?: { data?: unknown } })?.response?.data;

@@ -361,6 +361,11 @@ export interface ReportCardDocument {
   /** The builder (template) the card was made with; absent on old snapshots = normal. */
   builder?: ReportCardBuilderKind;
   /**
+   * Marks still missing on the card. `counted` false: the school counts only
+   * complete cards and a mark is missing, so the card has no position.
+   */
+  completeness?: { complete_marks_only: boolean; missing_marks: number; counted: boolean };
+  /**
    * Report Card Studio: present when the class uses a published template. The
    * server's StudioDocPayload (template_version_id, result sliced to this
    * learner, brand, school, verification); read through studioPayloadOf().
@@ -413,6 +418,8 @@ export interface ReportCardData {
   document?: ReportCardDocument;
   /** Staff only, draft cards: per subject id, marked assessments that aren't mapped. */
   unmapped?: Record<number, UnmappedMark[]>;
+  /** What the caller may do with this card (absent on older servers = everything allowed). */
+  access?: ReportCardAccess;
 }
 
 export interface ReportCardResponse {
@@ -818,4 +825,82 @@ export class ReportCardApiService {
     const response = await axios.get("/report-cards/admin/summary", { params });
     return response.data;
   }
+}
+
+// ─── Release rules and holds: what the caller may do with a card ─────────────
+// Server: services/reportCardRelease.ts (decideCardAccess).
+
+/** Why the server refused to show, download or print a card. */
+export type ReportCardAccessCode = "NOT_PUBLISHED" | "AUDIENCE_OFF" | "VIEW_HELD" | "DOWNLOAD_OFF" | "DOWNLOAD_HELD" | "PRINT_HELD";
+
+/** Who is looking at the card (manager = reviews, approves or publishes it). */
+export type ReportCardAudience = "student" | "parent" | "teacher" | "manager";
+
+export interface ReportCardAccess {
+  audience: ReportCardAudience;
+  can_download: boolean;
+  download_code: ReportCardAccessCode | null;
+  download_message: string | null;
+}
+
+const ACCESS_CODES: ReportCardAccessCode[] = ["NOT_PUBLISHED", "AUDIENCE_OFF", "VIEW_HELD", "DOWNLOAD_OFF", "DOWNLOAD_HELD", "PRINT_HELD"];
+
+export const isReportCardAccessCode = (v: unknown): v is ReportCardAccessCode => ACCESS_CODES.includes(v as ReportCardAccessCode);
+
+/** May the caller download or print? An answer without `access` (older server) allows it. */
+export const canDownloadCard = (access: ReportCardAccess | null | undefined): boolean => access?.can_download !== false;
+
+/** True when the card has no position because a mark is missing. */
+export const isNotRanked = (doc: Pick<ReportCardDocument, "completeness"> | null | undefined): boolean => doc?.completeness?.counted === false;
+
+export const NOT_RANKED_TEXT = "Not ranked: a mark is missing";
+
+export interface ReportCardApiError {
+  status: number | null;
+  code: string | null;
+  message: string | null;
+}
+
+/**
+ * What the server said when a report card call failed. A PDF call asks for a
+ * blob, so its error body arrives as a Blob holding the JSON: read it back.
+ */
+export async function readReportCardError(e: unknown): Promise<ReportCardApiError> {
+  const response = (e as { response?: { status?: number; data?: unknown } } | null)?.response;
+  let body: unknown = response?.data;
+  if (typeof Blob !== "undefined" && body instanceof Blob) {
+    try {
+      body = JSON.parse(await body.text());
+    } catch {
+      body = null;
+    }
+  }
+  const b = body && typeof body === "object" ? (body as { code?: unknown; message?: unknown }) : null;
+  return {
+    status: typeof response?.status === "number" ? response.status : null,
+    code: typeof b?.code === "string" ? b.code : null,
+    message: typeof b?.message === "string" && b.message.trim() ? b.message : null,
+  };
+}
+
+/**
+ * Save a PDF the server returned. Anything that is not a PDF (a JSON error
+ * that slipped through as a blob) is thrown in the same shape as a failed
+ * call, so it is never written to a ".pdf" file.
+ */
+export async function savePdfBlob(blob: Blob, filename: string): Promise<void> {
+  const type = (blob?.type ?? "").toLowerCase();
+  if (!(blob instanceof Blob) || type.includes("json") || type.startsWith("text/")) {
+    const refused = new Error("The server did not return a PDF") as Error & { response?: { data: unknown } };
+    refused.response = { data: blob };
+    throw refused;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
