@@ -10,6 +10,8 @@ import {
   signoffSubject,
   importAttendance,
 } from "../controllers/reportCardWorkflow.controller";
+import { getReleaseSettings, putReleaseSettings, getClassAccess, getControlEvents } from "../controllers/reportCardRelease.controller";
+import { releaseSettingsSchema } from "../validations/reportCardRelease.validation";
 import {
   cycleSettingsSchema,
   signoffSchema,
@@ -34,6 +36,19 @@ router.put(
   validateBody(cycleSettingsSchema),
   putCycleSettings,
 );
+
+// Release settings (who sees a published card, who counts): the school's
+// default, then a grade's and a class's own. Who may change which is decided
+// per field in the controller; the trail of every change is control-events.
+router.get("/release-settings", authorizePermission(...MANAGERS), getReleaseSettings);
+router.put(
+  "/release-settings",
+  authorizePermission("REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"),
+  validateBody(releaseSettingsSchema),
+  putReleaseSettings,
+);
+router.get("/access", authorizePermission("REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH", "REPORT_CARDS_VIEW_ALL"), getClassAccess);
+router.get("/control-events", authorizePermission("REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"), getControlEvents);
 
 // A subject teacher's "my marks for this class are final" (and the reverse).
 router.get("/signoff/preview", authorizePermission("REPORT_CARDS_EDIT", "REPORT_CARDS_CREATE"), previewSignoff);

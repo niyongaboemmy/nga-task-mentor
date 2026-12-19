@@ -2,10 +2,17 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Download, Loader2, AlertTriangle, GraduationCap } from "lucide-react";
 import { toast } from "react-toastify";
 import Modal from "../ui/Modal";
+import AccessNotice, { accessNoticeText } from "./controls/AccessNotice";
+import Tooltip from "../ui/Tooltip";
 import {
   ReportCardApiService,
   scoreToLetterGrade,
+  isReportCardAccessCode,
+  readReportCardError,
+  savePdfBlob,
   type AnnualReportCardData,
+  type ReportCardAccessCode,
+  type ReportCardAudience,
 } from "../../services/reportCardApi";
 
 export interface AnnualReportCardPreviewProps {
@@ -16,6 +23,14 @@ export interface AnnualReportCardPreviewProps {
   academicYear: string;
   /** Needed to resolve the canonical term list for "missing term" flagging — omit if unknown. */
   academicYearId?: number;
+  /** Who is reading, when the opener knows: only for the wording of a refusal. */
+  audience?: ReportCardAudience;
+  /**
+   * Set when the opener already knows the PDF is closed to this reader (a term
+   * card that is print-held, or downloads turned off): the button is disabled
+   * with the reason instead of failing on click.
+   */
+  downloadBlockedCode?: ReportCardAccessCode | null;
 }
 
 function fmt(n: number): string {
@@ -35,11 +50,17 @@ export default function AnnualReportCardPreview({
   studentName,
   academicYear,
   academicYearId,
+  audience,
+  downloadBlockedCode = null,
 }: AnnualReportCardPreviewProps) {
   const [data, setData] = useState<AnnualReportCardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
+  // The annual PDF follows every term card's rules: one refused term closes it.
+  const [refused, setRefused] = useState<ReportCardAccessCode | null>(null);
+  const blockedCode = refused ?? downloadBlockedCode;
+  const blockedReason = blockedCode ? accessNoticeText(blockedCode, audience) : "";
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -68,6 +89,10 @@ export default function AnnualReportCardPreview({
   }, [isOpen, fetchData]);
 
   const handleDownloadPdf = async () => {
+    if (blockedCode) {
+      toast.error(blockedReason);
+      return;
+    }
     setDownloading(true);
     try {
       const blob = await ReportCardApiService.generateAnnualPdf({
@@ -75,16 +100,13 @@ export default function AnnualReportCardPreview({
         academic_year: academicYear,
         academic_year_id: academicYearId,
       });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `AnnualReport-${studentName.replace(/\s+/g, "_")}-${academicYear}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      toast.error("PDF download failed. Please try again.");
+      await savePdfBlob(blob, `AnnualReport-${studentName.replace(/\s+/g, "_")}-${academicYear}.pdf`);
+      toast.success("Annual summary downloaded.");
+    } catch (e) {
+      // A refusal arrives as a blob: say what the server said and save nothing.
+      const err = await readReportCardError(e);
+      toast.error(err.message ?? "PDF download failed. Please try again.");
+      if (isReportCardAccessCode(err.code)) setRefused(err.code);
     } finally {
       setDownloading(false);
     }
@@ -104,8 +126,11 @@ export default function AnnualReportCardPreview({
       size="xl"
     >
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+        <div className="space-y-4 animate-pulse" role="status" aria-label="Loading the annual summary" data-testid="annual-skeleton">
+          <div className="h-4 w-48 rounded-full bg-gray-200 dark:bg-gray-700" />
+          <div className="h-40 rounded-2xl bg-gray-100 dark:bg-gray-800" />
+          <div className="h-4 w-40 rounded-full bg-gray-200 dark:bg-gray-700" />
+          <div className="h-24 rounded-2xl bg-gray-100 dark:bg-gray-800" />
         </div>
       ) : error ? (
         <div className="text-center py-12">
@@ -245,19 +270,26 @@ export default function AnnualReportCardPreview({
             </div>
           )}
 
-          <div className="flex justify-end pt-2">
-            <button
-              onClick={handleDownloadPdf}
-              disabled={downloading || data.annual_grades.length === 0}
-              className="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {downloading ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4" />
-              )}
-              Download Annual PDF
-            </button>
+          <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+            {blockedCode && <AccessNotice variant="inline" code={blockedCode} audience={audience} className="min-w-0 flex-1" />}
+            {/* aria-disabled, not disabled: the button stays focusable so the reason can be read. */}
+            <Tooltip label={blockedReason} disabled={!blockedCode}>
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={downloading || data.annual_grades.length === 0}
+                aria-disabled={!!blockedCode || downloading || data.annual_grades.length === 0}
+                data-testid="annual-download"
+                className={`inline-flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-full text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${blockedCode ? "opacity-50 cursor-not-allowed hover:bg-blue-600" : ""}`}
+              >
+                {downloading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                Download Annual PDF
+              </button>
+            </Tooltip>
           </div>
         </div>
       ) : null}

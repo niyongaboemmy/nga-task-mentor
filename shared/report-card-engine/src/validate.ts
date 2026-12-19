@@ -181,7 +181,7 @@ function run(raw: unknown, opts: ValidateOptions, out: ValidationIssue[]) {
       }
     }
   }
-  if (!isObj(calc.overall) || (calc.overall.weighting !== "equal" && calc.overall.weighting !== "by_max"))
+  if (!isObj(calc.overall) || (calc.overall.weighting !== "equal" && calc.overall.weighting !== "by_max" && calc.overall.weighting !== "by_weight"))
     block("calculation.overall.weighting", "INVALID_SHAPE", "Pick how the overall average is made.");
   if (!isObj(calc.rank) || typeof calc.rank.enabled !== "boolean") block("calculation.rank.enabled", "INVALID_SHAPE", "Ranking is on or off.");
 

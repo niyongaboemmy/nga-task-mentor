@@ -1,0 +1,1471 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- the mocked API reads loose JSON bodies */
+/**
+ * E2E: report card controls (release settings, student access, history, the
+ * workbench's leave-out and publish dialogs, subject weights on the sample
+ * card, and what a student sees when a card is held).
+ *
+ * The API is fully mocked: a catch-all answers every /api call, so nothing
+ * reaches a real server. Every screen is shot on a desktop (1440x900) and a
+ * phone (390x844), in light and dark, into $RC_SHOTS (default
+ * test-results/report-card-controls-shots). All names are invented.
+ *
+ *   npx vite --port 5174   (the dev server, in another terminal)
+ *   RC_SHOTS=/some/dir npx playwright test e2e/report-card-controls.spec.ts --project=chromium
+ *   (RC_CHROME=/path/to/chrome-headless-shell uses that browser when the pinned build is not installed)
+ */
+import fs from "node:fs";
+import { test, expect, type Page, type Route } from "@playwright/test";
+import { CORS_HEADERS } from "./helpers/auth";
+
+const SHOTS = process.env.RC_SHOTS || "test-results/report-card-controls-shots";
+
+// A machine whose Playwright browser cache holds another Chromium build than the pinned one can point at it.
+if (process.env.RC_CHROME)
+  test.use({ launchOptions: { executablePath: process.env.RC_CHROME } });
+
+test.skip(
+  ({ browserName }) => browserName !== "chromium",
+  "mocked sign-in runs on Chromium",
+);
+test.skip(
+  () => test.info().project.name === "mobile",
+  "this spec sets its own phone viewport",
+);
+test.beforeAll(() => fs.mkdirSync(SHOTS, { recursive: true }));
+
+const SIZES = [
+  { name: "desktop", width: 1440, height: 900 },
+  { name: "phone", width: 390, height: 844 },
+] as const;
+const THEMES = ["light", "dark"] as const;
+type Size = (typeof SIZES)[number];
+type Theme = (typeof THEMES)[number];
+
+const TERM = "Term 1";
+const YEAR = "2030-2031";
+const PERIOD = { term: TERM, academic_year: YEAR };
+
+const STAFF_PERMISSIONS = [
+  "REPORT_CARDS_VIEW_ALL",
+  "REPORT_CARDS_CREATE",
+  "REPORT_CARDS_EDIT",
+  "REPORT_CARDS_REVIEW",
+  "REPORT_CARDS_APPROVE",
+  "REPORT_CARDS_PUBLISH",
+  "REPORT_CARDS_COMMENT",
+  "REPORT_CARDS_EXPORT_PDF",
+  "REPORT_CARD_TEMPLATES_MANAGE",
+  "DASHBOARD_VIEW_INSTRUCTOR",
+  "ACADEMICS_VIEW",
+  "COURSES_VIEW",
+  "COURSES_VIEW_GRADES",
+  "USERS_VIEW_ALL",
+];
+const STUDENT_PERMISSIONS = [
+  "USERS_VIEW_SELF",
+  "COURSES_VIEW",
+  "COURSES_VIEW_OWN_GRADES",
+  "REPORT_CARDS_VIEW_OWN",
+  "REPORT_CARDS_EXPORT_PDF",
+  "DASHBOARD_VIEW_STUDENT",
+  "ACADEMICS_VIEW",
+];
+
+const USERS = {
+  admin: {
+    id: "1",
+    user_id: 1,
+    first_name: "Dara",
+    last_name: "Mbeki",
+    email: "dara.mbeki@school.example",
+    role: "admin",
+    roleId: 1,
+    roleName: "super_admin",
+    localPermissions: STAFF_PERMISSIONS,
+  },
+  student: {
+    id: "48",
+    user_id: 48,
+    first_name: "Avo",
+    last_name: "Lindqvist",
+    email: "avo.lindqvist@school.example",
+    role: "student",
+    roleId: 3,
+    roleName: "student",
+    localPermissions: STUDENT_PERMISSIONS,
+  },
+};
+
+const json = (route: Route, body: unknown, status = 200) =>
+  route.fulfill({
+    status,
+    contentType: "application/json",
+    headers: CORS_HEADERS,
+    body: JSON.stringify(body),
+  });
+
+// ─── Mock data ───────────────────────────────────────────────────────────────
+
+const FIELDS = [
+  "complete_marks_only",
+  "audience_student",
+  "audience_parent",
+  "audience_teacher",
+  "student_download",
+] as const;
+const SCHOOL = {
+  complete_marks_only: false,
+  audience_student: true,
+  audience_parent: true,
+  audience_teacher: true,
+  student_download: true,
+};
+const NONE = {
+  complete_marks_only: null,
+  audience_student: null,
+  audience_parent: null,
+  audience_teacher: null,
+  student_download: null,
+};
+const FROM_SCHOOL = {
+  complete_marks_only: "school",
+  audience_student: "school",
+  audience_parent: "school",
+  audience_teacher: "school",
+  student_download: "school",
+};
+const ALL = {
+  complete_marks_only: true,
+  audience_student: true,
+  audience_parent: true,
+  audience_teacher: true,
+  student_download: true,
+};
+const counts = (published: number, over: Record<string, number> = {}) => ({
+  students: 6,
+  cards: 5,
+  published,
+  approved: 0,
+  view_held: 0,
+  download_held: 0,
+  print_held: 0,
+  left_out: 0,
+  ...over,
+});
+
+const overview = () => ({
+  ...PERIOD,
+  fields: [...FIELDS],
+  school: { ...SCHOOL },
+  grades: [
+    {
+      grade_id: 10,
+      name: "Senior Four",
+      own: { ...NONE, audience_parent: false },
+      effective: { ...SCHOOL, audience_parent: false },
+      sources: { ...FROM_SCHOOL, audience_parent: "grade" },
+      class_group_ids: [1, 2],
+      published: 5,
+    },
+    {
+      grade_id: 11,
+      name: "Senior Five",
+      own: { ...NONE },
+      effective: { ...SCHOOL },
+      sources: { ...FROM_SCHOOL },
+      class_group_ids: [3],
+      published: 0,
+    },
+  ],
+  classes: [
+    {
+      class_group_id: 1,
+      name: "Senior Four Alpha",
+      grade_id: 10,
+      grade_name: "Senior Four",
+      program_name: "Sciences",
+      own: { ...NONE, student_download: false },
+      effective: { ...SCHOOL, audience_parent: false, student_download: false },
+      sources: {
+        ...FROM_SCHOOL,
+        audience_parent: "grade",
+        student_download: "class_group",
+      },
+      counts: counts(5, {
+        view_held: 1,
+        download_held: 1,
+        print_held: 2,
+        left_out: 1,
+      }),
+    },
+    {
+      class_group_id: 2,
+      name: "Senior Four Beta",
+      grade_id: 10,
+      grade_name: "Senior Four",
+      program_name: "Humanities and Languages",
+      own: { ...NONE, complete_marks_only: true },
+      effective: {
+        ...SCHOOL,
+        audience_parent: false,
+        complete_marks_only: true,
+      },
+      sources: {
+        ...FROM_SCHOOL,
+        audience_parent: "grade",
+        complete_marks_only: "class_group",
+      },
+      counts: counts(0),
+    },
+    {
+      class_group_id: 3,
+      name: "Senior Five Gamma",
+      grade_id: 11,
+      grade_name: "Senior Five",
+      program_name: null,
+      own: { ...NONE },
+      effective: { ...SCHOOL },
+      sources: { ...FROM_SCHOOL },
+      counts: counts(0),
+    },
+  ],
+  can: { ...ALL },
+  can_hold: true,
+});
+
+const holds = (over: Record<string, unknown> = {}) => ({
+  view: false,
+  download: false,
+  print: false,
+  approval: false,
+  reason: null,
+  approval_reason: null,
+  ...over,
+});
+
+/** A mix: no holds, each hold, every hold with a long reason, a draft card and a student with no card. */
+const accessStudents = () => [
+  {
+    student_id: 101,
+    name: "Avo Lindqvist",
+    registration_number: "R-2030-101",
+    card: {
+      id: 501,
+      status: "published",
+      version: 1,
+      published_at: "2026-03-28T08:00:00Z",
+      holds: holds(),
+    },
+  },
+  {
+    student_id: 102,
+    name: "Bexley Okoro",
+    registration_number: "R-2030-102",
+    card: {
+      id: 502,
+      status: "published",
+      version: 2,
+      published_at: "2026-03-28T08:00:00Z",
+      holds: holds({ view: true, reason: "Fees to clear" }),
+    },
+  },
+  {
+    student_id: 103,
+    name: "Cirro Vantongeren-Abernathy",
+    registration_number: "R-2030-103",
+    card: {
+      id: 503,
+      status: "published",
+      version: 1,
+      published_at: "2026-03-28T08:00:00Z",
+      holds: holds({
+        download: true,
+        print: true,
+        reason: "Library books to return before the card can leave the school",
+      }),
+    },
+  },
+  {
+    student_id: 104,
+    name: "Delphine Marwa",
+    registration_number: null,
+    card: {
+      id: 504,
+      status: "approved",
+      version: 0,
+      published_at: null,
+      holds: holds({
+        approval: true,
+        approval_reason: "Waiting for a late exam paper",
+      }),
+    },
+  },
+  {
+    student_id: 105,
+    name: "Emeka Solberg",
+    registration_number: "R-2030-105",
+    card: {
+      id: 505,
+      status: "published",
+      version: 1,
+      published_at: "2026-03-28T08:00:00Z",
+      holds: holds({
+        view: true,
+        download: true,
+        print: true,
+        reason: "Records under review",
+      }),
+    },
+  },
+  {
+    student_id: 106,
+    name: "Fenna Kiplagat",
+    registration_number: "R-2030-106",
+    card: null,
+  },
+];
+
+const events = () => [
+  {
+    id: 6,
+    scope: "card",
+    scope_id: null,
+    class_group_id: 1,
+    report_card_id: 503,
+    student_id: 103,
+    student_name: "Cirro Vantongeren-Abernathy",
+    field: "print_hold",
+    old_value: "off",
+    new_value: "on",
+    reason: "Library books to return before the card can leave the school",
+    actor_name: "Dara Mbeki",
+    at: new Date(Date.now() - 20 * 60_000).toISOString(),
+  },
+  {
+    id: 5,
+    scope: "card",
+    scope_id: null,
+    class_group_id: 1,
+    report_card_id: 502,
+    student_id: 102,
+    student_name: "Bexley Okoro",
+    field: "view_hold",
+    old_value: "off",
+    new_value: "on",
+    reason: "Fees to clear",
+    actor_name: "Dara Mbeki",
+    at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+  },
+  {
+    id: 4,
+    scope: "card",
+    scope_id: null,
+    class_group_id: 1,
+    report_card_id: 504,
+    student_id: 104,
+    student_name: "Delphine Marwa",
+    field: "approval_hold",
+    old_value: "off",
+    new_value: "on",
+    reason: "Waiting for a late exam paper",
+    actor_name: "Ilse Tanaka",
+    at: new Date(Date.now() - 26 * 3600_000).toISOString(),
+  },
+  {
+    id: 3,
+    scope: "class_group",
+    scope_id: 1,
+    class_group_id: 1,
+    report_card_id: null,
+    student_id: null,
+    student_name: null,
+    field: "student_download",
+    old_value: "inherited",
+    new_value: "off",
+    reason: null,
+    actor_name: "Dara Mbeki",
+    at: new Date(Date.now() - 3 * 86400_000).toISOString(),
+  },
+  {
+    id: 2,
+    scope: "grade",
+    scope_id: 10,
+    class_group_id: null,
+    report_card_id: null,
+    student_id: null,
+    student_name: null,
+    field: "audience_parent",
+    old_value: "inherited",
+    new_value: "off",
+    reason: "Parents' evening comes first",
+    actor_name: "Ilse Tanaka",
+    at: "2026-03-02T10:00:00.000Z",
+  },
+  {
+    id: 1,
+    scope: "school",
+    scope_id: null,
+    class_group_id: null,
+    report_card_id: null,
+    student_id: null,
+    student_name: null,
+    field: "complete_marks_only",
+    old_value: "on",
+    new_value: "off",
+    reason: null,
+    actor_name: null,
+    at: "2026-02-20T10:00:00.000Z",
+  },
+];
+
+const SCHEME = {
+  builder: "normal",
+  tvet: {
+    district: "",
+    sector: "",
+    school_email: "",
+    school_phone: "",
+    headmaster_name: "",
+    qualification_title: "",
+    default_module_weight: 100,
+    module_weights: {},
+    show_attendance: false,
+    show_attributes: false,
+  },
+  category_weights: { CW: 15, HW: 10, MD: 25, EOT: 50 },
+  pass_mark: 50,
+  attributes: ["Punctuality", "Team work", "Respect"],
+  subject_groups: [],
+  show_position: true,
+  show_class_average: true,
+  show_subject_teacher: true,
+  head_title: "Head Teacher",
+  require_distinct_approver: false,
+};
+const BANDS = [
+  { min: 80, letter: "A", remark: "Excellent" },
+  { min: 65, letter: "B", remark: "Very good" },
+  { min: 50, letter: "C", remark: "Good" },
+  { min: 0, letter: "D", remark: "Needs support" },
+];
+const PROFILE = {
+  school_id: 1,
+  name: "Sample Hill School",
+  address: "12 Example Road",
+  district: "Northfield",
+  contact_email: "office@school.example",
+  contact_phone: "0700 000 000",
+  sector: null,
+  trade: null,
+  qualification_title: null,
+  head_teacher_name: "Ilse Tanaka",
+  logo_url: null,
+};
+
+const SUBJECTS = [
+  { subject_id: 11, name: "Mathematics", code: "MAT" },
+  { subject_id: 12, name: "Physics", code: "PHY" },
+  { subject_id: 13, name: "History and Citizenship Education", code: "HIS" },
+  { subject_id: 14, name: "English Language", code: "ENG" },
+];
+
+const wbStudent = (
+  id: number,
+  name: string,
+  status: string,
+  h: Record<string, unknown> = {},
+  over: Record<string, unknown> = {},
+) => ({
+  student_id: id,
+  name,
+  registration_number: `R-2030-${id}`,
+  gender: id % 2 ? "F" : "M",
+  card: {
+    id: 500 + id,
+    uuid: `uuid-${id}`,
+    status,
+    version: status === "published" ? 1 : 0,
+    reviewed_at: null,
+    approved_at: null,
+    published_at: null,
+    publish_at: null,
+    returned_reason: null,
+    editable: status === "draft",
+    holds: holds(h),
+  },
+  subjects: Object.fromEntries(
+    SUBJECTS.map((s, i) => [
+      s.subject_id,
+      { total: 58 + ((id * 7 + i * 5) % 38), missing: 0, covered: 100 },
+    ]),
+  ),
+  missing_marks: 0,
+  counted: true,
+  average: 60 + ((id * 3) % 30),
+  has_comment: true,
+  attributes_rated: 3,
+  attendance_days: 58,
+  attendance_source: "imported",
+  blockers: [],
+  warnings: [],
+  changed_since_approval: 0,
+  actions:
+    status === "draft"
+      ? ["review"]
+      : status === "reviewed"
+        ? ["approve", "return"]
+        : status === "approved"
+          ? ["publish", "reopen"]
+          : ["unpublish"],
+  ...over,
+});
+
+const workbenchStudents = () => [
+  wbStudent(1, "Avo Lindqvist", "approved"),
+  wbStudent(2, "Bexley Okoro", "approved", {
+    view: true,
+    reason: "Fees to clear",
+  }),
+  wbStudent(3, "Cirro Vantongeren-Abernathy", "approved", {
+    download: true,
+    print: true,
+    reason: "Library books to return",
+  }),
+  wbStudent(4, "Delphine Marwa", "approved", {
+    approval: true,
+    approval_reason: "Waiting for a late exam paper",
+  }),
+  wbStudent(
+    5,
+    "Emeka Solberg",
+    "reviewed",
+    {},
+    { missing_marks: 2, counted: false },
+  ),
+  wbStudent(6, "Fenna Kiplagat", "reviewed", {
+    approval: true,
+    approval_reason: "Marks under query with the subject teacher",
+  }),
+  wbStudent(7, "Goran Achterberg", "draft"),
+  wbStudent(8, "Hana Oyelaran", "published", {
+    print: true,
+    reason: "Records under review",
+  }),
+];
+
+const workbench = () => {
+  const students = workbenchStudents();
+  const n = (f: (s: (typeof students)[number]) => unknown) =>
+    students.filter(f).length;
+  return {
+    class_group: {
+      id: 1,
+      name: "Senior Four Alpha",
+      grade_id: 10,
+      grade_name: "Senior Four",
+      program_name: "Sciences",
+    },
+    release: {
+      settings: {
+        complete_marks_only: true,
+        audience_student: true,
+        audience_parent: false,
+        audience_teacher: true,
+        student_download: false,
+      },
+      sources: {
+        complete_marks_only: "school",
+        audience_student: "school",
+        audience_parent: "grade",
+        audience_teacher: "school",
+        student_download: "class_group",
+      },
+    },
+    ...PERIOD,
+    cycle: {
+      id: 1,
+      marks_due_at: null,
+      review_due_at: null,
+      publish_at: null,
+      next_term_begins_on: null,
+    },
+    scheme: {
+      attributes: SCHEME.attributes,
+      pass_mark: 50,
+      require_distinct_approver: false,
+      category_weights: SCHEME.category_weights,
+    },
+    subjects: SUBJECTS.map((s) => ({
+      subject_id: s.subject_id,
+      name: s.name,
+      code: s.code,
+      teachers: ["Ilse Tanaka"],
+      i_teach: false,
+      mapped_cards: students.length,
+      total_cards: students.length,
+      missing_marks: s.subject_id === 12 ? 2 : 0,
+      signoff: {
+        status: "submitted",
+        submitted_by: "Ilse Tanaka",
+        submitted_at: "2026-03-20T09:00:00Z",
+        returned_reason: null,
+      },
+    })),
+    students,
+    counts: {
+      draft: n((s) => s.card.status === "draft"),
+      reviewed: n((s) => s.card.status === "reviewed"),
+      approved: n((s) => s.card.status === "approved"),
+      published: n((s) => s.card.status === "published"),
+      scheduled: 0,
+      ready: 3,
+      left_out: n((s) => s.card.holds.approval),
+      incomplete: 1,
+      print_held: n((s) => s.card.holds.print),
+      view_held: n((s) => s.card.holds.view),
+      download_held: n((s) => s.card.holds.download),
+    },
+    blockers: [],
+    can: {
+      review: true,
+      approve: true,
+      publish: true,
+      edit_settings: true,
+      comment: true,
+      manage_release: true,
+      leave_out: true,
+      export_pdf: true,
+    },
+    roster_complete: true,
+  };
+};
+
+const weightSubjects = () => ({
+  builder: "normal",
+  class_group_id: 1,
+  class_name: "Senior Four Alpha",
+  default_weight: 1,
+  limits: { min: 0.01, max: 1000, step: 0.5 },
+  subjects: SUBJECTS.map((s) => ({
+    ...s,
+    category: null,
+    weight: s.subject_id === 12 ? 2 : 1,
+    source: s.subject_id === 12 ? "school" : "default",
+    mis_weight: null,
+    override: s.subject_id === 12 ? 2 : null,
+  })),
+});
+
+const cycles = () => ({
+  ...PERIOD,
+  classes: overview().classes.map((c) => ({
+    class_group_id: c.class_group_id,
+    name: c.name,
+    grade_name: c.grade_name,
+    program_name: c.program_name,
+    students: 8,
+    counts: {
+      draft: 1,
+      reviewed: 2,
+      approved: 4,
+      published: 1,
+      not_started: 0,
+    },
+    subjects_total: 4,
+    subjects_submitted: 4,
+    i_teach: false,
+    cycle: {
+      id: c.class_group_id,
+      marks_due_at: null,
+      review_due_at: null,
+      publish_at: null,
+      next_term_begins_on: null,
+    },
+  })),
+  can: {
+    review: true,
+    approve: true,
+    publish: true,
+    edit_settings: true,
+    comment: true,
+    manage_release: true,
+    leave_out: true,
+    export_pdf: true,
+  },
+});
+
+// ─── Setup ───────────────────────────────────────────────────────────────────
+
+interface Mock {
+  calls: { method: string; path: string; body?: unknown }[];
+  /** Paths the catch-all answered (nothing specific mocked them). */
+  fallback: Set<string>;
+}
+
+/** What the student's own card answers: 200 with the card, or a refusal code. */
+type StudentCard =
+  | { ok: true; canDownload: boolean; downloadCode?: string }
+  | { ok: false; code: string };
+
+async function setup(
+  page: Page,
+  opts: {
+    size: Size;
+    theme: Theme;
+    as?: keyof typeof USERS;
+    studentCard?: StudentCard;
+  },
+): Promise<Mock> {
+  const mock: Mock = { calls: [], fallback: new Set() };
+  const user = USERS[opts.as ?? "admin"];
+  const state = {
+    overview: overview(),
+    access: accessStudents(),
+    workbench: workbench(),
+    weights: weightSubjects(),
+  };
+
+  if (process.env.RC_DEBUG) {
+    page.on("pageerror", (e) =>
+      console.log("PAGEERROR", e.message.slice(0, 600)),
+    );
+    page.on(
+      "console",
+      (m) =>
+        m.type() === "error" && console.log("CONSOLE", m.text().slice(0, 400)),
+    );
+    page.on("close", () =>
+      console.log("FALLBACK", [...mock.fallback].join(" | ")),
+    );
+  }
+  await page.addInitScript(
+    ({ u, theme }) => {
+      localStorage.setItem("token", "fake-e2e-jwt");
+      localStorage.setItem("user", JSON.stringify(u));
+      localStorage.setItem("isAuthenticated", "true");
+      localStorage.setItem("theme", theme);
+      // The app switcher's first-time hint would cover the menu.
+      document.cookie = "nga_sw=open; path=/";
+      sessionStorage.setItem("nga.installDismissedThisSession", "1");
+      sessionStorage.setItem("nga.installPillHidden", "1");
+    },
+    { u: user, theme: opts.theme },
+  );
+
+  // The API lives at <origin>/api/...; the dev server's own modules (/taskmentor/src/.../api/...) are left alone.
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      const req = route.request();
+      const method = req.method();
+      if (method === "OPTIONS")
+        return route.fulfill({ status: 204, headers: CORS_HEADERS });
+      const url = new URL(req.url());
+      const path = url.pathname.replace(/^.*?\/api/, "");
+      const q = url.searchParams;
+      let body: any;
+      try {
+        body = method === "GET" ? undefined : req.postDataJSON();
+      } catch {
+        body = undefined;
+      }
+      mock.calls.push({ method, path, body });
+      const ok = (data: unknown, extra: Record<string, unknown> = {}) =>
+        json(route, { success: true, data, ...extra });
+
+      if (path === "/auth/me")
+        return ok({
+          user,
+          roles: [{ role_id: user.roleId, name: user.roleName }],
+          permissions: [],
+          currentAcademicYear: {
+            academic_year_id: 1,
+            name: YEAR,
+            is_current: 1,
+          },
+          currentAcademicTerms: [
+            { academic_term_id: 1, name: TERM, is_current: 1 },
+          ],
+        });
+      if (path === "/academics/years")
+        return ok([{ academic_year_id: 1, name: YEAR, is_current: 1 }]);
+      if (path === "/academics/terms")
+        return ok([
+          {
+            academic_term_id: 1,
+            academic_year_id: 1,
+            name: TERM,
+            is_current: 1,
+          },
+          {
+            academic_term_id: 2,
+            academic_year_id: 1,
+            name: "Term 2",
+            is_current: 0,
+          },
+        ]);
+
+      // Settings page
+      if (path === "/report-cards/scheme")
+        return method === "GET"
+          ? ok({ scheme: SCHEME, bands: BANDS })
+          : ok({ scheme: { ...SCHEME, ...(body?.scheme ?? {}) } });
+      if (path === "/report-cards/card-logo")
+        return ok({
+          source: "none",
+          url: null,
+          logo_height: 64,
+          logo_max_width: 200,
+          etag: "e1",
+          can_edit: true,
+          school: {
+            name: PROFILE.name,
+            logo_url: null,
+            has_documents_logo: false,
+            can_edit: true,
+          },
+        });
+      if (path === "/courses")
+        return json(route, {
+          success: true,
+          count: SUBJECTS.length,
+          data: SUBJECTS.map((s) => ({
+            id: s.subject_id,
+            title: s.name,
+            code: s.code,
+          })),
+        });
+      if (path === "/report-cycles/release-settings") {
+        if (method === "GET") return ok(state.overview);
+        const { scope, scope_id, settings } = body as {
+          scope: string;
+          scope_id?: number;
+          settings: Record<string, boolean | null>;
+        };
+        if (scope === "school") {
+          Object.assign(state.overview.school, settings);
+          return ok({ scope, effective: state.overview.school });
+        }
+        const row: any =
+          scope === "grade"
+            ? state.overview.grades.find((g) => g.grade_id === scope_id)
+            : state.overview.classes.find((c) => c.class_group_id === scope_id);
+        for (const [k, v] of Object.entries(settings)) {
+          row.own[k] = v;
+          row.effective[k] = v ?? (state.overview.school as any)[k];
+          row.sources[k] = v == null ? "school" : scope;
+        }
+        return ok({
+          scope,
+          scope_id,
+          own: row.own,
+          effective: row.effective,
+          sources: row.sources,
+        });
+      }
+      if (path === "/report-cycles/access") {
+        const c =
+          state.overview.classes.find(
+            (x) => x.class_group_id === Number(q.get("class_group_id")),
+          ) ?? state.overview.classes[0];
+        return ok({
+          class_group: {
+            id: c.class_group_id,
+            name: c.name,
+            grade_id: c.grade_id,
+            grade_name: c.grade_name,
+          },
+          ...PERIOD,
+          students: c.class_group_id === 1 ? state.access : [],
+          can_hold: true,
+        });
+      }
+      if (path === "/report-cards/holds") {
+        const { card_ids, holds: change } = body as {
+          card_ids: number[];
+          holds: Record<string, boolean>;
+          reason?: string;
+        };
+        const results = card_ids.map((id) => {
+          const s = state.access.find((x) => x.card?.id === id);
+          if (s?.card) Object.assign(s.card.holds, change);
+          const w = state.workbench.students.find((x) => x.card.id === id);
+          if (w)
+            Object.assign(
+              w.card.holds,
+              change,
+              "approval" in change
+                ? {
+                    approval_reason: change.approval
+                      ? (body.reason ?? null)
+                      : null,
+                  }
+                : {},
+            );
+          return {
+            report_card_id: id,
+            student_id: s?.student_id ?? w?.student_id ?? null,
+            ok: true,
+            holds: s?.card?.holds ?? w?.card.holds,
+          };
+        });
+        return json(route, {
+          success: true,
+          message: `${card_ids.length} report cards updated`,
+          data: {
+            ok: card_ids.length,
+            failed: 0,
+            changed: card_ids.length,
+            results,
+          },
+        });
+      }
+      if (path === "/report-cycles/control-events")
+        return ok({ events: events() });
+
+      // Workbench
+      if (path === "/report-cycles") return ok(cycles());
+      if (path === "/report-cycles/workbench") return ok(state.workbench);
+      if (path === "/report-cards/transition") {
+        const ids = (body?.report_card_ids ?? body?.card_ids ?? []) as number[];
+        return json(route, {
+          success: true,
+          message: "done",
+          data: {
+            action: body?.action,
+            ok: ids.length,
+            failed: 0,
+            results: ids.map((id) => ({
+              report_card_id: id,
+              student_id: id - 500,
+              ok: true,
+              status: "published",
+            })),
+          },
+        });
+      }
+      if (path === "/report-cards/structure")
+        return ok({
+          builder: "normal",
+          structure: { categories: ["CW", "HW", "MD", "EOT"] },
+          competence_thresholds: {
+            specific: 70,
+            general: 60,
+            complementary: 50,
+          },
+          pass_mark: 50,
+        });
+
+      // Templates page
+      if (path === "/report-cards/templates/school")
+        return ok({ profile: PROFILE, can_edit: true, source: "mis" });
+      if (path === "/report-cards/templates/modules")
+        return ok({ modules: [], default_module_weight: 100 });
+      if (path === "/report-cards/templates/map-formative")
+        return ok({
+          ...PERIOD,
+          scanned: 0,
+          already_mapped: 0,
+          mapped: 0,
+          by_kind: { quiz: 0, assignment: 0, manual: 0 },
+          subjects: 0,
+          cards_updated: 0,
+          dry_run: true,
+        });
+      if (path === "/report-cards/component-weights")
+        return ok({
+          components: [
+            { key: "class_work", label: "Class work" },
+            { key: "quiz", label: "Quizzes" },
+          ],
+          default: {},
+          subject: null,
+          effective: {},
+        });
+      if (path === "/report-cards/subject-weights") return ok(state.weights);
+      const w = path.match(/^\/report-cards\/subject-weights\/(\d+)$/);
+      if (w && method === "PUT") {
+        const s = state.weights.subjects.find(
+          (x) => x.subject_id === Number(w[1]),
+        )!;
+        s.weight = body.weight ?? 1;
+        s.override = body.weight;
+        s.source = body.weight == null ? "default" : "school";
+        return ok({ subject_id: s.subject_id, weight: s.weight });
+      }
+
+      // The student's own card
+      if (/^\/report-cards\/(student|preview)\/\d+$/.test(path)) {
+        const c = opts.studentCard ?? {
+          ok: false as const,
+          code: "NOT_PUBLISHED",
+        };
+        if (!c.ok)
+          return json(
+            route,
+            {
+              success: false,
+              code: c.code,
+              message: "This report card is not available.",
+            },
+            c.code === "NOT_PUBLISHED" ? 404 : 403,
+          );
+        return ok({
+          report_card: {
+            id: 501,
+            uuid: "uuid-501",
+            student_id: 48,
+            ...PERIOD,
+            status: "published",
+            version: 1,
+            published_at: "2026-03-28T08:00:00Z",
+            class_teacher_comment: null,
+            attendance: { present: 58, absent: 2, late: 1, total_days: 60 },
+          },
+          grades: [],
+          attributes: [],
+          subject_names: {},
+          raw_assessments: [],
+          access: {
+            audience: "student",
+            can_download: c.canDownload,
+            download_code: c.downloadCode ?? null,
+            download_message: null,
+          },
+        });
+      }
+
+      mock.fallback.add(`${method} ${path}`);
+      return json(route, { success: true, data: [] });
+    },
+  );
+  return mock;
+}
+
+const shot = async (
+  page: Page,
+  name: string,
+  size: Size,
+  theme: Theme,
+  fullPage = true,
+) => {
+  // A full-page shot starts from the top, so the fixed header is drawn where it belongs.
+  if (fullPage) await page.evaluate(() => window.scrollTo(0, 0));
+  // Let fonts, transitions and toasts settle.
+  await page.waitForTimeout(350);
+  await page.screenshot({
+    path: `${SHOTS}/${name}-${size.name}-${theme}.png`,
+    fullPage,
+  });
+};
+
+/** Nothing may be wider than the phone (a table may scroll inside its own panel). */
+const expectNoSidewaysScroll = async (page: Page) => {
+  const wide = await page.evaluate(() => {
+    const vw = document.documentElement.clientWidth;
+    if (document.documentElement.scrollWidth - vw <= 1) return [];
+    // Name what sticks out: elements past the right edge that no scrolling or clipping parent holds in.
+    const clipped = (el: Element) => {
+      for (
+        let p = el.parentElement;
+        p && p !== document.body;
+        p = p.parentElement
+      ) {
+        const o = getComputedStyle(p).overflowX;
+        if (o !== "visible" && p.getBoundingClientRect().right <= vw + 1)
+          return true;
+      }
+      return false;
+    };
+    const out: string[] = [];
+    for (const el of Array.from(document.body.querySelectorAll("*"))) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.right > vw + 1 && !clipped(el))
+        out.push(
+          `${el.tagName.toLowerCase()}[${el.getAttribute("data-testid") ?? ""}].${String(el.getAttribute("class") ?? "").slice(0, 90)} right=${Math.round(r.right)}`,
+        );
+      if (out.length >= 6) break;
+    }
+    if (out.length) return out;
+    // Nothing obvious: list whatever reaches past the edge, clipped or not.
+    for (const el of Array.from(document.body.querySelectorAll("*"))) {
+      const r = el.getBoundingClientRect();
+      if (r.right > vw + 1)
+        out.push(
+          `${el.tagName.toLowerCase()}.${String(el.getAttribute("class") ?? "").slice(0, 90)} left=${Math.round(r.left)} right=${Math.round(r.right)} ${getComputedStyle(el).position}`,
+        );
+      if (out.length >= 8) break;
+    }
+    return [
+      `scrollWidth ${document.documentElement.scrollWidth} > ${vw}`,
+      ...out,
+    ];
+  });
+  expect(wide, "the page scrolls sideways").toEqual([]);
+};
+
+/** The owner's rules: flat (no shadow) and blue only, checked on what the screens render. */
+const expectFlatAndBlue = async (page: Page, rootSelector: string) => {
+  const bad = await page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const root of Array.from(document.querySelectorAll(sel))) {
+      for (const el of [root, ...Array.from(root.querySelectorAll("*"))]) {
+        const cls = typeof el.className === "string" ? el.className : "";
+        if (
+          /(^|\s|:)(shadow(-(sm|md|lg|xl|2xl|inner))?|bg-gradient-\S+)(\s|$)/.test(
+            cls,
+          ) ||
+          /(violet|purple|indigo|sky|cyan|fuchsia|teal)-\d/.test(cls)
+        )
+          out.push(`${el.tagName.toLowerCase()}.${cls.slice(0, 120)}`);
+      }
+    }
+    return out;
+  }, rootSelector);
+  expect(bad, "shadow, gradient or a non-blue accent").toEqual([]);
+};
+
+/** Every real button in `root` is a pill. */
+const expectRoundButtons = async (page: Page, rootSelector: string) => {
+  const square = await page.evaluate((sel) => {
+    const out: string[] = [];
+    for (const root of Array.from(document.querySelectorAll(sel))) {
+      // A dropdown's trigger is a form field (it matches the inputs), not a button.
+      for (const b of Array.from(
+        root.querySelectorAll(
+          'button:not([aria-haspopup="listbox"]):not([role="combobox"])',
+        ),
+      )) {
+        const r = b.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        const radius = parseFloat(getComputedStyle(b).borderTopLeftRadius) || 0;
+        if (radius < Math.min(r.height / 2, 12) - 0.5)
+          out.push(
+            `${(b.getAttribute("data-testid") || b.textContent || b.getAttribute("aria-label") || "").trim().slice(0, 50)} (${radius}px)`,
+          );
+      }
+    }
+    return out;
+  }, rootSelector);
+  expect(square, "buttons that are not rounded-full").toEqual([]);
+};
+
+/** The shared Modal has no dialog role: find its panel from its heading, and tag it for the checks. */
+const MODAL = '[data-e2e-modal="1"]';
+const modalOf = async (page: Page, title: RegExp) => {
+  const heading = page.getByRole("heading", { name: title });
+  await expect(heading).toBeVisible();
+  await heading.evaluate((h) =>
+    h
+      .closest(".fixed.inset-0")
+      ?.querySelector(":scope > div > div")
+      ?.setAttribute("data-e2e-modal", "1"),
+  );
+  return page.locator(MODAL);
+};
+
+// ─── The screens ─────────────────────────────────────────────────────────────
+
+for (const size of SIZES) {
+  test.describe(size.name, () => {
+    // The size belongs to the browser context: a full-page shot puts the context's viewport back afterwards.
+    test.use({
+      viewport: { width: size.width, height: size.height },
+      hasTouch: size.name === "phone",
+    });
+    for (const theme of THEMES) {
+      const tag = `${size.name} ${theme}`;
+
+      test(`settings: release switches, a toast and a help tip (${tag})`, async ({
+        page,
+      }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards/settings");
+        const student = page.getByTestId("release-switch-audience_student");
+        await expect(student).toBeVisible({ timeout: 20_000 });
+        await expect(page.locator("html")).toHaveClass(
+          theme === "dark" ? /dark/ : /^(?!.*dark)/,
+        );
+        await shot(page, "settings-full", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectFlatAndBlue(
+          page,
+          "#release, #marks-completeness, #access, #history",
+        );
+        await expectRoundButtons(
+          page,
+          "#release, #marks-completeness, #access, #history",
+        );
+
+        // A release switch saves and says so.
+        await page.locator("#release").scrollIntoViewIfNeeded();
+        await expect(student).toHaveAttribute("aria-checked", "true");
+        await student.click();
+        await expect(student).toHaveAttribute("aria-checked", "false");
+        await expect(page.locator(".Toastify__toast").first()).toBeVisible();
+        expect(
+          mock.calls.some(
+            (c) =>
+              c.method === "PUT" &&
+              c.path === "/report-cycles/release-settings" &&
+              (c.body as any).settings.audience_student === false,
+          ),
+        ).toBe(true);
+        await shot(page, "settings-release-toast", size, theme, false);
+
+        // A help tip opens next to its "?" and stays on screen.
+        const tip = page.locator("#release").getByTestId("info-tip").first();
+        await tip.scrollIntoViewIfNeeded();
+        await tip.click();
+        const bubble = page.getByRole("tooltip");
+        await expect(bubble).toBeVisible();
+        const box = (await bubble.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+        expect(box.y).toBeGreaterThanOrEqual(0);
+        await shot(page, "settings-info-tip", size, theme, false);
+        await page.keyboard.press("Escape");
+        await expect(bubble).toHaveCount(0);
+      });
+
+      test(`settings: a grade and a class scope (${tag})`, async ({ page }) => {
+        await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards/settings#release");
+        await expect(
+          page.getByTestId("release-switch-audience_student"),
+        ).toBeVisible({ timeout: 20_000 });
+        const bar = page.getByTestId("scope-bar");
+        await page.getByTestId("scope-grade").click();
+        await bar.getByRole("combobox", { name: "Grade" }).click();
+        await page.getByRole("option", { name: "Senior Four" }).click();
+        // The grade turned parents off itself; the rest comes from the school.
+        await expect(
+          page.getByTestId("release-switch-audience_parent"),
+        ).toHaveAttribute("aria-checked", "false");
+        await bar.scrollIntoViewIfNeeded();
+        await shot(page, "settings-scope-grade", size, theme, false);
+        await page.getByTestId("scope-class_group").click();
+        await bar.getByRole("combobox", { name: "Class" }).click();
+        await page.getByRole("option", { name: "Senior Four Alpha" }).click();
+        await expect(
+          page.getByTestId("release-switch-student_download"),
+        ).toHaveAttribute("aria-checked", "false");
+        await bar.scrollIntoViewIfNeeded();
+        await shot(page, "settings-scope-class", size, theme, false);
+        await shot(page, "settings-scope-class-full", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+      });
+
+      test(`settings: student access with holds and a student with no card, then history (${tag})`, async ({
+        page,
+      }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards/settings?class=1#access");
+        const access = page.locator("#access");
+        await expect(access.getByText("Bexley Okoro").first()).toBeVisible({
+          timeout: 20_000,
+        });
+        await expect(access.getByText("Fenna Kiplagat").first()).toBeVisible();
+        await access.scrollIntoViewIfNeeded();
+        await shot(page, "settings-access", size, theme, false);
+        await shot(page, "settings-access-full", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+
+        // The switch columns line up: same width, same centre, on every row.
+        if (size.name === "desktop") {
+          const cols = await access.evaluate((root) => {
+            const byRow = new Map<number, number[]>();
+            for (const s of Array.from(
+              root.querySelectorAll('[role="switch"]'),
+            )) {
+              const r = s.getBoundingClientRect();
+              const y = Math.round(r.top + r.height / 2);
+              byRow.set(y, [...(byRow.get(y) ?? []), Math.round(r.left)]);
+            }
+            return [...byRow.values()];
+          });
+          const full = cols.filter((c) => c.length >= 3);
+          expect(full.length).toBeGreaterThan(1);
+          for (const c of full) expect(c).toEqual(full[0]);
+        }
+
+        // Lifting a hold saves and says so.
+        const held = access
+          .locator('[role="switch"][aria-checked="false"]:not([disabled])')
+          .first();
+        await held.scrollIntoViewIfNeeded();
+        await held.click();
+        await expect(page.locator(".Toastify__toast").first()).toBeVisible();
+        expect(
+          mock.calls.some(
+            (c) => c.method === "PUT" && c.path === "/report-cards/holds",
+          ),
+        ).toBe(true);
+        await shot(page, "settings-access-toast", size, theme, false);
+
+        const history = page.locator("#history");
+        await history.scrollIntoViewIfNeeded();
+        await expect(history.getByText("Dara Mbeki").first()).toBeVisible();
+        await shot(page, "settings-history", size, theme, false);
+      });
+
+      test(`workbench: chips, hold icons, the Left out tab and the leave-out dialog (${tag})`, async ({
+        page,
+      }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto(
+          `/taskmentor/report-cards/1?term=${encodeURIComponent(TERM)}&year=${YEAR}`,
+        );
+        await expect(page.getByText("Avo Lindqvist").first()).toBeVisible({
+          timeout: 20_000,
+        });
+        await shot(page, "workbench", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+
+        await page.getByTestId("leave-out-row-501").scrollIntoViewIfNeeded();
+        await page.getByTestId("leave-out-row-501").click();
+        const reason = page.getByTestId("leave-out-reason");
+        await expect(reason).toBeVisible();
+        await expect(page.getByTestId("leave-out-confirm")).toBeDisabled();
+        await reason.fill("Fees query with the bursar");
+        await expect(page.getByTestId("leave-out-confirm")).toBeEnabled();
+        const leaveOut = await modalOf(page, /^Leave Avo Lindqvist out\?$/);
+        await page.waitForTimeout(400); // the dialog springs in
+        await shot(page, "workbench-leave-out-dialog", size, theme, false);
+        await expectRoundButtons(page, MODAL);
+        await expectFlatAndBlue(page, MODAL);
+        const lb = (await leaveOut.boundingBox())!;
+        const cb = (await page.getByTestId("leave-out-confirm").boundingBox())!;
+        expect(
+          lb.x + lb.width - (cb.x + cb.width),
+          "the buttons keep clear of the dialog's edge",
+        ).toBeGreaterThanOrEqual(12);
+        expect(lb.y + lb.height - (cb.y + cb.height)).toBeGreaterThanOrEqual(
+          12,
+        );
+        await page.getByTestId("leave-out-confirm").click();
+        await expect(page.locator(".Toastify__toast").first()).toBeVisible();
+        expect(
+          mock.calls.some(
+            (c) =>
+              c.method === "PUT" &&
+              c.path === "/report-cards/holds" &&
+              (c.body as any).holds.approval === true &&
+              (c.body as any).reason === "Fees query with the bursar",
+          ),
+        ).toBe(true);
+        await shot(page, "workbench-left-out-toast", size, theme, false);
+
+        await page
+          .getByRole("tab", { name: /Left out/ })
+          .or(page.getByRole("button", { name: /^Left out/ }))
+          .first()
+          .click();
+        await expect(
+          page.getByText("Waiting for a late exam paper").first(),
+        ).toBeVisible();
+        await shot(page, "workbench-left-out-tab", size, theme);
+      });
+
+      test(`workbench: the publish dialog with its audience switches (${tag})`, async ({
+        page,
+      }) => {
+        await setup(page, { size, theme });
+        await page.goto(
+          `/taskmentor/report-cards/1?term=${encodeURIComponent(TERM)}&year=${YEAR}`,
+        );
+        await expect(page.getByText("Avo Lindqvist").first()).toBeVisible({
+          timeout: 20_000,
+        });
+        await page.getByLabel("Select Avo Lindqvist").first().check();
+        await page.getByLabel("Select Bexley Okoro").first().check();
+        await page
+          .getByTestId("bulk-actions")
+          .getByRole("button", { name: /^Publish \(/ })
+          .click();
+        const dialog = await modalOf(page, /^Publish \d+ report cards?$/);
+        await expect(dialog.getByRole("switch").first()).toBeVisible();
+        await page.waitForTimeout(400);
+        await shot(page, "workbench-publish-dialog", size, theme, false);
+        await expectRoundButtons(page, MODAL);
+        await expectFlatAndBlue(page, MODAL);
+        const nb = (await page.getByTestId("publish-now").boundingBox())!;
+        const box = (await dialog.boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+        expect(box.x + box.width - (nb.x + nb.width)).toBeGreaterThanOrEqual(
+          12,
+        );
+      });
+
+      test(`templates: the sample card, a weight changed in its popover, weights at a glance (${tag})`, async ({
+        page,
+      }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards/templates");
+        const picker = page.getByTestId("sample-class-picker");
+        await expect(picker).toBeVisible({ timeout: 20_000 });
+        await shot(page, "templates-example", size, theme);
+        await picker.scrollIntoViewIfNeeded();
+        await picker.click();
+        await page.getByRole("option", { name: "Senior Four Alpha" }).click();
+        const chip = page.getByTestId("weight-chip-12");
+        await expect(chip).toBeVisible();
+        await shot(page, "templates", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+
+        await chip.scrollIntoViewIfNeeded();
+        await chip.click();
+        const input = page.getByTestId("weight-input");
+        await expect(input).toBeVisible();
+        await input.fill("3.5");
+        await shot(page, "templates-weight-popover", size, theme, false);
+        const pop = (await page.getByTestId("weight-popover").boundingBox())!;
+        expect(pop.x).toBeGreaterThanOrEqual(0);
+        expect(pop.x + pop.width).toBeLessThanOrEqual(size.width);
+        expect(pop.y).toBeGreaterThanOrEqual(0);
+        expect(pop.y + pop.height).toBeLessThanOrEqual(size.height);
+        await expect(page.getByTestId("weight-preview")).toBeVisible();
+        await expectRoundButtons(page, '[data-testid="weight-popover"]');
+        await expectFlatAndBlue(page, '[data-testid="weight-popover"]');
+        await input.press("Enter");
+        await expect(page.locator(".Toastify__toast").first()).toBeVisible();
+        expect(
+          mock.calls.some(
+            (c) =>
+              c.method === "PUT" &&
+              c.path === "/report-cards/subject-weights/12" &&
+              (c.body as any).weight === 3.5,
+          ),
+        ).toBe(true);
+        await shot(page, "templates-weight-saved", size, theme, false);
+      });
+
+      test(`student: what a held or unreleased card says (${tag})`, async ({
+        page,
+      }) => {
+        for (const [name, card] of [
+          ["view-held", { ok: false, code: "VIEW_HELD" }],
+          ["not-released", { ok: false, code: "AUDIENCE_OFF" }],
+          [
+            "download-off",
+            { ok: true, canDownload: false, downloadCode: "DOWNLOAD_OFF" },
+          ],
+        ] as [string, StudentCard][]) {
+          await page.unrouteAll({ behavior: "ignoreErrors" });
+          await setup(page, { size, theme, as: "student", studentCard: card });
+          await page.goto("/taskmentor/dashboard");
+          const panel = page.getByTestId("report-card-panel");
+          await expect(panel).toBeVisible({ timeout: 20_000 });
+          await expect(
+            panel.locator("[data-access-code]").first(),
+          ).toBeVisible();
+          await panel.scrollIntoViewIfNeeded();
+          await shot(page, `student-${name}`, size, theme, false);
+          await expectRoundButtons(page, '[data-testid="report-card-panel"]');
+          if (size.name === "phone") await expectNoSidewaysScroll(page);
+        }
+      });
+    }
+  });
+}

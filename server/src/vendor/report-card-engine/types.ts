@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/types.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:4569eee2c94a59bebaa1dfb90fdf39209b80f9e5e5166743bcee6217a983ab29
+// sha256:08d094d7791aca761dc2cc9d3a3b6b2c9fe6890ea45f424432041aa8ab3be36a
 /**
  * Report card template definition, cohort input and ResultSet types.
  *
@@ -121,8 +121,11 @@ export interface GradeConfig {
 }
 
 export interface OverallConfig {
-  /** equal: plain mean of subject %; by_max: sum of totals over sum of maxima. */
-  weighting: "equal" | "by_max";
+  /**
+   * equal: plain mean of subject %; by_max: sum of totals over sum of maxima;
+   * by_weight: mean of subject % weighted by each subject's weight (1 when it has none).
+   */
+  weighting: "equal" | "by_max" | "by_weight";
 }
 
 export interface RankConfig {
@@ -325,7 +328,7 @@ export interface CohortSubject {
   /** Subject group key (structure.subject_groups[].key). */
   group: string;
   teacher?: string | null;
-  /** Module weight (sum_scaled). */
+  /** Module weight (sum_scaled), or the subject's weight in the overall average (by_weight). */
   weight?: number | null;
 }
 
@@ -349,6 +352,12 @@ export interface CohortStudent {
   term_comments?: Record<number, string>;
   /** Custom field key -> value. */
   fields?: Record<string, unknown>;
+  /**
+   * Left out of class averages and positions (e.g. marks still missing when
+   * the school counts complete cards only). The learner's own results are
+   * still computed; they get no position.
+   */
+  unranked?: boolean;
 }
 
 export interface CohortData {

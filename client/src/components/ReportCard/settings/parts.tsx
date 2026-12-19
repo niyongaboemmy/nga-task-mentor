@@ -2,6 +2,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Loader2, Save } from "lucide-react";
 import { Skeleton } from "../../ui/Skeleton";
+import { InfoTip } from "../controls/primitives";
 
 const RING = "focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500";
 export const PANEL = "rounded-3xl border border-gray-200 bg-white dark:border-panel-line dark:bg-panel-dark";
@@ -13,15 +14,52 @@ export const PRIMARY_BTN = `inline-flex min-h-10 items-center justify-center gap
 export const LABEL = "text-xs font-medium text-gray-600 dark:text-gray-400";
 export const HINT = "text-xs leading-relaxed text-gray-500 dark:text-gray-400";
 
-export function Section({ id, icon, title, hint, aside, children, footer }: { id: string; icon: ReactNode; title: string; hint?: ReactNode; aside?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+/** A small pill button for row actions (Reset, Show more, filters). */
+export const SMALL_BTN = `inline-flex min-h-8 items-center justify-center gap-1 rounded-full border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 transition-colors hover:border-blue-400 hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:bg-white/[0.04] dark:text-gray-200 dark:hover:border-blue-400/60 dark:hover:text-blue-300 ${RING}`;
+
+/** A field's visible label with an optional "?" beside it (the tip stays outside the label so it never names the input). */
+export function FieldLabel({ htmlFor, children, tip }: { htmlFor: string; children: ReactNode; tip?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-center gap-0.5">
+      <label htmlFor={htmlFor} className={`truncate ${LABEL}`}>
+        {children}
+      </label>
+      {tip ? <InfoTip text={tip} label={`About ${typeof children === "string" ? children : "this setting"}`} /> : null}
+    </div>
+  );
+}
+
+export function Section({
+  id,
+  icon,
+  title,
+  hint,
+  tip,
+  aside,
+  children,
+  footer,
+}: {
+  id: string;
+  icon: ReactNode;
+  title: string;
+  hint?: ReactNode;
+  /** A longer explanation behind a "?" beside the title. */
+  tip?: ReactNode;
+  aside?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} className={`${PANEL} scroll-mt-32 lg:scroll-mt-20 p-4 sm:p-6`}>
       <div className="flex flex-wrap items-start gap-3">
         <span className="grid h-10 w-10 flex-none place-items-center rounded-2xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">{icon}</span>
         <div className="min-w-0 flex-1 basis-52">
-          <h2 id={`${id}-title`} className="text-base font-semibold text-gray-900 dark:text-gray-50">
-            {title}
-          </h2>
+          <div className="flex items-center gap-1">
+            <h2 id={`${id}-title`} className="text-base font-semibold text-gray-900 dark:text-gray-50">
+              {title}
+            </h2>
+            {tip ? <InfoTip text={tip} label={`About ${title}`} /> : null}
+          </div>
           {hint ? <p className={`mt-0.5 max-w-2xl ${HINT}`}>{hint}</p> : null}
         </div>
         {aside ? <div className="flex flex-wrap gap-2">{aside}</div> : null}
@@ -46,7 +84,7 @@ export function Errors({ items, testId }: { items: string[]; testId: string }) {
   );
 }
 
-export function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ label, hint, tip, checked, onChange }: { label: string; hint?: string; tip?: ReactNode; checked: boolean; onChange: (v: boolean) => void }) {
   return (
     <div
       className={`flex items-start justify-between gap-3 rounded-2xl border p-4 transition-colors ${
@@ -54,7 +92,10 @@ export function Toggle({ label, hint, checked, onChange }: { label: string; hint
       }`}
     >
       <div className="min-w-0">
-        <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{label}</p>
+        <div className="flex items-center gap-0.5">
+          <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{label}</p>
+          {tip ? <InfoTip text={tip} label={`About ${label}`} /> : null}
+        </div>
         {hint ? <p className={`mt-0.5 ${HINT}`}>{hint}</p> : null}
       </div>
       <button
@@ -164,6 +205,9 @@ export interface NavItem {
   icon: ReactNode;
   /** Something here is unsaved or wrong. */
   mark?: "unsaved" | "error" | null;
+  /** A small number beside the label (e.g. how many holds are on); hidden when 0. */
+  count?: number;
+  countLabel?: string;
 }
 
 /** The page's sections: a list beside them on a computer, a row of pills above them on a phone. */
@@ -184,7 +228,7 @@ export function SectionNav({ items, active, onPick }: { items: NavItem[]; active
               type="button"
               aria-current={active === n.id ? "true" : undefined}
               onClick={() => onPick(n.id)}
-              className={`flex min-h-10 w-full items-center gap-2.5 whitespace-nowrap rounded-full px-4 text-left text-sm transition-colors max-lg:border ${RING} ${
+              className={`relative flex min-h-10 w-full items-center gap-2.5 whitespace-nowrap rounded-full px-4 text-left text-sm transition-colors max-lg:border ${RING} ${
                 active === n.id
                   ? "border-blue-600 bg-blue-600 font-semibold text-white"
                   : "border-gray-200 bg-white text-gray-600 hover:bg-blue-50 lg:bg-transparent dark:bg-transparent hover:text-blue-700 dark:border-white/10 dark:text-gray-400 dark:hover:bg-white/5 dark:hover:text-blue-300"
@@ -192,6 +236,15 @@ export function SectionNav({ items, active, onPick }: { items: NavItem[]; active
             >
               {n.icon}
               <span className="flex-1">{n.label}</span>
+              {n.count ? (
+                <span
+                  data-testid={`nav-count-${n.id}`}
+                  className={`flex-none rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${active === n.id ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"}`}
+                >
+                  {n.count}
+                  <span className="sr-only"> {n.countLabel ?? ""}</span>
+                </span>
+              ) : null}
               {n.mark ? (
                 <span className={`h-2 w-2 flex-none rounded-full ${n.mark === "error" ? "bg-red-500" : "bg-amber-500"}`}>
                   <span className="sr-only">{n.mark === "error" ? "Needs attention" : "Unsaved changes"}</span>

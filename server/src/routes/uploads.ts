@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { decideCardAccess, releaseResolver } from "../services/reportCardRelease";
 import fs from "fs";
 import path from "path";
 import { NextFunction, Request, Response, Router } from "express";
@@ -138,13 +139,32 @@ export async function authorizeUpload(req: Request, subpath: string): Promise<bo
   }
 
   if (kind === "report-cards") {
-    if (perms(req).has("REPORT_CARDS_VIEW_ALL") || isSchoolAdmin(req)) return true;
-    const rows = (await sequelize.query(`SELECT student_id FROM report_cards WHERE pdf_path = :p LIMIT 5`, {
-      replacements: { p: subpath },
-      type: QueryTypes.SELECT,
-    })) as Array<{ student_id: number }>;
+    if (perms(req).has("REPORT_CARDS_VIEW_ALL") || isSchoolAdmin(req)) {
+      // Staff: only a print hold keeps a stored PDF back.
+      const held = (await sequelize.query(`SELECT id FROM report_cards WHERE pdf_path = :p AND print_hold = 1 LIMIT 1`, {
+        replacements: { p: subpath },
+        type: QueryTypes.SELECT,
+      })) as unknown[];
+      return held.length === 0;
+    }
+    // A stored PDF follows the card's release rules: published, open to students, no hold on the student.
+    const rows = (await sequelize.query(
+      `SELECT student_id, status, view_hold, download_hold, print_hold, class_group_id, grade_id, term, academic_year FROM report_cards WHERE pdf_path = :p LIMIT 5`,
+      { replacements: { p: subpath }, type: QueryTypes.SELECT },
+    )) as Array<{ student_id: number; status: string; view_hold: number; download_hold: number; print_hold: number; class_group_id: number | null; grade_id: number | null; term: string; academic_year: string }>;
     const own = [Number(req.user.id), Number(req.user.mis_user_id)].filter((n) => n > 0);
-    return rows.some((r) => own.includes(Number(r.student_id)));
+    const mine = rows.filter((r) => own.includes(Number(r.student_id)));
+    if (!mine.length) return false;
+    const release = await releaseResolver(mine);
+    return mine.every(
+      (r) =>
+        decideCardAccess(
+          "download",
+          "student",
+          { status: r.status, view_hold: !!r.view_hold, download_hold: !!r.download_hold, print_hold: !!r.print_hold },
+          release(r).settings,
+        ).allowed,
+    );
   }
 
   return isSchoolAdmin(req);

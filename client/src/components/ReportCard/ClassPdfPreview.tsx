@@ -5,11 +5,14 @@ import Modal from "../ui/Modal";
 import { Button } from "../ui/Button";
 import { Skeleton } from "../ui/Skeleton";
 import { ReportCardWorkflowApi, apiMessage } from "../../services/reportCardWorkflowApi";
+import { skippedPdfMessage } from "./controls/WorkbenchControls";
 
 /**
  * Preview of the whole class's report cards as one PDF: a ranking cover,
  * then each student's card on its own page, best first. Download, print or
- * open it in a new tab from the toolbar.
+ * open it in a new tab from the toolbar. Cards the server leaves out (print
+ * hold, marks missing in a class that prints complete cards only, not open
+ * to teachers) are named in a toast and above the preview.
  */
 export interface ClassPdfPreviewProps {
   isOpen: boolean;
@@ -19,35 +22,51 @@ export interface ClassPdfPreviewProps {
   term: string;
   academicYear: string;
   students: number;
+  /** Only these students' cards (default: the whole class). */
+  cardIds?: number[];
 }
 
 const safe = (v: string) => v.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_+|_+$/g, "") || "class";
 
-export default function ClassPdfPreview({ isOpen, onClose, classGroupId, className, term, academicYear, students }: ClassPdfPreviewProps) {
+export default function ClassPdfPreview({ isOpen, onClose, classGroupId, className, term, academicYear, students, cardIds }: ClassPdfPreviewProps) {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState<string | null>(null);
+  const [cards, setCards] = useState<number | null>(null);
+  const idsKey = cardIds?.length ? cardIds.join(",") : "";
   const frame = useRef<HTMLIFrameElement>(null);
   const fileName = `ReportCards-${safe(className)}-${safe(term)}-${safe(academicYear)}.pdf`;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setSkipped(null);
     try {
-      const blob = await ReportCardWorkflowApi.classPdf({ class_group_id: classGroupId, term, academic_year: academicYear });
+      const ids = idsKey ? idsKey.split(",").map(Number) : undefined;
+      const res = await ReportCardWorkflowApi.classPdfWithInfo({ class_group_id: classGroupId, term, academic_year: academicYear, ...(ids ? { card_ids: ids } : {}) });
       setUrl((old) => {
         if (old) URL.revokeObjectURL(old);
-        return URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+        return URL.createObjectURL(new Blob([res.blob], { type: "application/pdf" }));
       });
+      setCards(res.cards ?? null);
+      const left = skippedPdfMessage(res.skipped);
+      setSkipped(left);
+      if (left) toast.info(`${left}.`);
     } catch (e) {
-      // classPdf rethrows the server's message as a plain Error (no response).
+      // classPdfWithInfo rethrows the server's message as a plain Error (no response):
+      // "Nothing to print. ..." when every card is held or incomplete.
       const msg = e instanceof Error && !("response" in e) ? e.message : apiMessage(e, "Couldn't build the class PDF");
+      setUrl((old) => {
+        if (old) URL.revokeObjectURL(old);
+        return null;
+      });
       setError(msg);
       toast.error(msg);
     } finally {
       setLoading(false);
     }
-  }, [classGroupId, term, academicYear]);
+  }, [classGroupId, term, academicYear, idsKey]);
 
   useEffect(() => {
     if (isOpen) void load();
@@ -92,7 +111,7 @@ export default function ClassPdfPreview({ isOpen, onClose, classGroupId, classNa
           <FileText className="h-5 w-5 text-blue-600" /> Class report cards
         </span>
       }
-      subtitle={`${className} · ${term} ${academicYear} · ${students} student${students === 1 ? "" : "s"}, in ranking order`}
+      subtitle={`${className} · ${term} ${academicYear} · ${cards ?? students} ${cardIds?.length ? "chosen " : ""}student${(cards ?? students) === 1 ? "" : "s"}, in ranking order`}
       bodyClassName="flex min-h-0 flex-1 flex-col p-0"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-2.5 dark:border-panel-line" data-testid="class-pdf-toolbar">
@@ -115,6 +134,13 @@ export default function ClassPdfPreview({ isOpen, onClose, classGroupId, classNa
           </Button>
         </div>
       </div>
+
+      {skipped && !loading && !error ? (
+        <p role="status" data-testid="class-pdf-skipped" className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+          <AlertTriangle className="h-3.5 w-3.5 flex-none text-amber-600" />
+          {skipped}.
+        </p>
+      ) : null}
 
       <div className="relative min-h-[70vh] flex-1 bg-gray-100 dark:bg-black">
         {loading && (

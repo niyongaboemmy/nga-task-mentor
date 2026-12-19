@@ -156,6 +156,48 @@ Administrators can preview analytics and generate PDFs by class, or across an en
 
 ---
 
+## Step 5 — Who Counts, Who Sees, Who Prints (Admin)
+
+Approving and publishing make a report card official. They do not decide, on their own, who can open it. These controls do. You find them in **Report card settings**.
+
+### Settings follow the school, the grade, then the class
+
+Each setting has a school default. A grade can have its own value, and a class can have its own value. A class without its own value uses its grade's, and a grade without its own value uses the school's. **Reset** removes a grade's or a class's own value.
+
+| Setting | On | Off |
+|---------|----|-----|
+| Count only students with all marks | Only students with every mark recorded (or marked absent / exempt) count in the class average and positions. A student with a mark missing keeps their own results but has no position and is left out of the class PDF. | Every student with at least one mark counts. |
+| Students can see their card | Students open their published card. | The card stays published; students see "Not released yet". |
+| Parents can see their child's card | Parents and guardians can open the published card. | Parents cannot open it. |
+| Teachers can see published cards | Any teacher of the class can open the final card. | Only reviewers, approvers and publishers can open the final card. Teachers still enter marks and comments. |
+| Students and parents can download the PDF | They can download the card. | They read it on screen only. |
+
+For a grade or a class, the four "who can see / download" switches can be changed once at least one of its cards is published. The school default and "Count only students with all marks" can be changed at any time.
+
+### One student at a time
+
+In **Student access**, pick a class. Each student has three switches:
+
+- **Can view** — off: this student and their parents cannot open the card.
+- **Can download** — off: they can read the card but not download it.
+- **Can be printed** — off: nobody, staff included, can print the card or get its PDF. The class PDF skips it.
+
+You can add a reason. Students and parents never see the reason.
+
+### Approve some students and leave others
+
+On the class workbench, select students and choose **Leave out**, then give a reason. Review, Approve and Publish skip these students until you choose **Include again**. Everyone working on the class sees the "Left out" label and the reason.
+
+### Subject weights on the sample card
+
+On the report card template page, click a subject's weight on the sample card to change it. The sample shows the new overall average before you save. On a TVET card the weight is saved on the module in Amashuri. On a Normal card every subject starts with weight 1, so nothing changes until you edit a weight.
+
+### History
+
+**Change history** lists who changed which setting or hold, when, and the reason given.
+
+---
+
 ## Troubleshooting
 
 | Problem | Likely cause | Fix |
@@ -166,6 +208,11 @@ Administrators can preview analytics and generate PDFs by class, or across an en
 | PDF download shows a blank page | `uuid` column missing from database | Run the composite migration: `20260607-report-card-composite.sql` |
 | Bulk export row stuck at Pending | Server timeout or network error | Click Retry on the failed row |
 | QR code does not resolve | `verificationBaseUrl` not configured | Contact the system administrator to set the base URL in the environment config |
+| A student sees "Not released yet" | The card is published, but "Students can see their card" is off for the class | Turn the switch on in **Report card settings → Release and audiences** |
+| A student is told to contact the school office | The student's card has **Can view** turned off | Turn it back on in **Report card settings → Student access** |
+| A card is missing from the class PDF | Printing is on hold for that card, or the class counts only complete cards and a mark is missing | Check **Student access**, or record the missing mark |
+| A student has no position | "Count only students with all marks" is on and a mark is missing | Record the mark, or mark the student absent / exempt for that assessment |
+| Approve skips a student | The student was left out of the round | Choose **Include again** on the workbench |
 
 ---
 
@@ -199,6 +246,8 @@ If you are setting up a new environment (e.g., cPanel shared hosting), run **all
    - `20260607000000-create-report-card-tables.js`
    - `20260607120000-add-uuid-pdf-to-report-cards.js`
    - `20260608000000-add-grade-columns-to-manual-assessments.js`
+
+> **Report card controls (December 2026):** also apply `server/migrations/sql/20261218-report-card-controls.sql` (or the migration `20261218100000-report-card-controls.js`) to **every school database** before deploying the application. It adds the hold columns to `report_cards` and creates `report_card_scope_settings` and `report_card_control_events`. It is safe to re-run.
 
 ---
 

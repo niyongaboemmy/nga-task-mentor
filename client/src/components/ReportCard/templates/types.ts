@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { ReportCardDocument, UnmappedMark } from "../../../services/reportCardApi";
+import { createContext, type ReactNode } from "react";
+import type { DocumentSubject, ReportCardDocument, UnmappedMark } from "../../../services/reportCardApi";
 import type { SchoolProfileField } from "../../../services/reportCardWorkflowApi";
 
 /** The visual editor: renders a school field as an inline-editable value. */
@@ -18,3 +18,13 @@ export interface TemplateProps {
   /** Visual editing of the school's details (template preview); absent = the printed card. */
   editor?: TemplateEditor;
 }
+
+/**
+ * The sample card's weight editor (templates page): draws a subject's weight
+ * as a control in its row. Given through context, so real cards, which have
+ * no provider, print exactly as before.
+ */
+export interface SampleWeightSlot {
+  cell: (subject: DocumentSubject) => ReactNode;
+}
+export const SampleWeightsContext = createContext<SampleWeightSlot | null>(null);

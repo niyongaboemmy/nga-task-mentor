@@ -10,7 +10,10 @@ import {
   RefreshCw,
   BookOpen,
   BarChart3,
+  Ban,
 } from "lucide-react";
+import { toast } from "react-toastify";
+import { ACCESS_CODE_LABEL, HOLD_COPY } from "../../services/reportCardControlsApi";
 import { motion, AnimatePresence } from "framer-motion";
 import { CourseApiService } from "../../services/courseApi";
 import { ReportCardApiService, STATUS_META } from "../../services/reportCardApi";
@@ -35,12 +38,37 @@ interface StudentItem {
   report_card_id?: number;
 }
 
-type ExportStatus = "idle" | "pending" | "done" | "error";
+/** "held": the server refused the PDF on purpose (print hold, not released...), which is not a failure. */
+type ExportStatus = "idle" | "pending" | "done" | "error" | "held";
 
 interface ExportRow {
   student: StudentItem;
   status: ExportStatus;
   error?: string;
+  /** The server's refusal code (PRINT_HELD, AUDIENCE_OFF...). */
+  code?: string;
+}
+
+/**
+ * Why a PDF call failed. The call asks for a blob, so the server's JSON
+ * refusal ({ code, message }) arrives as a blob too: read it back out.
+ */
+async function pdfFailure(err: unknown): Promise<{ code?: string; message: string }> {
+  const data = (err as { response?: { data?: unknown } })?.response?.data;
+  let body: { code?: string; message?: string } | null = null;
+  if (data instanceof Blob) {
+    try {
+      body = JSON.parse(await data.text());
+    } catch {
+      body = null;
+    }
+  } else if (data && typeof data === "object") body = data as { code?: string; message?: string };
+  const code = body?.code;
+  const message =
+    code === "PRINT_HELD"
+      ? `${HOLD_COPY.print.on}. Nobody can print this card or get its PDF until the hold is lifted in Report card settings.`
+      : body?.message || (err instanceof Error ? err.message : "Unknown error");
+  return { code, message };
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -61,10 +89,13 @@ function triggerBlobDownload(blob: Blob, filename: string) {
 // user.controller.ts::getUsers), not the flat { id, first_name, last_name }
 // this component's StudentItem expects — reading student.first_name directly
 // crashed the whole panel (TypeError on .charAt of undefined). Flatten here.
+type PersonFields = { id?: number; user_id?: number; first_name?: string; last_name?: string };
+type CourseStudentRecord = PersonFields & { user?: PersonFields; profile?: PersonFields };
+
 async function fetchCourseStudents(courseId: number): Promise<StudentItem[]> {
   const res = await CourseApiService.getCourseStudents(courseId);
-  const flattened: StudentItem[] = (res.data || []).map((s: any) => ({
-    id: s.id ?? s.user?.id ?? s.user?.user_id,
+  const flattened: StudentItem[] = ((res.data || []) as CourseStudentRecord[]).map((s) => ({
+    id: (s.id ?? s.user?.id ?? s.user?.user_id) as number,
     first_name: s.first_name ?? s.profile?.first_name ?? s.user?.first_name ?? "",
     last_name: s.last_name ?? s.profile?.last_name ?? s.user?.last_name ?? "",
   }));
@@ -82,8 +113,20 @@ async function fetchCourseStudents(courseId: number): Promise<StudentItem[]> {
 
 // ─── Status badge ─────────────────────────────────────────────────────────────
 
-function StatusBadge({ status, error }: { status: ExportStatus; error?: string }) {
+function StatusBadge({ status, error, code }: { status: ExportStatus; error?: string; code?: string }) {
   switch (status) {
+    case "held":
+      return (
+        <span
+          className="inline-flex items-center justify-end gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300"
+          title={error}
+          aria-label={error}
+          data-testid="export-held"
+        >
+          <Ban className="w-3.5 h-3.5" />
+          {(code && ACCESS_CODE_LABEL[code]) || "Not available"}
+        </span>
+      );
     case "pending":
       return (
         <span className="flex items-center gap-1.5 text-xs text-orange-600 dark:text-orange-400 font-semibold">
@@ -220,8 +263,8 @@ export default function BulkExportReportCards() {
     [],
   );
 
-  const exportSingleStudent = async (student: StudentItem): Promise<void> => {
-    updateRow(student.id, { status: "pending", error: undefined });
+  const exportSingleStudent = async (student: StudentItem): Promise<ExportStatus> => {
+    updateRow(student.id, { status: "pending", error: undefined, code: undefined });
     try {
       // Period mode already resolved report_card_id via listAdminStudents —
       // skip the extra lookup and go straight to PDF generation.
@@ -244,10 +287,32 @@ export default function BulkExportReportCards() {
       const filename = `ReportCard-${student.first_name}_${student.last_name}-${termLabel}-${yearLabel}.pdf`;
       triggerBlobDownload(blob, filename);
       updateRow(student.id, { status: "done" });
+      return "done";
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      updateRow(student.id, { status: "error", error: msg });
+      const why = await pdfFailure(err);
+      // A hold or a closed audience is the school's choice, not a failed export.
+      const status: ExportStatus = why.code && ACCESS_CODE_LABEL[why.code] ? "held" : "error";
+      updateRow(student.id, { status, error: why.message, code: why.code });
+      return status;
     }
+  };
+
+  /** One toast for a finished run: what was downloaded, what was held, what failed. */
+  const announce = (outcomes: ExportStatus[]) => {
+    const n = (k: ExportStatus) => outcomes.filter((o) => o === k).length;
+    const cards = (c: number) => `${c} report card${c === 1 ? "" : "s"}`;
+    const done = n("done");
+    const held = n("held");
+    const failed = n("error");
+    const parts = [
+      done ? `${cards(done)} downloaded` : "",
+      held ? `${cards(held)} on hold or not released ${held === 1 ? "was" : "were"} not included` : "",
+      failed ? `${cards(failed)} failed` : "",
+    ].filter(Boolean);
+    const msg = `${parts.join(". ")}.`;
+    if (failed) toast.error(msg);
+    else if (held) toast.info(msg);
+    else if (done) toast.success(msg);
   };
 
   const handleDownloadAll = async () => {
@@ -256,27 +321,32 @@ export default function BulkExportReportCards() {
     // Reset all to idle first
     setRows(students.map((s) => ({ student: s, status: "idle" })));
 
+    const outcomes: ExportStatus[] = [];
     for (const student of students) {
-      await exportSingleStudent(student);
+      outcomes.push(await exportSingleStudent(student));
       // Small delay to avoid hammering the server and allow browser to process downloads
       await new Promise((r) => setTimeout(r, 600));
     }
     setIsExporting(false);
+    announce(outcomes);
   };
 
   const handleRetryFailed = async () => {
     const failed = rows.filter((r) => r.status === "error").map((r) => r.student);
     if (!failed.length) return;
     setIsExporting(true);
+    const outcomes: ExportStatus[] = [];
     for (const student of failed) {
-      await exportSingleStudent(student);
+      outcomes.push(await exportSingleStudent(student));
       await new Promise((r) => setTimeout(r, 600));
     }
     setIsExporting(false);
+    announce(outcomes);
   };
 
   const doneCount  = rows.filter((r) => r.status === "done").length;
   const errorCount = rows.filter((r) => r.status === "error").length;
+  const heldCount  = rows.filter((r) => r.status === "held").length;
   const progress   = rows.length > 0 ? (doneCount / rows.length) * 100 : 0;
 
   const selectedCourse = courses.find((c) => c.id === Number(selectedCourseId));
@@ -560,7 +630,7 @@ export default function BulkExportReportCards() {
         )}
 
         {/* ── Progress bar ── */}
-        {rows.length > 0 && (doneCount > 0 || isExporting) && (
+        {rows.length > 0 && (doneCount > 0 || heldCount > 0 || isExporting) && (
           <div>
             <div className="flex items-center justify-between text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/70 mb-1.5">
               <span>
@@ -580,6 +650,12 @@ export default function BulkExportReportCards() {
               <p className="mt-1.5 text-xs text-orange-500 flex items-center gap-1">
                 <AlertCircle className="w-3 h-3" />
                 {errorCount} student{errorCount !== 1 ? "s" : ""} failed — report card may not exist yet.
+              </p>
+            )}
+            {heldCount > 0 && (
+              <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1" data-testid="export-held-note">
+                <Ban className="w-3 h-3" />
+                {heldCount} report card{heldCount !== 1 ? "s are" : " is"} on hold or not released, so {heldCount !== 1 ? "they were" : "it was"} not downloaded.
               </p>
             )}
           </div>
@@ -634,6 +710,7 @@ export default function BulkExportReportCards() {
                     className={`border-b border-gray-50 dark:border-gray-800/50 transition-colors
                       ${row.status === "done" ? "bg-blue-50/50 dark:bg-blue-900/5" : ""}
                       ${row.status === "error" ? "bg-orange-50/50 dark:bg-orange-900/5" : ""}
+                      ${row.status === "held" ? "bg-amber-50/50 dark:bg-amber-900/5" : ""}
                       ${i % 2 === 0 && row.status === "idle" ? "bg-white dark:bg-transparent" : ""}
                     `}
                   >
@@ -651,7 +728,7 @@ export default function BulkExportReportCards() {
                       #{row.student.id}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <StatusBadge status={row.status} error={row.error} />
+                      <StatusBadge status={row.status} error={row.error} code={row.code} />
                     </td>
                     <td className="px-4 py-3 text-right">
                       <button

@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/compute.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:b9f4a34f481a0ad2533250aea12ae3e209a06d7b9f3de13fb246fee572b6bd5d
+// sha256:18e643b15b07e02a5a073bfb5fd981e4273b1fddd77dd50c56b7acb6b395fb1b
 /**
  * The pipeline: (definition, cohort, view) -> ResultSet. Pure and
  * deterministic; the client previews with it and the server is authoritative
@@ -84,10 +84,19 @@ export function compute(def: TemplateDefinition, data: CohortData, view: CardVie
     const total = r(sum(ok.map((e) => e.cell.total)));
     const max = r(sum(ok.map((e) => e.cell.max)));
     const byMax = calc.overall.weighting === "by_max";
-    const pct = byMax ? r((total / max) * 100) : r(mean(ok.map((e) => e.cell.score_pct)) as number);
+    const byWeight = calc.overall.weighting === "by_weight";
+    const wOf = (s: CohortSubject) => (s.weight != null && s.weight > 0 ? s.weight : 1);
+    const wSum = byWeight ? sum(ok.map((e) => wOf(e.subj))) : 0;
+    const pct = byMax
+      ? r((total / max) * 100)
+      : byWeight
+        ? r(sum(ok.map((e) => e.cell.score_pct * wOf(e.subj))) / wSum)
+        : r(mean(ok.map((e) => e.cell.score_pct)) as number);
     const explain = byMax
       ? `Σ ${fmt(total, "auto2")} ÷ Σ ${max} = ${round(pct, 2)}% (weighted by each subject's maximum)`
-      : `mean of ${ok.length} subject % = ${round(pct, 2)}% (every subject counts the same)`;
+      : byWeight
+        ? `Σ (subject % × weight) ÷ Σ weights (${fmt(wSum, "auto2")}) = ${round(pct, 2)}% (each subject counts by its weight)`
+        : `mean of ${ok.length} subject % = ${round(pct, 2)}% (every subject counts the same)`;
     const parts: Record<string, number | null> = {};
     for (const c of components) {
       const marks = ok.map((e) => ("parts" in e.cell ? e.cell.parts[c.code] : undefined)).filter((p) => !!p).map((p) => p!.mark);
@@ -111,16 +120,18 @@ export function compute(def: TemplateDefinition, data: CohortData, view: CardVie
   // Class averages (per subject x period, in %), the class's overall average, and positions.
   const allKeys: PeriodKey[] = [...periods, ...(annual ? (["annual"] as const) : [])];
   const cellOf = (s: StudentResult, code: string, k: PeriodKey): Cell => (k === "annual" ? s.annualCells[code] : s.cells[code][k]);
+  // Learners marked unranked keep their own results but are left out of every class figure.
+  const counted = students.filter((s) => !s.st.unranked);
   const classAvg: ResultSet["classAvg"] = {};
   const subjectPositions: ResultSet["subjectPositions"] = {};
   for (const subj of data.subjects) {
     classAvg[subj.code] = {};
     subjectPositions[subj.code] = {};
     for (const k of allKeys) {
-      const v = students.map((s) => cellOf(s, subj.code, k)).filter(isOk).map((c) => c.score_pct);
+      const v = counted.map((s) => cellOf(s, subj.code, k)).filter(isOk).map((c) => c.score_pct);
       classAvg[subj.code][k] = classMean(v, k === "annual" ? "annual %" : `Term ${k} %`, ctx);
       if (calc.rank && calc.rank.per_subject) {
-        const entries = students.map((s) => {
+        const entries = counted.map((s) => {
           const c = cellOf(s, subj.code, k);
           return { id: s.st.id, value: isOk(c) ? c.score_pct : null };
         });
@@ -131,14 +142,14 @@ export function compute(def: TemplateDefinition, data: CohortData, view: CardVie
   }
   const classOverall: Partial<Record<PeriodKey, ValueExplained | null>> = {};
   for (const k of allKeys) {
-    const v = students.map((s) => s.summary[k]).filter((x): x is PeriodSummary => !!x).map((x) => x.pct);
+    const v = counted.map((s) => s.summary[k]).filter((x): x is PeriodSummary => !!x).map((x) => x.pct);
     classOverall[k] = classMean(v, k === "annual" ? "annual overall %" : `Term ${k} overall %`, ctx);
   }
   const positions: Partial<Record<PeriodKey, RankResult>> = {};
   if (calc.rank && calc.rank.enabled) {
     for (const k of allKeys) {
       const summ = (s: StudentResult) => s.summary[k];
-      positions[k] = rank(students.map((s) => ({ id: s.st.id, value: summ(s) ? summ(s)!.pct : null })));
+      positions[k] = rank(counted.map((s) => ({ id: s.st.id, value: summ(s) ? summ(s)!.pct : null })));
     }
   }
 

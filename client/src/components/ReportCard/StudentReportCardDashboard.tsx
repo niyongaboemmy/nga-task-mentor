@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  Loader2,
+  RefreshCw,
   AlertCircle,
   Eye,
   GraduationCap,
@@ -15,9 +15,18 @@ import { useAuth } from "../../contexts/AuthContext";
 import ReportCardPreview from "./ReportCardPreview";
 import AnnualReportCardPreview from "./AnnualReportCardPreview";
 import { useReportCardStructure } from "../../hooks/useReportCardStructure";
+import AccessNotice from "./controls/AccessNotice";
+import { Chip } from "./controls/primitives";
+import { ACCESS_CODE_LABEL } from "../../services/reportCardControlsApi";
 import {
   ReportCardApiService,
   scoreToLetterGrade,
+  canDownloadCard,
+  isNotRanked,
+  isReportCardAccessCode,
+  readReportCardError,
+  NOT_RANKED_TEXT,
+  type ReportCardAccessCode,
   type ReportCardData,
   type ReportCardPreviewMeta,
   type AssessmentCategory,
@@ -60,6 +69,9 @@ export default function StudentReportCardDashboard({
   const [data, setData] = useState<ReportCardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  // The card exists but is closed to this reader (release rules, a hold).
+  const [refusal, setRefusal] = useState<ReportCardAccessCode | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const [showPreview, setShowPreview] = useState(false);
   const [showProvisional, setShowProvisional] = useState(false);
@@ -76,6 +88,8 @@ export default function StudentReportCardDashboard({
     }
     setLoading(true);
     setNotFound(false);
+    setRefusal(null);
+    setFailed(false);
     setPreview(null);
     // Only the latest period's preview may land (a slow earlier one mustn't
     // overwrite it after a period switch).
@@ -93,11 +107,15 @@ export default function StudentReportCardDashboard({
         academic_year: academicYear,
       });
       setData(res.data);
-    } catch (err: any) {
-      if (err?.response?.status === 404) {
+    } catch (e) {
+      const err = await readReportCardError(e);
+      setData(null);
+      if (isReportCardAccessCode(err.code) && err.code !== "NOT_PUBLISHED") {
+        setRefusal(err.code);
+      } else if (err.status === 404) {
         setNotFound(true);
-        setData(null);
       } else {
+        setFailed(true);
         toast.error("Failed to load the report card. Please try again.");
       }
     } finally {
@@ -143,8 +161,30 @@ export default function StudentReportCardDashboard({
           </p>
         </div>
       ) : loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="w-7 h-7 animate-spin text-blue-500" />
+        <div className="space-y-4 animate-pulse" role="status" aria-label="Loading the report card" data-testid="student-card-skeleton">
+          <div className="flex flex-wrap gap-3">
+            <div className="h-10 w-48 rounded-xl bg-gray-200 dark:bg-gray-800" />
+            <div className="h-10 w-40 rounded-xl bg-gray-200 dark:bg-gray-800" />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="h-36 rounded-2xl bg-gray-100 dark:bg-gray-800/60" />
+            ))}
+          </div>
+        </div>
+      ) : refusal ? (
+        // This screen is a staff view of one student, so the wording is the teacher's.
+        <AccessNotice code={refusal} audience="teacher" />
+      ) : failed ? (
+        <div className="text-center py-14 rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-800" role="alert">
+          <AlertCircle className="w-9 h-9 text-gray-300 dark:text-gray-700 mx-auto mb-3" />
+          <p className="text-sm font-medium text-text-primary-light dark:text-text-primary-dark">We could not load the report card</p>
+          <button
+            onClick={fetchData}
+            className="mt-4 inline-flex min-h-[40px] items-center gap-1.5 px-4 rounded-full text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Try again
+          </button>
         </div>
       ) : notFound ? (
         <div className="text-center py-14 rounded-2xl border-2 border-dashed border-gray-200 dark:border-gray-800">
@@ -181,6 +221,16 @@ export default function StudentReportCardDashboard({
                 <strong className="font-semibold text-text-primary-light dark:text-text-primary-dark">{data.grades.length}</strong> subject{data.grades.length !== 1 ? "s" : ""} graded
               </span>
             </div>
+            {isNotRanked(data.document) && (
+              <Chip tone="amber" testId="not-ranked" title="The school ranks only students with every mark recorded.">
+                {NOT_RANKED_TEXT}
+              </Chip>
+            )}
+            {!canDownloadCard(data.access) && data.access?.download_code && (
+              <Chip tone="amber" testId="output-blocked">
+                {ACCESS_CODE_LABEL[data.access.download_code] ?? "Download not available"}
+              </Chip>
+            )}
             {preview && preview.overall.expected > 0 && (
               <div className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/15 border border-amber-100 dark:border-amber-800/40">
                 <span className="text-sm text-amber-800 dark:text-amber-200">
@@ -293,6 +343,7 @@ export default function StudentReportCardDashboard({
           studentName={studentName}
           term={term}
           academicYear={academicYear}
+          audience={data?.access?.audience ?? "teacher"}
           onClose={() => setShowPreview(false)}
         />
       )}
@@ -313,6 +364,8 @@ export default function StudentReportCardDashboard({
           studentId={studentId}
           studentName={studentName}
           academicYear={academicYear}
+          audience={data?.access?.audience ?? "teacher"}
+          downloadBlockedCode={!canDownloadCard(data?.access) ? data?.access?.download_code ?? null : null}
         />
       )}
     </div>

@@ -131,7 +131,7 @@ const Modal: React.FC<ModalProps> = ({
           onClick={(e) => e.stopPropagation()}
         >
           <div
-            className={`relative bg-white dark:bg-gray-900 overflow-hidden shadow-2xl flex flex-col flex-1 min-h-0 w-full border border-white/20 dark:border-gray-700/20 ${size === "full" ? "rounded-none" : "rounded-2xl"}`}
+            className={`relative bg-white dark:bg-gray-900 overflow-hidden flex flex-col flex-1 min-h-0 w-full border border-white/20 dark:border-gray-700/20 ${size === "full" ? "rounded-none" : "rounded-2xl"}`}
           >
             {/* Header */}
             {(title || showCloseButton) && (

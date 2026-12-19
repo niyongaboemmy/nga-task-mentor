@@ -174,7 +174,7 @@ const appCors = cors({
   ],
   // Response headers the browser hides from scripts unless exposed: the Studio reads the template
   // ETag after a save and the card count of a class-pack PDF.
-  exposedHeaders: ["ETag", "X-Card-Count", "Content-Disposition"],
+  exposedHeaders: ["ETag", "X-Card-Count", "X-Cards-Print-Held", "X-Cards-Incomplete", "X-Cards-Not-Released", "Content-Disposition"],
 });
 
 // Project previews (GET /api/tmcode/preview/:token/*) run in a sandboxed

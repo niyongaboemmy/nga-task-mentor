@@ -19,7 +19,19 @@ import {
   getComponentWeightsHandler,
   putDefaultComponentWeights,
   putSubjectComponentWeights,
+  putSubjectWeight,
 } from "../controllers/reportCard.controller";
+import { putHolds, getSubjectWeights, putModuleWeightOverride, putSampleModuleWeight } from "../controllers/reportCardRelease.controller";
+import {
+  holdsSchema,
+  subjectWeightSchema,
+  moduleWeightSchema,
+  schemeSaveSchema,
+  defaultComponentWeightsSchema,
+  subjectComponentWeightsSchema,
+  schoolProfileSchema,
+  mapFormativeSchema,
+} from "../validations/reportCardRelease.validation";
 import { protect, authorizePermission, authorizeCapability } from "../middleware/auth";
 import { draftReportComment } from "../controllers/reportCommentAi.controller";
 import {
@@ -100,8 +112,13 @@ router.get(
   authorizePermission("REPORT_CARDS_CREATE", "REPORT_CARDS_EDIT", "REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_APPROVE"),
   getComponentWeightsHandler,
 );
-router.put("/component-weights", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), putDefaultComponentWeights);
-router.put("/component-weights/subjects/:id(\\d+)", authorizePermission("REPORT_CARDS_CREATE", "REPORT_CARDS_EDIT"), putSubjectComponentWeights);
+router.put("/component-weights", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validate(defaultComponentWeightsSchema), putDefaultComponentWeights);
+router.put(
+  "/component-weights/subjects/:id(\\d+)",
+  authorizePermission("REPORT_CARDS_CREATE", "REPORT_CARDS_EDIT"),
+  validate(subjectComponentWeightsSchema),
+  putSubjectComponentWeights,
+);
 
 // ── Attributes (class teacher / admin) ────────────────────────────────────────
 // Access control v2 (enforce): the class-teacher comment is its own
@@ -177,7 +194,7 @@ router.get(
   authorizePermission("REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_EDIT", "REPORT_CARDS_COMMENT", "REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE"),
   getScheme,
 );
-router.put("/scheme", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), putScheme);
+router.put("/scheme", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validate(schemeSaveSchema), putScheme);
 // The builder the school chose (Normal / TVET) and its mapping categories:
 // every signed-in user who maps marks (Grades page, report card builder).
 router.get("/structure", getStructure);
@@ -185,16 +202,41 @@ router.get("/structure", getStructure);
 router.get("/templates/modules", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), getTemplateModules);
 // A module's weight and the school's identity block live in MIS (per tenant):
 // read here, saved through to MIS, which checks its own permission too.
-router.put("/templates/modules/:id(\\d+)/weight", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), putModuleWeight);
+router.put("/templates/modules/:id(\\d+)/weight", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validateBody(moduleWeightSchema), putModuleWeight);
+// A module's own Task Mentor weight (one key of scheme.tvet.module_weights; null removes it).
+router.put(
+  "/templates/modules/:id(\\d+)/weight-override",
+  authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"),
+  validateBody(subjectWeightSchema),
+  putModuleWeightOverride,
+);
+
+// ── Subject weights on the sample card ────────────────────────────────────────
+// The subjects a sample card lists with the weight the school's card uses; a
+// weight is changed from the card itself (Normal: the subject's weight in the
+// overall average; TVET: the module's weight in MIS).
+router.get("/subject-weights", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT", "REPORT_CARD_TEMPLATES_MANAGE"), getSubjectWeights);
+router.put("/subject-weights/:id(\\d+)", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validateBody(subjectWeightSchema), putSubjectWeight);
+router.put("/subject-weights/:id(\\d+)/module", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validateBody(moduleWeightSchema), putSampleModuleWeight);
+
+// ── Holds ─────────────────────────────────────────────────────────────────────
+// View / download (the student and parents), print (everyone) and approval
+// (left out of a round) holds over up to 500 cards; each card is checked on its own.
+router.put(
+  "/holds",
+  authorizePermission("REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"),
+  validateBody(holdsSchema),
+  putHolds,
+);
 router.get("/templates/school", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), getTemplateSchool);
-router.put("/templates/school", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), putTemplateSchool);
+router.put("/templates/school", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validate(schoolProfileSchema), putTemplateSchool);
 // The logo on the cards (brand kit; works with the Studio on or off) and, on
 // request, the school's Documents logo in MIS, which checks its own permission too.
 router.get("/card-logo", authorizePermission("REPORT_CARDS_APPROVE", "REPORT_CARD_TEMPLATES_MANAGE"), getCardLogo);
 router.put("/card-logo", authorizePermission("REPORT_CARD_TEMPLATES_MANAGE"), logoLimiter, logoUpload, putCardLogo);
 router.put("/card-logo/school", authorizePermission("REPORT_CARD_TEMPLATES_MANAGE"), logoLimiter, logoUpload, putSchoolLogo);
 // TVET: map this term's unmapped work to FA (dry_run counts it first).
-router.post("/templates/map-formative", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), postMapFormative);
+router.post("/templates/map-formative", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validate(mapFormativeSchema), postMapFormative);
 
 router.get("/:id(\\d+)/history", authorizePermission("REPORT_CARDS_VIEW_ALL"), getCardHistory);
 router.get("/:id(\\d+)/diff", authorizePermission("REPORT_CARDS_VIEW_ALL"), getCardDiff);

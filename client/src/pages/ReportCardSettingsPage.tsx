@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   AlertCircle,
   ArrowDown,
@@ -7,15 +7,19 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  CheckCheck,
   Gauge,
   Heart,
+  History,
   LayoutTemplate,
   Plus,
   RotateCcw,
   Scale,
+  Send,
   Settings2,
   SlidersHorizontal,
   Trash2,
+  UserCheck,
   X,
 } from "lucide-react";
 import { toast } from "react-toastify";
@@ -23,8 +27,10 @@ import { PageHeader } from "../components/ui/PageHeader";
 import { Skeleton } from "../components/ui/Skeleton";
 import Select from "../components/ui/Select";
 import CardLogoCard from "../components/ReportCard/settings/CardLogoCard";
+import ReleaseControls from "../components/ReportCard/settings/ReleaseControls";
 import {
   Errors,
+  FieldLabel,
   GHOST_BTN,
   HINT,
   ICON_BTN,
@@ -58,11 +64,11 @@ import {
  */
 
 type Category = "CW" | "HW" | "MD" | "EOT";
-const CATEGORIES: Array<{ key: Category; label: string }> = [
-  { key: "CW", label: "Class work" },
-  { key: "HW", label: "Home work" },
-  { key: "MD", label: "Mid-term" },
-  { key: "EOT", label: "End of term" },
+const CATEGORIES: Array<{ key: Category; label: string; tip: string }> = [
+  { key: "CW", label: "Class work", tip: "Quizzes, exercises and other work done in class." },
+  { key: "HW", label: "Home work", tip: "Assignments and other work done at home." },
+  { key: "MD", label: "Mid-term", tip: "The mid-term test or exam." },
+  { key: "EOT", label: "End of term", tip: "The end-of-term exam. It usually carries the largest share." },
 ];
 
 interface BandRow {
@@ -204,6 +210,10 @@ const SECTIONS: Array<Omit<NavItem, "mark">> = [
   { id: "rc-attributes", label: "Behaviour", icon: <Heart className="h-4 w-4 flex-none" aria-hidden /> },
   { id: "rc-groups", label: "Subject groups", icon: <BookOpen className="h-4 w-4 flex-none" aria-hidden /> },
   { id: "rc-display", label: "Display", icon: <SlidersHorizontal className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "marks-completeness", label: "Marks completeness", icon: <CheckCheck className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "release", label: "Release", icon: <Send className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "access", label: "Student access", icon: <UserCheck className="h-4 w-4 flex-none" aria-hidden /> },
+  { id: "history", label: "History", icon: <History className="h-4 w-4 flex-none" aria-hidden /> },
 ];
 
 // ─── Page ────────────────────────────────────────────────────────────────────
@@ -368,9 +378,21 @@ export default function ReportCardSettingsPage() {
     const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     document.getElementById(id)?.scrollIntoView?.({ behavior: calm ? "auto" : "smooth", block: "start" });
   };
+  // A link like /report-cards/settings?class=12#access opens on that section.
+  const { hash } = useLocation();
+  useEffect(() => {
+    const id = hash.replace(/^#/, "");
+    if (!ready || !id) return;
+    const frame = requestAnimationFrame(() => goTo(id));
+    setActive(SECTIONS.some((x) => x.id === id) ? id : "rc-bands");
+    return () => cancelAnimationFrame(frame);
+  }, [ready, hash]);
+  const [holds, setHolds] = useState(0);
   const nav: NavItem[] = SECTIONS.map((x) => ({
     ...x,
     mark: x.id !== "rc-bands" ? null : bandErrors.length ? "error" : bandsDirty ? "unsaved" : null,
+    count: x.id === "access" ? holds : undefined,
+    countLabel: "holds on",
   }));
 
   return (
@@ -423,6 +445,7 @@ export default function ReportCardSettingsPage() {
                 icon={<Award className="h-5 w-5" aria-hidden />}
                 title="Grading scale"
                 hint="A score gets the letter of the highest band whose minimum it reaches. One band must start at 0."
+                tip="Each row is one grade: the lowest percent that earns it, its letter and the remark printed beside it. With bands at 90 (A) and 75 (B), a score of 82 gets B. The bar shows how the bands share 0 to 100, with a line at the pass mark."
                 aside={
                   <button type="button" onClick={() => setBands(toBandRows(NGA_BANDS))} className={GHOST_BTN} data-testid="nga-preset">
                     Use NGA scale (A*–U)
@@ -501,15 +524,17 @@ export default function ReportCardSettingsPage() {
                     ? "Your school uses the TVET builder, so these weights wait here for the Normal builder. The pass mark applies to both."
                     : "How much each kind of assessment counts towards a subject total. The four must add up to 100."
                 }
+                tip="A weight is that kind of work's share of a subject's total. With End of term at 50, the end-of-term exam gives half of the subject's mark and the other three kinds share the rest."
               >
                 <WeightBar items={CATEGORIES.map((c) => ({ key: c.key, value: num(form.weights[c.key]) }))} />
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {CATEGORIES.map((c) => (
-                    <label key={c.key} className="flex min-w-0 flex-col gap-1.5">
-                      <span className={`truncate ${LABEL}`}>
-                        {c.label} ({c.key})
-                      </span>
+                    <div key={c.key} className="flex min-w-0 flex-col gap-1.5">
+                      <FieldLabel htmlFor={`rc-weight-${c.key}`} tip={c.tip}>
+                        {`${c.label} (${c.key})`}
+                      </FieldLabel>
                       <input
+                        id={`rc-weight-${c.key}`}
                         type="number"
                         min={0}
                         max={100}
@@ -519,7 +544,7 @@ export default function ReportCardSettingsPage() {
                         aria-label={`${c.key} weight`}
                         className={`${INPUT} w-full tabular-nums`}
                       />
-                    </label>
+                    </div>
                   ))}
                 </div>
                 <p
@@ -528,9 +553,12 @@ export default function ReportCardSettingsPage() {
                 >
                   Total: {weightSum} / 100
                 </p>
-                <label className="mt-5 flex max-w-[12rem] flex-col gap-1.5">
-                  <span className={LABEL}>Pass mark (%)</span>
+                <div className="mt-5 flex max-w-[12rem] flex-col gap-1.5">
+                  <FieldLabel htmlFor="rc-pass-mark" tip="The lowest subject total that counts as a pass. The grading scale above shows it as a line, so you can see which letters fall below it.">
+                    Pass mark (%)
+                  </FieldLabel>
                   <input
+                    id="rc-pass-mark"
                     type="number"
                     min={0}
                     max={100}
@@ -540,7 +568,7 @@ export default function ReportCardSettingsPage() {
                     aria-label="Pass mark"
                     className={`${INPUT} w-full tabular-nums`}
                   />
-                </label>
+                </div>
               </Section>
 
               {/* Competence (RTB) */}
@@ -548,19 +576,23 @@ export default function ReportCardSettingsPage() {
                 id="rc-competence"
                 icon={<Gauge className="h-5 w-5" aria-hidden />}
                 title="Competence (RTB)"
+                tip="Used by the TVET card. A module's mark is compared with the threshold of its category: at or above it the card says Competent, below it Not Yet Competent (NYC)."
                 hint="Each module is Competent when its mark (out of 100) reaches the threshold for its category, otherwise Not Yet Competent (NYC). RTB: competent from 70% of the module score; general and complementary modules commonly pass at 50%."
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   {(
                     [
-                      ["specific", "Specific modules"],
-                      ["general", "General modules"],
-                      ["complementary", "Complementary modules"],
+                      ["specific", "Specific modules", "The modules of the trade itself. RTB asks for 70% to be competent."],
+                      ["general", "General modules", "Modules shared by every trade, such as languages and mathematics (MIS codes starting with GEN)."],
+                      ["complementary", "Complementary modules", "Supporting modules (MIS codes starting with CCM)."],
                     ] as const
-                  ).map(([k, label]) => (
-                    <label key={k} className="flex min-w-0 flex-col gap-1.5">
-                      <span className={LABEL}>{label} (%)</span>
+                  ).map(([k, label, tip]) => (
+                    <div key={k} className="flex min-w-0 flex-col gap-1.5">
+                      <FieldLabel htmlFor={`rc-threshold-${k}`} tip={tip}>
+                        {`${label} (%)`}
+                      </FieldLabel>
                       <input
+                        id={`rc-threshold-${k}`}
                         type="number"
                         min={0}
                         max={100}
@@ -570,7 +602,7 @@ export default function ReportCardSettingsPage() {
                         aria-label={`Competence mark for ${label}`}
                         className={`${INPUT} w-full tabular-nums`}
                       />
-                    </label>
+                    </div>
                   ))}
                 </div>
                 <p className={`mt-3 ${HINT}`}>
@@ -583,6 +615,7 @@ export default function ReportCardSettingsPage() {
                 id="rc-attributes"
                 icon={<Heart className="h-5 w-5" aria-hidden />}
                 title="Behaviour attributes"
+                tip="The list of behaviours on every card. The class teacher gives each one a rating per student. Use the arrows to change the order they are printed in."
                 hint="What class teachers rate on every card (Excellent / Very good / Good), in this order. 1 to 16."
               >
                 <ol className="space-y-2" data-testid="attribute-rows">
@@ -636,6 +669,7 @@ export default function ReportCardSettingsPage() {
                 id="rc-groups"
                 icon={<BookOpen className="h-5 w-5" aria-hidden />}
                 title="Subject groups"
+                tip="Groups only arrange the card: each group is a heading with its subjects under it. One exception: a group named Specific, General or Complementary also gives its modules that competence threshold."
                 hint='Headings on the card, e.g. "Core modules" and "Specific modules". A subject sits in one group at most; ungrouped subjects are listed after them.'
               >
                 {subjectsState === "loading" && (
@@ -747,14 +781,31 @@ export default function ReportCardSettingsPage() {
               {/* 5. Card display */}
               <Section id="rc-display" icon={<SlidersHorizontal className="h-5 w-5" aria-hidden />} title="Card display and approval" hint="What every card shows, and who may approve it.">
                 <div className="grid gap-3 md:grid-cols-2">
-                  <Toggle label="Show class average" hint="Each subject's class average beside the student's total." checked={form.show_class_average} onChange={(v) => patch({ show_class_average: v })} />
+                  <Toggle
+                    label="Show class average"
+                    hint="Each subject's class average beside the student's total."
+                    tip="The average of the subject's totals over the students who are counted in the class. Which students count is set under Marks completeness below."
+                    checked={form.show_class_average} onChange={(v) => patch({ show_class_average: v })} />
                   <Toggle label="Show subject teacher" hint="The teacher's name on each subject row." checked={form.show_subject_teacher} onChange={(v) => patch({ show_subject_teacher: v })} />
-                  <Toggle label="Show position in class" hint='E.g. "5th of 32".' checked={form.show_position} onChange={(v) => patch({ show_position: v })} />
-                  <Toggle label="Show each module's position in class" hint='E.g. "3/18" beside the module mark.' checked={form.show_subject_rank} onChange={(v) => patch({ show_subject_rank: v })} />
-                  <Toggle label="Show Competent / NYC decision" hint="The RTB competence decision for each module." checked={form.show_competence} onChange={(v) => patch({ show_competence: v })} />
+                  <Toggle
+                    label="Show position in class"
+                    hint='E.g. "5th of 32".'
+                    tip={`The student's rank by overall average among the classmates who are counted. With "Count only students with all marks" on, a student with a mark missing gets no position and is not in the "of 32".`}
+                    checked={form.show_position} onChange={(v) => patch({ show_position: v })} />
+                  <Toggle
+                    label="Show each module's position in class"
+                    hint='E.g. "3/18" beside the module mark.'
+                    tip="The student's rank in that one module among the classmates who are counted."
+                    checked={form.show_subject_rank} onChange={(v) => patch({ show_subject_rank: v })} />
+                  <Toggle
+                    label="Show Competent / NYC decision"
+                    hint="The RTB competence decision for each module."
+                    tip="Prints Competent or Not Yet Competent beside each module, using the thresholds in the Competence section above. Off: the card shows marks only."
+                    checked={form.show_competence} onChange={(v) => patch({ show_competence: v })} />
                   <Toggle
                     label="Approver must differ from reviewer"
                     hint="Four-eyes: whoever marked a card reviewed can't approve it too."
+                    tip="On: two different people must check every card, one to review it and another to approve it. Off: one person may do both steps."
                     checked={form.require_distinct_approver}
                     onChange={(v) => patch({ require_distinct_approver: v })}
                   />
@@ -787,6 +838,9 @@ export default function ReportCardSettingsPage() {
                   </div>
                 </div>
               </div>
+
+              {/* Release and access: each switch saves on its own */}
+              <ReleaseControls onHolds={setHolds} />
             </div>
           </div>
         </>

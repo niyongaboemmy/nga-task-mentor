@@ -19,6 +19,7 @@ const { api, toast } = vi.hoisted(() => ({
     history: vi.fn(),
     diff: vi.fn(),
     classPdf: vi.fn(),
+    classPdfWithInfo: vi.fn(),
   },
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
@@ -216,10 +217,10 @@ describe("report card workbench", () => {
     const created = vi.fn(() => "blob:class-pdf");
     Object.assign(URL, { createObjectURL: created, revokeObjectURL: vi.fn() });
     api.workbench.mockResolvedValue({ success: true, data: workbench(rows) });
-    api.classPdf.mockResolvedValue(new Blob(["%PDF-1.3"], { type: "application/pdf" }));
+    api.classPdfWithInfo.mockResolvedValue({ blob: new Blob(["%PDF-1.3"], { type: "application/pdf" }), cards: 4, skipped: { print_held: 0, incomplete: 0, not_released: 0 } });
     renderWorkbench();
     fireEvent.click(await screen.findByRole("button", { name: /Preview PDF/ }));
-    await waitFor(() => expect(api.classPdf).toHaveBeenCalledWith({ class_group_id: 5, term: "Term 2", academic_year: "2025-2026" }));
+    await waitFor(() => expect(api.classPdfWithInfo).toHaveBeenCalledWith({ class_group_id: 5, term: "Term 2", academic_year: "2025-2026" }));
     const dialog = await screen.findByText(/in ranking order/);
     expect(dialog).toBeInTheDocument();
     expect(await screen.findByTestId("class-pdf-frame")).toHaveAttribute("src", "blob:class-pdf");
@@ -229,7 +230,7 @@ describe("report card workbench", () => {
 
   it("shows why the class PDF couldn't be built", async () => {
     api.workbench.mockResolvedValue({ success: true, data: workbench(rows) });
-    api.classPdf.mockRejectedValue(new Error("No report cards for this class and term yet. Open the class to create them."));
+    api.classPdfWithInfo.mockRejectedValue(new Error("No report cards for this class and term yet. Open the class to create them."));
     renderWorkbench();
     fireEvent.click(await screen.findByRole("button", { name: /Preview PDF/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("No report cards for this class and term yet");

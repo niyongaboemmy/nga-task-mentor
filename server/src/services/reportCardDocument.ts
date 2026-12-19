@@ -25,6 +25,7 @@ import {
   type ReportCardScheme,
 } from "./tenantSettings";
 import { getMisToken } from "../utils/misUtils";
+import { countsInClass, missingMarksOf, releaseResolver } from "./reportCardRelease";
 import { getSchoolProfile } from "./schoolProfile";
 import { getComponentWeights, weightsFor } from "./componentWeights";
 import { effectiveCategory, gradingOf, type Grading, type ReportCardBuilderKind } from "./reportCardBuilders";
@@ -196,6 +197,8 @@ export interface DocumentSubject {
   mapped?: boolean;
   /** Module weight = learning hours (credits x 10). */
   weight?: number | null;
+  /** Normal builder: this subject's weight in the overall average (1 unless the school set one). */
+  average_weight?: number | null;
   /** RQF level of the module (MIS), e.g. "3". */
   rqf_level?: string | null;
   /** TVET builder: the module in CAMIS columns. */
@@ -280,6 +283,12 @@ export interface ReportCardDocument {
   grades: SubjectGrade[];
   /** Behaviour (conduct) out of 40, outside every total. */
   behaviour?: { mark: number | null; max: number };
+  /**
+   * Whether this card counts in its class's averages and positions. Absent on
+   * older documents (= counted). `counted: false` when the class counts
+   * complete cards only and marks are still missing: the card has no position.
+   */
+  completeness?: { complete_marks_only: boolean; missing_marks: number; counted: boolean };
   /** Which builder (template) the card was made with; absent on old snapshots = normal. */
   builder?: ReportCardBuilderKind;
   /** RTB qualification block (TVET). */
@@ -530,9 +539,23 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
  * totals (2 decimals). Added in ascending subject id so the float sum, and
  * so a mean that lands on an exact .005, never depends on mapping order.
  */
-export function normalAverage(grades: ReadonlyArray<Pick<SubjectGrade, "subject_id" | "total_score">>): number | null {
-  const totals = [...grades].sort((a, b) => a.subject_id - b.subject_id).map((x) => x.total_score);
-  return totals.length ? round2(totals.reduce((a, b) => a + b, 0) / totals.length) : null;
+export function normalAverage(
+  grades: ReadonlyArray<Pick<SubjectGrade, "subject_id" | "total_score">>,
+  subjectWeights?: Record<string, number> | null,
+): number | null {
+  const sorted = [...grades].sort((a, b) => a.subject_id - b.subject_id);
+  if (!sorted.length) return null;
+  // The school gave some subjects their own weight: each subject counts by it (1 when it has none).
+  if (subjectWeights && Object.keys(subjectWeights).length) {
+    const wOf = (id: number) => {
+      const w = Number(subjectWeights[String(id)]);
+      return Number.isFinite(w) && w > 0 ? w : 1;
+    };
+    const wSum = sorted.reduce((a, x) => a + wOf(x.subject_id), 0);
+    return round2(sorted.reduce((a, x) => a + x.total_score * wOf(x.subject_id), 0) / wSum);
+  }
+  const totals = sorted.map((x) => x.total_score);
+  return round2(totals.reduce((a, b) => a + b, 0) / totals.length);
 }
 
 /** Competition ranking (1, 2, 2, 4) of averages, highest first; null averages are unranked. */
@@ -738,8 +761,14 @@ export async function buildCardDocuments(
   /** A card's overall percentage: the plain average of subject totals (Normal), or weighted by learning hours (TVET). */
   const averageOf = (g: CardGrades) => {
     if (tvet) return tvetTotals(cellsOf(g.grades)).pct;
-    return normalAverage(g.grades);
+    return normalAverage(g.grades, scheme.subject_weights);
   };
+  // "Complete marks only" (the class's release settings): a card with marks
+  // still missing keeps its own results but is left out of every class figure.
+  const release = await releaseResolver([...cohort.values()].map((c) => ({ term: c.term, academic_year: c.academic_year })));
+  const releaseOf = (c: ReportCard) => release({ class_group_id: classOf(c), grade_id: c.grade_id ?? null, term: c.term, academic_year: c.academic_year }).settings;
+  const uncounted = new Set<number>();
+  for (const c of cohort.values()) if (!countsInClass(releaseOf(c), computed.get(c.id!)!)) uncounted.add(c.id!);
   const cohortStats = new Map<
     string,
     {
@@ -751,7 +780,8 @@ export async function buildCardDocuments(
       classAvg: number | null;
     }
   >();
-  for (const [k, members] of byCohort) {
+  for (const [k, all] of byCohort) {
+    const members = all.filter((m) => !uncounted.has(m.id!));
     const sums = new Map<number, { sum: number; n: number }>();
     for (const m of members) {
       for (const g of computed.get(m.id!)!.grades) {
@@ -809,7 +839,7 @@ export async function buildCardDocuments(
   };
   if (tvet) {
     for (const [k, members] of byCohort) {
-      const finals = members.filter((m) => isFinalTerm(m.term) && earlierByCard.has(m.id!));
+      const finals = members.filter((m) => isFinalTerm(m.term) && earlierByCard.has(m.id!) && !uncounted.has(m.id!));
       if (!finals.length) continue;
       const perTerm = new Map<number, { ranks: Map<number, number>; of: number }>();
       for (const idx of [1, 2]) {
@@ -916,6 +946,7 @@ export async function buildCardDocuments(
         rank_of: stats.subjectRanks.get(sid)?.of ?? null,
         mapped: g.mappedSubjects.has(sid) || gradeBySubject.has(sid),
         weight: subjectInfo[sid]?.learning_hours ?? null,
+        ...(tvet ? {} : { average_weight: scheme.subject_weights[String(sid)] ?? 1 }),
         rqf_level: subjectInfo[sid]?.rqf_level ?? null,
         ...(tvet
           ? {
@@ -1105,6 +1136,11 @@ export async function buildCardDocuments(
       next_term_begins_on: cycle?.next_term_begins_on ?? null,
       grades: g.grades,
       behaviour: { mark: card.behaviour_mark ?? null, max: BEHAVIOUR_MAX },
+      completeness: {
+        complete_marks_only: releaseOf(card).complete_marks_only,
+        missing_marks: missingMarksOf(g),
+        counted: !uncounted.has(card.id!),
+      },
       ...(qualification ? { qualification } : {}),
       ...(tvetBlock ? { tvet: tvetBlock } : {}),
     });
@@ -1123,6 +1159,7 @@ export async function buildCardDocuments(
         behaviour: m.behaviour_mark ?? null,
         grades: computed.get(m.id!)!.grades,
         earlier: earlierByCard.get(m.id!) ?? [],
+        counted: !uncounted.has(m.id!),
       })),
     })),
     termIndex,

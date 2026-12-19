@@ -11,6 +11,8 @@ import {
   FileClock,
   FileText,
   History,
+  UserMinus,
+  UserPlus,
   Lock,
   MessageSquareText,
   RefreshCw,
@@ -30,6 +32,24 @@ import MarkCell from "../components/ReportCard/MarkCell";
 import ClassPdfPreview from "../components/ReportCard/ClassPdfPreview";
 import ApprovalFlow, { type FlowStep } from "../components/ReportCard/ApprovalFlow";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
+import {
+  CountedSummary,
+  HoldIcons,
+  HoldsSummary,
+  LeaveOutButton,
+  LeaveOutDialog,
+  PublishDialog,
+  DIALOG_FOOTER,
+  ResultLine,
+  ROUND_ACTIONS,
+  RoundChips,
+  holdsOf,
+  isLeftOut,
+  selectionSummary,
+  useLeaveOut,
+  type PublishAudience,
+} from "../components/ReportCard/controls/WorkbenchControls";
+import { HOLD_COPY } from "../services/reportCardControlsApi";
 import { CycleDatesModal, ProgressBar } from "./ReportCardsPage";
 import { statusMeta, ReportCardApiService } from "../services/reportCardApi";
 import {
@@ -74,7 +94,25 @@ import { ClassTemplateChip, useClassTemplates } from "../features/reportCardStud
  * a partial result says which cards were refused and why.
  */
 
-type View = "all" | "draft" | "ready" | "blocked" | "reviewed" | "approved" | "published" | "changed";
+type View = "all" | "draft" | "ready" | "blocked" | "reviewed" | "approved" | "published" | "changed" | "left_out";
+
+/** Does this student belong to a filter of the table? */
+const inView = (s: WorkbenchStudent, v: View): boolean => {
+  switch (v) {
+    case "all":
+      return true;
+    case "ready":
+      return s.card.status === "draft" && s.blockers.length === 0 && !isLeftOut(s);
+    case "blocked":
+      return s.blockers.length > 0;
+    case "changed":
+      return s.changed_since_approval > 0;
+    case "left_out":
+      return isLeftOut(s);
+    default:
+      return s.card.status === v;
+  }
+};
 
 const VIEWS: Array<[View, string]> = [
   ["all", "All"],
@@ -85,6 +123,7 @@ const VIEWS: Array<[View, string]> = [
   ["approved", "Approved"],
   ["published", "Published"],
   ["changed", "Changed since approval"],
+  ["left_out", "Left out"],
 ];
 
 const ACTION_ORDER: WorkflowAction[] = ["review", "approve", "publish", "return", "unpublish", "reopen"];
@@ -120,7 +159,8 @@ export default function ReportCardWorkbenchPage() {
   const [reasonFor, setReasonFor] = useState<WorkflowAction | null>(null);
   const [reason, setReason] = useState("");
   const [scheduleOpen, setScheduleOpen] = useState(false);
-  const [scheduleAt, setScheduleAt] = useState("");
+  const [leaveOutFor, setLeaveOutFor] = useState<WorkbenchStudent[] | null>(null);
+  const [pdfCards, setPdfCards] = useState<number[] | null>(null);
   const [results, setResults] = useState<{ action: WorkflowAction; items: TransitionResult[] } | null>(null);
   const [signoff, setSignoff] = useState<WorkbenchSubject | null>(null);
   const [drawer, setDrawer] = useState<WorkbenchStudent | null>(null);
@@ -190,25 +230,13 @@ export default function ReportCardWorkbenchPage() {
     setParams(next, { replace: true });
   }, [tab, params, setParams]);
   const onEntryTotals = useCallback((totals: Totals, rows: LearnerRow[]) => setEntryTotals({ totals, rows: new Map(rows.map((r) => [r.report_card_id, r])) }), []);
-  const shown = useMemo(
-    () =>
-      students.filter((s) => {
-        switch (view) {
-          case "ready":
-            return s.card.status === "draft" && s.blockers.length === 0;
-          case "blocked":
-            return s.blockers.length > 0;
-          case "changed":
-            return s.changed_since_approval > 0;
-          case "all":
-            return true;
-          default:
-            return s.card.status === view;
-        }
-      }),
-    [students, view],
-  );
+  const shown = useMemo(() => students.filter((s) => inView(s, view)), [students, view]);
   const selected = students.filter((s) => picked.has(s.card.id));
+  const selectedLeftOut = selected.filter(isLeftOut);
+  const selectedIn = selected.filter((s) => !isLeftOut(s));
+  const completeOnly = !!data?.release?.settings.complete_marks_only;
+  const canPdf = data?.can.export_pdf !== false;
+  const holds = useLeaveOut(load);
 
   const setView = (v: View) => {
     const next = new URLSearchParams(params);
@@ -238,9 +266,14 @@ export default function ReportCardWorkbenchPage() {
     if (a === "approve" || a === "reopen") return data.can.approve;
     return data.can.publish;
   };
-  const applicable = (a: WorkflowAction) => selected.filter((s) => ACTION_FROM[a].includes(s.card.status));
+  // A left-out student is skipped by review, approve and publish (the server refuses them too).
+  const applicable = (a: WorkflowAction) => selected.filter((s) => ACTION_FROM[a].includes(s.card.status) && !(ROUND_ACTIONS.includes(a) && isLeftOut(s)));
 
-  const run = async (action: WorkflowAction, extra: { reason?: string; publish_at?: string | null } = {}, explicit?: WorkbenchStudent[]) => {
+  const run = async (
+    action: WorkflowAction,
+    extra: { reason?: string; publish_at?: string | null; audience?: PublishAudience } = {},
+    explicit?: WorkbenchStudent[],
+  ) => {
     const cards = explicit ?? applicable(action);
     if (cards.length === 0) return;
     setBusyAction(action);
@@ -279,10 +312,8 @@ export default function ReportCardWorkbenchPage() {
     if (REASON_ACTIONS.includes(a)) {
       setReason("");
       setReasonFor(a);
-    } else if (a === "publish") {
-      setScheduleAt("");
-      setScheduleOpen(true);
-    } else void run(a);
+    } else if (a === "publish") setScheduleOpen(true);
+    else void run(a);
   };
 
   const importAttendance = async () => {
@@ -347,10 +378,10 @@ export default function ReportCardWorkbenchPage() {
     const missing = open.reduce((a, s) => a + s.missing_marks, 0);
     const attrs = data.scheme.attributes.length;
     const commented = students.filter((s) => s.has_comment && s.attributes_rated >= attrs).length;
-    const readyCards = students.filter((s) => s.card.status === "draft" && s.blockers.length === 0);
-    const reviewedCards = students.filter((s) => s.card.status === "reviewed");
-    const approvedCards = students.filter((s) => s.card.status === "approved" && !s.card.publish_at);
-    const blocked = students.filter((s) => s.card.status === "draft" && s.blockers.length > 0).length;
+    const readyCards = students.filter((s) => s.card.status === "draft" && s.blockers.length === 0 && !isLeftOut(s));
+    const reviewedCards = students.filter((s) => s.card.status === "reviewed" && !isLeftOut(s));
+    const approvedCards = students.filter((s) => s.card.status === "approved" && !s.card.publish_at && !isLeftOut(s));
+    const blocked = students.filter((s) => s.card.status === "draft" && s.blockers.length > 0 && !isLeftOut(s)).length;
     const c = data.counts;
     return [
       {
@@ -433,7 +464,6 @@ export default function ReportCardWorkbenchPage() {
                 label: `Publish ${approvedCards.length}`,
                 onClick: () => {
                   setPicked(new Set(approvedCards.map((s) => s.card.id)));
-                  setScheduleAt("");
                   setScheduleOpen(true);
                 },
                 busy: busyAction === "publish",
@@ -479,9 +509,19 @@ export default function ReportCardWorkbenchPage() {
             <Button variant="secondary" size="sm" onClick={() => void load()} loading={loading} aria-label="Refresh">
               <RefreshCw className="h-4 w-4" />
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setPdfOpen(true)} disabled={!data || !data.students.length}>
-              <FileText className="h-4 w-4" /> Preview PDF
-            </Button>
+            {canPdf && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setPdfCards(null);
+                  setPdfOpen(true);
+                }}
+                disabled={!data || !data.students.length}
+              >
+                <FileText className="h-4 w-4" /> Preview PDF
+              </Button>
+            )}
             <Button variant="secondary" size="sm" onClick={importAttendance} loading={importing} disabled={!data}>
               <Download className="h-4 w-4" /> Import attendance
             </Button>
@@ -594,8 +634,9 @@ export default function ReportCardWorkbenchPage() {
           <section className="grid items-start gap-3 lg:grid-cols-[1fr_1.2fr]">
             <div className="rounded-3xl border border-gray-200 bg-white p-4 dark:border-panel-line dark:bg-panel-dark">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">
                   {data.counts.published}/{total} published
+                  <CountedSummary data={data} />
                 </p>
                 <p className="text-xs text-text-secondary-light dark:text-text-secondary-dark">
                   {data.counts.ready} ready to review · {data.counts.reviewed} to approve · {data.counts.approved} to publish
@@ -775,23 +816,16 @@ export default function ReportCardWorkbenchPage() {
           {/* Views */}
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter students">
             {VIEWS.map(([v, label]) => {
-              const n = students.filter((s) =>
-                v === "all"
-                  ? true
-                  : v === "ready"
-                    ? s.card.status === "draft" && s.blockers.length === 0
-                    : v === "blocked"
-                      ? s.blockers.length > 0
-                      : v === "changed"
-                        ? s.changed_since_approval > 0
-                        : s.card.status === v,
-              ).length;
+              const n = students.filter((s) => inView(s, v)).length;
               if (v === "changed" && n === 0) return null;
+              // Shown to the people who can leave students out, and to anyone once a student is left out.
+              if (v === "left_out" && n === 0 && !data.can.leave_out && view !== v) return null;
               return (
                 <button
                   key={v}
                   role="tab"
                   aria-selected={view === v}
+                  data-testid={`view-${v}`}
                   onClick={() => setView(v)}
                   className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                     view === v
@@ -804,6 +838,8 @@ export default function ReportCardWorkbenchPage() {
               );
             })}
           </div>
+
+          <HoldsSummary data={data} classGroupId={classGroupId} />
 
           {/* How to read the marks */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gray-200 bg-white px-4 py-3 text-xs text-text-secondary-light dark:border-panel-line dark:bg-panel-dark dark:text-text-secondary-dark">
@@ -933,11 +969,13 @@ export default function ReportCardWorkbenchPage() {
                             <span className="block text-[11px] text-text-secondary-light dark:text-text-secondary-dark">{s.registration_number ?? "—"}</span>
                           </span>
                         </label>
+                        <RoundChips student={s} completeOnly={completeOnly} />
                       </td>
                       <td className="px-2 py-2">
                         <div className="flex items-center gap-1">
                           <StatusPill status={s.card.status} scheduled={s.card.publish_at} />
                           {!s.card.editable && <Lock className="h-3 w-3 text-text-secondary-light" aria-label="Locked" />}
+                          <HoldIcons student={s} />
                         </div>
                       </td>
                       {matrixSubjects.map((sub) => (
@@ -983,6 +1021,9 @@ export default function ReportCardWorkbenchPage() {
                         )}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2 text-right">
+                        {data.can.leave_out && (
+                          <LeaveOutButton student={s} busy={holds.busy} onLeaveOut={() => setLeaveOutFor([s])} onInclude={() => void holds.include([s])} />
+                        )}
                         <Tooltip label="Preview card">
                           <button onClick={() => setPreview(s)} className="rounded-xl p-1.5 hover:bg-gray-100 dark:hover:bg-white/10" aria-label={`Preview ${s.name}`}>
                             <Eye className="h-4 w-4" />
@@ -1015,8 +1056,8 @@ export default function ReportCardWorkbenchPage() {
       {selected.length > 0 && data && tab === "cards" && (
         <div className="fixed inset-x-0 bottom-0 z-30 border-t border-gray-200 bg-white/95 px-4 py-3 backdrop-blur dark:border-panel-line dark:bg-panel-dark">
           <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-medium text-text-primary-light dark:text-text-primary-dark">
-              {selected.length} selected
+            <p className="text-sm font-medium text-text-primary-light dark:text-text-primary-dark" data-testid="selection-summary">
+              {selectionSummary(selected.length, selectedLeftOut.length)}
               <button onClick={() => setPicked(new Set())} className="ml-2 text-xs text-blue-700 underline dark:text-blue-300">
                 Clear
               </button>
@@ -1025,7 +1066,13 @@ export default function ReportCardWorkbenchPage() {
               {ACTION_ORDER.map((a) => {
                 const n = applicable(a).length;
                 if (!allowed(a)) return null;
-                const why = n === 0 ? `None of the selected cards is ${ACTION_FROM[a].join(" or ")}` : undefined;
+                const allOut = ROUND_ACTIONS.includes(a) && selectedLeftOut.some((s) => ACTION_FROM[a].includes(s.card.status));
+                const why =
+                  n === 0
+                    ? allOut
+                      ? "The selected students are left out. Include them again first."
+                      : `None of the selected cards is ${ACTION_FROM[a].join(" or ")}`
+                    : undefined;
                 return (
                   <Tooltip key={a} label={why ?? `${ACTION_LABEL[a]} ${n} card${n === 1 ? "" : "s"}`}>
                     <span>
@@ -1043,6 +1090,40 @@ export default function ReportCardWorkbenchPage() {
                   </Tooltip>
                 );
               })}
+              {data.can.leave_out && selectedIn.length > 0 && (
+                <Button size="sm" variant="secondary" disabled={holds.busy || busyAction != null} onClick={() => setLeaveOutFor(selectedIn)} data-testid="bulk-leave-out">
+                  <UserMinus className="h-4 w-4" /> Leave out ({selectedIn.length})
+                </Button>
+              )}
+              {data.can.leave_out && selectedLeftOut.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={busyAction != null}
+                  loading={holds.busy}
+                  onClick={() => void holds.include(selectedLeftOut).then((ok) => ok && setPicked(new Set()))}
+                  data-testid="bulk-include"
+                >
+                  <UserPlus className="h-4 w-4" /> Include again ({selectedLeftOut.length})
+                </Button>
+              )}
+              {canPdf && (
+                <Tooltip label="One PDF with the selected students' cards">
+                  <span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        setPdfCards(selected.map((s) => s.card.id));
+                        setPdfOpen(true);
+                      }}
+                      data-testid="bulk-pdf"
+                    >
+                      <FileText className="h-4 w-4" /> PDF ({selected.length})
+                    </Button>
+                  </span>
+                </Tooltip>
+              )}
             </div>
           </div>
         </div>
@@ -1053,9 +1134,9 @@ export default function ReportCardWorkbenchPage() {
         isOpen={reasonFor != null}
         onClose={() => setReasonFor(null)}
         title={reasonFor ? `${ACTION_LABEL[reasonFor]} — why?` : ""}
-        subtitle="Saved in each card's history and shown to the people who fix it."
+        subtitle={<p>Saved in each card's history and shown to the people who fix it.</p>}
         footer={
-          <div className="flex justify-end gap-2">
+          <div className={DIALOG_FOOTER}>
             <Button variant="secondary" onClick={() => setReasonFor(null)}>
               Cancel
             </Button>
@@ -1088,48 +1169,33 @@ export default function ReportCardWorkbenchPage() {
         )}
       </Modal>
 
-      {/* Publish now / schedule */}
-      <Modal
-        isOpen={scheduleOpen}
+      {/* Publish now / schedule, and who can see the cards */}
+      <PublishDialog
+        open={scheduleOpen}
+        count={applicable("publish").length}
+        skipped={selectedLeftOut.filter((s) => ACTION_FROM.publish.includes(s.card.status)).length}
+        settings={data?.release?.settings}
+        canManageRelease={!!data?.can.manage_release}
         onClose={() => setScheduleOpen(false)}
-        title="Publish report cards"
-        subtitle="Students and parents can see a card once it is published."
-        footer={
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="secondary" onClick={() => setScheduleOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={!scheduleAt}
-              onClick={() => {
-                setScheduleOpen(false);
-                void run("publish", { publish_at: new Date(scheduleAt).toISOString() });
-              }}
-            >
-              <FileClock className="h-4 w-4" /> Schedule
-            </Button>
-            <Button
-              onClick={() => {
-                setScheduleOpen(false);
-                void run("publish");
-              }}
-            >
-              Publish now
-            </Button>
-          </div>
-        }
-      >
-        <label className="block text-sm">
-          <span className="mb-1 block font-medium text-text-primary-light dark:text-text-primary-dark">Or release at</span>
-          <input
-            type="datetime-local"
-            value={scheduleAt}
-            onChange={(e) => setScheduleAt(e.target.value)}
-            className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm dark:border-panel-line dark:bg-panel-dark"
-          />
-        </label>
-      </Modal>
+        onPublish={(extra) => {
+          setScheduleOpen(false);
+          void run("publish", extra);
+        }}
+      />
+
+      <LeaveOutDialog
+        students={leaveOutFor}
+        busy={holds.busy}
+        onClose={() => setLeaveOutFor(null)}
+        onConfirm={(why) => {
+          const list = leaveOutFor ?? [];
+          void holds.leaveOut(list, why).then((ok) => {
+            if (!ok) return;
+            setLeaveOutFor(null);
+            setPicked(new Set());
+          });
+        }}
+      />
 
       {/* Per-card results */}
       <Modal
@@ -1146,7 +1212,7 @@ export default function ReportCardWorkbenchPage() {
               return (
                 <li key={r.report_card_id} className="py-2 text-sm">
                   <p className="font-medium text-text-primary-light dark:text-text-primary-dark">{s?.name ?? `Card #${r.report_card_id}`}</p>
-                  <p className="text-text-secondary-light dark:text-text-secondary-dark">{r.message}</p>
+                  <ResultLine result={r} />
                   {r.blockers && r.blockers.length > 1 && (
                     <ul className="mt-1 list-disc pl-5 text-xs text-text-secondary-light dark:text-text-secondary-dark">
                       {r.blockers.map((b) => (
@@ -1202,7 +1268,7 @@ export default function ReportCardWorkbenchPage() {
         onCancel={() => setConfirmFlow(null)}
       />
 
-      <CardHistoryDrawer student={drawer} onClose={() => setDrawer(null)} subjectName={(id) => nameById.get(id) ?? `Subject #${id}`} />
+      <CardHistoryDrawer student={drawer} canPdf={canPdf} onClose={() => setDrawer(null)} subjectName={(id) => nameById.get(id) ?? `Subject #${id}`} />
 
       {data && (
         <ClassPdfPreview
@@ -1212,7 +1278,8 @@ export default function ReportCardWorkbenchPage() {
           className={data.class_group.name}
           term={term}
           academicYear={year}
-          students={data.students.length}
+          students={pdfCards?.length ?? data.students.length}
+          cardIds={pdfCards ?? undefined}
         />
       )}
 
@@ -1233,9 +1300,11 @@ export default function ReportCardWorkbenchPage() {
 
 function CardHistoryDrawer({
   student,
+  canPdf,
   onClose,
 }: {
   student: WorkbenchStudent | null;
+  canPdf: boolean;
   onClose: () => void;
   subjectName: (id: number) => string;
 }) {
@@ -1283,9 +1352,26 @@ function CardHistoryDrawer({
       onClose={onClose}
       title={student ? `${student.name} — card history` : ""}
       footer={
-        <Button variant="secondary" size="sm" onClick={download} loading={downloading}>
-          <Download className="h-4 w-4" /> Download PDF
-        </Button>
+        !canPdf ? undefined : student && holdsOf(student).print ? (
+          // Nobody can get the PDF of a card on print hold: say why instead of failing.
+          <div className="flex flex-wrap items-center gap-2" data-testid="drawer-print-held">
+            <Tooltip label={`${HOLD_COPY.print.on}${holdsOf(student).reason ? `: ${holdsOf(student).reason}` : ""}`}>
+              <span>
+                <Button variant="secondary" size="sm" disabled>
+                  <Download className="h-4 w-4" /> Download PDF
+                </Button>
+              </span>
+            </Tooltip>
+            <span className="text-xs text-amber-700 dark:text-amber-300">
+              {HOLD_COPY.print.on}
+              {holdsOf(student).reason ? `: ${holdsOf(student).reason}` : ""}. Nobody can print this card or get its PDF.
+            </span>
+          </div>
+        ) : (
+          <Button variant="secondary" size="sm" onClick={download} loading={downloading}>
+            <Download className="h-4 w-4" /> Download PDF
+          </Button>
+        )
       }
     >
       {loading || !history ? (
