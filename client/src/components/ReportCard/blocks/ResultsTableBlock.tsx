@@ -133,13 +133,13 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
       );
     for (const subj of subs) {
       const cells: ReactNode[] = [
-        <td key="n" className="subj">
+        <td key="n" className="subj" data-subject={subj.code}>
           {subj.name}
         </td>,
       ];
       lead.forEach((k, i) =>
         cells.push(
-          <td key={`l${i}`} className={`n${colCls(`leading:${i}`)}`} data-col={`leading:${i}`}>
+          <td key={`l${i}`} className={`n${colCls(`leading:${i}`)}`} data-col={`leading:${i}`} data-weight={k === "weight" ? subj.code : undefined}>
             {k === "weight" ? subj.weight ?? "" : subj.code}
           </td>,
         ),
