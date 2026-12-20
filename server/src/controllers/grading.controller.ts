@@ -1,5 +1,5 @@
 import { noCardIds } from "../services/reportCardStudentsOff";
-import { activeUserWhere, filterActiveMisRows } from "../utils/activeUsers";
+import { activeUserWhere } from "../utils/activeUsers";
 import { Request, Response } from "express";
 import {
   QuizSubmission,
@@ -14,7 +14,7 @@ import { Op, Transaction } from "sequelize";
 import { sequelize } from "../config/database";
 import { AdvancedQuizGrader } from "../utils/quizGrader";
 import axios from "axios";
-import { getMisToken, resolveAcademicTermId } from "../utils/misUtils";
+import { getMisToken, resolveAcademicTermId, fetchEnrolledStudents } from "../utils/misUtils";
 import { isPassed } from "../utils/quizStudentView";
 import { canGradeQuiz, GRADE_DENIED_MESSAGE } from "../utils/gradingAccess";
 import { namesFromMis } from "../utils/names";
@@ -809,7 +809,7 @@ export const getQuizStudents = async (req: Request, res: Response) => {
     const { quizId } = req.params;
     const search = String(req.query.search ?? "").trim().toLowerCase();
 
-    const quiz = await Quiz.findByPk(quizId, { attributes: ["id", "course_id"] });
+    const quiz = await Quiz.findByPk(quizId, { attributes: ["id", "course_id", "academic_term_id"] });
     if (!quiz) {
       return res.status(404).json({ success: false, message: "Quiz not found" });
     }
@@ -840,26 +840,14 @@ export const getQuizStudents = async (req: Request, res: Response) => {
     });
 
     // --- Preferred path: MIS enrolled students for this subject + term ---
+    // fetchEnrolledStudents: the subject roster, or for a teacher (who may not
+    // read it) their own students in this subject. Never every student of the
+    // school: a failed or empty roster answers with nobody.
     const token = getMisToken(req);
     if (token && quiz.course_id) {
       try {
-        const termId = await resolveAcademicTermId(req);
-        const misResponse = await axios.get(
-          `${process.env.NGA_MIS_BASE_URL}/academics/subjects/${quiz.course_id}/terms/${termId}/students`,
-          {
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-          },
-        );
-
-        // Active students only (ACTIVE_USERS_CONTRACTS.md): an inactive
-        // student (MIS status on the row, or the local users.mis_status) is
-        // neither listed nor given a local account by the findOrCreate below.
-        const enrolled: any[] = await filterActiveMisRows(
-          misResponse.data?.success ? misResponse.data.data || [] : [],
-        );
+        const termId = (quiz as any).academic_term_id ?? (await resolveAcademicTermId(req));
+        const enrolled: any[] = await fetchEnrolledStudents(token, quiz.course_id, termId);
 
         const noCard = (await noCardIds(req)).mis;
         const normalized = enrolled
@@ -902,10 +890,9 @@ export const getQuizStudents = async (req: Request, res: Response) => {
 
         return res.status(200).json(toPayload(resolved));
       } catch (misError: any) {
-        console.warn(
-          "getQuizStudents: MIS roster fetch failed, falling back to local users:",
-          misError.message,
-        );
+        console.warn("getQuizStudents: class list could not be built:", misError.message);
+        // Listing every student of the school here would name people who never took this subject.
+        return res.status(200).json(toPayload([]));
       }
     }
 

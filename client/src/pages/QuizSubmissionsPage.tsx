@@ -599,9 +599,10 @@ const QuizSubmissionsPage: React.FC = () => {
           <MissingMarksPanel
             className="mb-4 sm:mb-6"
             items={missingMarks}
-            total={roster ? roster.length : null}
+            // An empty class list means it could not be read: say so, never "everyone has a mark".
+            total={roster && roster.length ? roster.length : null}
             loading={rosterLoading || loading}
-            failed={!rosterLoading && roster == null}
+            failed={!rosterLoading && !(roster && roster.length)}
             actionLabel="Record marks"
             onAction={(item) => {
               const st = roster?.find((r) => String(r.id) === item.key);
