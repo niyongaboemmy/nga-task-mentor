@@ -1,3 +1,4 @@
+import { noCardIds } from "../services/reportCardStudentsOff";
 import { activeUserWhere, filterActiveMisRows } from "../utils/activeUsers";
 import { Request, Response } from "express";
 import {
@@ -860,6 +861,7 @@ export const getQuizStudents = async (req: Request, res: Response) => {
           misResponse.data?.success ? misResponse.data.data || [] : [],
         );
 
+        const noCard = (await noCardIds(req)).mis;
         const normalized = enrolled
           .map((s: any) => ({
             mis_user_id: Number(s.user_id ?? s.id),
@@ -867,7 +869,9 @@ export const getQuizStudents = async (req: Request, res: Response) => {
             last_name: s.last_name ?? "",
             email: s.email ?? s.username ?? "",
           }))
-          .filter((s) => !isNaN(s.mis_user_id) && s.mis_user_id > 0);
+          .filter((s) => !isNaN(s.mis_user_id) && s.mis_user_id > 0)
+          // A student who gets no report card this term is not expected to have a mark.
+          .filter((s) => !noCard.has(s.mis_user_id));
 
         const filtered = applySearch(normalized);
 

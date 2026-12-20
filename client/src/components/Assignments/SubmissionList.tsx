@@ -1,3 +1,4 @@
+import MissingMarksPanel, { type MissingMarkItem } from "../Common/MissingMarksPanel";
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import SubmissionSummaryItem, {
@@ -45,6 +46,16 @@ const SubmissionList: React.FC<SubmissionListProps> = ({
   ).length;
   // Count pending submissions: both actual pending submissions and placeholder non-submitters
   const pendingCount = submissions.filter((s) => s.status === "pending").length;
+  // No mark yet: nothing handed in, or handed in and not graded.
+  const hasMark = (s: SubmissionItemInterface) => s.grade !== null && s.grade !== undefined && String(s.grade) !== "";
+  const keyOf = (s: SubmissionItemInterface, i: number) => String(s.id ?? `p-${s.student?.id ?? i}`);
+  const unmarked = submissions.map((s, i) => ({ s, key: keyOf(s, i) })).filter(({ s }) => !hasMark(s));
+  const missingMarks: MissingMarkItem[] = unmarked.map(({ s, key }) => ({
+    key,
+    name: `${s.student?.first_name ?? ""} ${s.student?.last_name ?? ""}`.trim() || s.student?.email || "Student",
+    detail: s.student?.email ?? null,
+    reason: (s as { _isPlaceholder?: boolean })._isPlaceholder || !s.submitted_at ? "No work handed in" : "Handed in, not graded",
+  }));
 
   return (
     <div className="space-y-4">
@@ -308,6 +319,19 @@ const SubmissionList: React.FC<SubmissionListProps> = ({
             </motion.div>
           )}
         </AnimatePresence>
+      )}
+
+      {/* Who has no mark on this assignment yet (staff). */}
+      {canManageAssignment && submissions.length > 0 && (
+        <MissingMarksPanel
+          items={missingMarks}
+          total={submissions.length}
+          actionLabel="Grade"
+          onAction={(item) => {
+            const found = unmarked.find((u) => u.key === item.key);
+            if (found) onViewDetails(found.s);
+          }}
+        />
       )}
 
       {/* Closed assignment notice for students who haven't submitted */}
