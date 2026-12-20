@@ -1,3 +1,6 @@
+import * as misUtils from "../utils/misUtils";
+import { AppSetting } from "../models/AiSettings.model";
+import { STUDENTS_OFF_KEY, forgetStudentsOff, setStudentsForTerm } from "../services/reportCardStudentsOff";
 import request from "supertest";
 import axios from "axios";
 import crypto from "crypto";
@@ -382,6 +385,47 @@ describe("GET /api/rankings — inactive students (ACTIVE_USERS_CONTRACTS.md)", 
     expect(res.status).toBe(200);
     expect(res.body.data.cohort).toEqual({ type: "subjects" });
     expect(res.body.data.overall).toMatchObject({ rank: 2, ranked_count: 2 });
+  });
+});
+
+describe("GET /api/rankings — students who get no report card this term", () => {
+  // S4 B's 100% belongs to a student switched off in Report card settings.
+  const TERM = `Rank term ${RUN}`;
+  const YEAR = `RK ${RUN}`;
+  let spy: jest.SpyInstance;
+  let before: string | null = null;
+  beforeAll(async () => {
+    before = (await AppSetting.findByPk(STUDENTS_OFF_KEY))?.value ?? null;
+    spy = jest.spyOn(misUtils, "resolveSelectedAcademicPeriodNames").mockResolvedValue({ term: TERM, academicYear: YEAR });
+    await setStudentsForTerm([Number(otherClass.mis_user_id)], TERM, YEAR, false, null);
+  });
+  afterAll(async () => {
+    spy.mockRestore();
+    if (before == null) await AppSetting.destroy({ where: { key: STUDENTS_OFF_KEY } });
+    else await AppSetting.upsert({ key: STUDENTS_OFF_KEY, value: before, updated_at: new Date() } as any);
+    forgetStudentsOff();
+  });
+
+  it("leaves them out of the staff leaderboard before ranking", async () => {
+    const res = await get(`?subjectId=${SUBJ_A}`, instructorToken);
+    expect(res.status).toBe(200);
+    expect(res.body.data.rows.map((r: any) => [r.rank, r.name, r.grade_rank])).toEqual([
+      [1, `Classmate ${RUN}`, 1],
+      [2, "Jane Student", 2],
+    ]);
+  });
+
+  it("does not count them in a student's own standing", async () => {
+    placementDown = true;
+    const res = await get();
+    expect(res.status).toBe(200);
+    expect(res.body.data.overall).toMatchObject({ rank: 2, ranked_count: 2 });
+  });
+
+  it("gives them no standing on their profile", async () => {
+    const res = await request(app).get(`/api/users/${otherClass.mis_user_id}/standing`).set("Authorization", `Bearer ${instructorToken}`).set(MIS_HEADER);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ subjects: [], members: [], no_report_card: true });
   });
 });
 

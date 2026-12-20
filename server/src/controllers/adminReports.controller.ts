@@ -1,3 +1,4 @@
+import { dropNoCardKeyed } from "../services/reportCardStudentsOff";
 import { tk } from "../tenancy/keys";
 import { loadWeightingForRequest, rankingSubjectMark } from "../services/marksWeighting";
 import { dropInactiveKeyed } from "../utils/activeUsers";
@@ -117,7 +118,7 @@ async function loadAdminData(req: Request, fresh: boolean): Promise<AdminData> {
   const sources = ids.length ? await loadMarkSources(req, ids, term_id, knownMisIds) : null;
   // Active students only: an inactive student's marks stay in their own
   // records but they are not ranked or listed (ACTIVE_USERS_CONTRACTS.md).
-  const marks = sources ? await dropInactiveKeyed(collectMarks(sources), (m) => m.key) : [];
+  const marks = sources ? await dropNoCardKeyed(req, await dropInactiveKeyed(collectMarks(sources), (m) => m.key), (m) => m.key) : [];
   // Weighted like the report card for subjects that map their work this term.
   const weighting = ids.length ? await loadWeightingForRequest(req, ids) : null;
   const ranked = rankStudents(marks, ids.map(String), "all", weighting ? rankingSubjectMark(weighting) : undefined);
