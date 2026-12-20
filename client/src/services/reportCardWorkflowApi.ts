@@ -540,6 +540,14 @@ export const ReportCardWorkflowApi = {
   }) {
     return (await axios.post("/report-cycles/signoff", body)).data as { success: boolean; message: string };
   },
+  /** The caller's own subjects: where their marks stand this term (ready / missing / submitted). */
+  async mySubmissions(params: { term?: string; academic_year?: string } = {}) {
+    return (await axios.get("/report-cycles/my-submissions", { params })).data.data as MySubmissions;
+  },
+  /** Submit the ready subjects (all, or only `items`). 409 NOTHING_READY carries the current list. */
+  async submitMyMarks(body: { term?: string; academic_year?: string; items?: Array<{ class_group_id: number; subject_id: number }> }) {
+    return (await axios.post("/report-cycles/my-submissions/submit", body)).data as { success: boolean; message: string; data: MySubmissions };
+  },
 /** Nudge the teachers of the subjects still open (all of them, or only `subject_ids`). */
   async remindMarks(body: { class_group_id: number; term: string; academic_year: string; subject_ids?: number[] }) {
     return (await axios.post("/report-cycles/remind-marks", body)).data as {
@@ -625,3 +633,27 @@ export const ReportCardWorkflowApi = {
 export type ApiError = { response?: { status?: number; data?: { message?: string; code?: string; data?: unknown } } };
 
 export const apiMessage = (e: unknown, fallback: string): string => (e as ApiError)?.response?.data?.message || fallback;
+
+export type MySubmissionStatus = "submitted" | "ready" | "missing" | "not_ready";
+
+export interface MySubmissionRow {
+  class_group_id: number;
+  class_name: string;
+  subject_id: number;
+  subject_name: string;
+  subject_code: string | null;
+  students: number;
+  missing: number;
+  status: MySubmissionStatus;
+  note: string | null;
+  submitted_at: string | null;
+  returned_reason: string | null;
+  url: string;
+}
+
+export interface MySubmissions {
+  term: string;
+  academic_year: string;
+  rows: MySubmissionRow[];
+  totals: { all: number; ready: number; submitted: number; missing: number; not_ready: number };
+}

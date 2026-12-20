@@ -88,6 +88,11 @@ const attributesBody = () => ({
 const setScore = (score: number) =>
   ManualAssessmentScore.update({ score }, { where: { manual_assessment_id: assessmentId, student_id: misId } });
 
+/** Who the MIS says teaches the subject to the class. */
+const teacherMis = 424242;
+let adminMis: number | null = null;
+let adminId = 0;
+
 beforeAll(async () => {
   process.env.NGA_MIS_BASE_URL = process.env.NGA_MIS_BASE_URL || "http://mis.test/api";
   await ensureModelsRegistered();
@@ -98,6 +103,8 @@ beforeAll(async () => {
   student = await findSeededUserByRole("student");
   if (!student.mis_user_id) throw new Error("The seeded student needs a mis_user_id for this spec");
   misId = Number(student.mis_user_id);
+  adminId = admin.id;
+  adminMis = admin.mis_user_id != null ? Number(admin.mis_user_id) : null;
   adminToken = signTokenFor(admin.id);
   studentToken = signTokenFor(student.id);
 
@@ -116,7 +123,7 @@ beforeAll(async () => {
       return ok([{ class_group_id: CG, name: `WF Class ${RUN}`, grade_name: "Grade 10", program_name: "SPES" }]);
     }
     if (u.endsWith("/academics/teacher-assignments")) {
-      return ok([{ subject_id: SUBJ, class_group_id: CG, user_id: 424242, teacher_name: "Teacher Uwase", academic_year_id: 77 }]);
+      return ok([{ subject_id: SUBJ, class_group_id: CG, user_id: teacherMis, teacher_name: "Teacher Uwase", academic_year_id: 77 }]);
     }
     if (u.endsWith(`/academics/class-groups/${CG}/students`)) {
       return ok([
@@ -335,6 +342,64 @@ describe("report card workflow", () => {
     const res = await transition("review");
     expect(res.status).toBe(409);
     expect(resultOf(res)).toMatchObject({ ok: false, code: "NOT_READY" });
+  });
+
+  describe("my marks to submit (the teacher's shortcut)", () => {
+    const mine = () => auth(request(app).get(`/api/report-cycles/my-submissions?${q}`));
+    const submit = (body: object = {}) => auth(request(app).post("/api/report-cycles/my-submissions/submit").send({ term: TERM, academic_year: YEAR, ...body }));
+    // The signed-in admin becomes the subject's teacher in the MIS for the time of one test.
+    const asTeacher = async <T>(fn: () => Promise<T>) => {
+      await User.update({ mis_user_id: teacherMis } as any, { where: { id: adminId } });
+      try {
+        return await fn();
+      } finally {
+        await User.update({ mis_user_id: adminMis } as any, { where: { id: adminId } });
+      }
+    };
+
+    it("lists nothing for someone who teaches no subject", async () => {
+      const res = await mine();
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ term: TERM, academic_year: YEAR, rows: [], totals: { all: 0, ready: 0 } });
+      const none = await submit();
+      expect([none.status, none.body.code]).toEqual([409, "NOTHING_READY"]);
+    });
+
+    it("holds a subject back while a mark is missing, and submits it in one press once every mark is in", async () => {
+      await asTeacher(async () => {
+        const score = await ManualAssessmentScore.findOne({ where: { manual_assessment_id: assessmentId, student_id: misId } });
+        const kept = score!.score;
+        await ManualAssessmentScore.destroy({ where: { manual_assessment_id: assessmentId, student_id: misId } });
+        try {
+          const before = await mine();
+          expect(before.body.data.rows).toEqual([expect.objectContaining({ class_group_id: CG, subject_id: SUBJ, subject_code: "SPEWM301", students: 1, status: "missing", missing: 1 })]);
+          const refused = await submit();
+          expect([refused.status, refused.body.code]).toEqual([409, "NOTHING_READY"]);
+        } finally {
+          await ManualAssessmentScore.create({ manual_assessment_id: assessmentId, student_id: misId, score: kept } as any);
+        }
+
+        const ready = await mine();
+        expect(ready.body.data.rows[0]).toMatchObject({ status: "ready", missing: 0, submitted_at: null });
+        expect(ready.body.data.rows[0].url).toBe(`/report-cards/${CG}?${new URLSearchParams({ term: TERM, year: YEAR, lens: "mine" }).toString()}`);
+        // Another class or subject in the request changes nothing.
+        const wrong = await submit({ items: [{ class_group_id: CG + 1, subject_id: SUBJ }] });
+        expect(wrong.status).toBe(409);
+
+        const done = await submit({ items: [{ class_group_id: CG, subject_id: SUBJ }] });
+        expect(done.status).toBe(200);
+        expect(done.body.message).toBe("Marks submitted for 1 subject.");
+        expect(done.body.data).toMatchObject({ submitted: [{ class_group_id: CG, subject_id: SUBJ }], totals: { all: 1, ready: 0, submitted: 1 } });
+        expect(done.body.data.rows[0].submitted_at).toBeTruthy();
+        const again = await submit();
+        expect([again.status, again.body.code]).toEqual([409, "NOTHING_READY"]);
+
+        // Reopened for the tests that follow.
+        const reopen = await auth(request(app).post("/api/report-cycles/signoff").send({ class_group_id: CG, subject_id: SUBJ, term: TERM, academic_year: YEAR, action: "reopen", reason: "Check question 3" }));
+        expect(reopen.status).toBe(200);
+        expect((await mine()).body.data.rows[0]).toMatchObject({ status: "ready", returned_reason: "Check question 3" });
+      });
+    });
   });
 
   it("takes a subject teacher's sign-off once no mark is missing", async () => {

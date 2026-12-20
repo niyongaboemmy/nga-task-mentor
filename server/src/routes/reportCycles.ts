@@ -7,6 +7,8 @@ import {
   getClassPdf,
   putCycleSettings,
   previewSignoff,
+  myMarkSubmissions,
+  submitMyMarks,
   signoffSubject,
   importAttendance,
   remindMarks,
@@ -16,6 +18,7 @@ import { releaseSettingsSchema } from "../validations/reportCardRelease.validati
 import {
   cycleSettingsSchema,
   signoffSchema,
+  submitMyMarksSchema,
   attendanceImportSchema,
   remindMarksSchema,
 } from "../validations/reportCardWorkflow.validation";
@@ -67,6 +70,10 @@ router.post(
   validateBody(attendanceImportSchema),
   importAttendance,
 );
+
+// A teacher's own subjects: where their marks stand, and submit the ready ones in one press.
+router.get("/my-submissions", authorizePermission("REPORT_CARDS_EDIT", "REPORT_CARDS_CREATE"), myMarkSubmissions);
+router.post("/my-submissions/submit", authorizePermission("REPORT_CARDS_EDIT", "REPORT_CARDS_CREATE"), validateBody(submitMyMarksSchema), submitMyMarks);
 
 // Nudge the teachers of the subjects that still hold the class back (bell notice).
 router.post("/remind-marks", authorizePermission("REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE"), validateBody(remindMarksSchema), remindMarks);
