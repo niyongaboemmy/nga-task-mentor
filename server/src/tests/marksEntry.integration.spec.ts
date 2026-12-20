@@ -297,6 +297,11 @@ describe("record marks from the MIS", () => {
       expect(await itemOf()).toEqual(expect.objectContaining({ recorded: 1, expected: 2, missing: 1 }));
       await setStudentsForTerm([MIS.s2], TERM, YEAR, false, null);
       expect(await itemOf()).toEqual(expect.objectContaining({ recorded: 1, expected: 1, missing: 0 }));
+      // The marks sheet the teacher fills has no row for that student either.
+      const sheet = await request(app).get(`/api/integration/marks/subjects/${MINE}/matrix`).set(as("teacher"));
+      expect(sheet.status).toBe(200);
+      expect(JSON.stringify(sheet.body.data)).not.toContain(`"student_id":${MIS.s2}`);
+      expect(JSON.stringify(sheet.body.data)).toContain(`"student_id":${MIS.s1}`);
       await setStudentsForTerm([MIS.s2], TERM, YEAR, true, null);
       expect(await itemOf()).toEqual(expect.objectContaining({ expected: 2, missing: 1 }));
     } finally {
