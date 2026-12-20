@@ -12,7 +12,7 @@ import { clearMisBearerCache } from "../middleware/misBearerAuth";
 import { integrationLimiter, marksIntegrationLimiter } from "../middleware/rateLimiter.middleware";
 import { clearInstructorOverviewCache, clearMarksAttentionCache } from "../controllers/instructorOverview.controller";
 import { forgetSubjectTerms, setSubjectsForTerm } from "../services/reportCardSubjectTerms";
-import { clearMarksEntryCache } from "../integration/marksEntry";
+import { clearMarksEntryCache, clearMarksPerformanceCache } from "../integration/marksEntry";
 import { loadTermAssessments } from "../services/marksAttention";
 import { flushShadowWork } from "../access/policy";
 
@@ -233,6 +233,36 @@ describe("record marks from the MIS", () => {
     expect(s.rate).toBe(50);
     const other = await request(app).get("/api/integration/marks/completion").set(as("other"));
     expect(other.body.data.subjects).toEqual([]);
+  });
+
+  it("works out each enrolled student's subject total the report card's way, for the caller's subjects only", async () => {
+    clearMarksPerformanceCache();
+    const res = await request(app).get("/api/integration/marks/performance?fresh=1").set(as("teacher"));
+    expect(res.status).toBe(200);
+    const d = res.body.data;
+    expect([d.scope, d.builder, d.term, d.academic_year, d.rosters_available]).toEqual(["assigned", "tvet", TERM, YEAR, true]);
+    expect(d.rules.pass_mark).toBe(50);
+    expect(d.rules.categories.map((c: any) => c.key)).toEqual(["FA", "CA", "IA"]);
+    expect(d.rules.bands.length).toBeGreaterThan(2);
+    expect(d.subjects.map((s: any) => [s.subject_id, s.students, s.mapped, s.class_groups])).toEqual([[MINE, 2, true, ["S1 A"]]]);
+    const byId = new Map<number, any>(d.students.map((s: any) => [s.student_id, s]));
+    expect([...byId.keys()].sort()).toEqual([MIS.s1, MIS.s2].sort());
+    // 40 out of 50 in the end-of-term exam, the only mapped work: 80 in CA, 80 overall.
+    expect(byId.get(MIS.s1).results).toEqual([{ subject_id: MINE, total: 80, categories: { CA: 80 }, counted: 1 }]);
+    expect(byId.get(MIS.s1).class_group).toBe("S1 A");
+    expect(byId.get(MIS.s1).subjects).toBe(1);
+
+    const one = await request(app).get(`/api/integration/marks/performance/students/${MIS.s1}`).set(as("teacher"));
+    expect(one.status).toBe(200);
+    expect(one.body.data.marks).toEqual([expect.objectContaining({ subject_id: MINE, kind: "manual", id: examId, category: "CA", pct: 80 })]);
+
+    // Another teacher has no subject here: no student, and no marks through an id.
+    const other = await request(app).get("/api/integration/marks/performance?fresh=1").set(as("other"));
+    expect([other.body.data.subjects, other.body.data.students]).toEqual([[], []]);
+    const peek = await request(app).get(`/api/integration/marks/performance/students/${MIS.s1}`).set(as("other"));
+    expect(peek.status).toBe(404);
+    const outsider = await request(app).get(`/api/integration/marks/performance/students/${MIS.outsider}`).set(as("teacher"));
+    expect(outsider.status).toBe(404);
   });
 
   describe("a subject switched off for the term (Report card settings)", () => {

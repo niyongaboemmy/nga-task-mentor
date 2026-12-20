@@ -101,6 +101,7 @@ async function fetchClassGroupRoster(
         mis_user_id: id,
         name: [s.first_name, s.last_name].filter(Boolean).join(" ") || s.username || `Student #${id}`,
         class_group_name: className,
+        class_group_id: classGroupId,
       });
     }
     rosterCache.set(tk(key), { at: Date.now(), students });
@@ -122,6 +123,8 @@ export interface OverviewResult {
   year_id: number | null;
   /** Subject id -> MIS ids of its enrolled students; null when the class lists couldn't be read. */
   roster_ids: Map<number, ReadonlySet<number>> | null;
+  /** Subject id -> its enrolled students (active, getting a card this term); null like roster_ids. */
+  rosters: Map<number, RosterStudent[]> | null;
 }
 
 export class SubjectOutOfScopeError extends Error {}
@@ -215,6 +218,7 @@ export async function computeOverview(
               mis_user_id: misId,
               name: st?.name ?? `Student #${misId}`,
               class_group_name: groupName.get(st?.class_group_id ?? g.id) ?? g.name,
+              class_group_id: st?.class_group_id ?? g.id,
             });
           }
         }
@@ -345,7 +349,7 @@ export async function computeOverview(
   });
 
   const rosterIds = rosters ? new Map([...rosters].map(([sid, list]) => [sid, new Set(list.map((st) => st.mis_user_id)) as ReadonlySet<number>])) : null;
-  const result: OverviewResult = { scope, scoped, overview, directory, term_id: termId, year_id: yearId, roster_ids: rosterIds };
+  const result: OverviewResult = { scope, scoped, overview, directory, term_id: termId, year_id: yearId, roster_ids: rosterIds, rosters };
   if (overviewCache.size >= OVERVIEW_CACHE_MAX) {
     const oldest = overviewCache.keys().next().value;
     if (oldest !== undefined) overviewCache.delete(oldest);
