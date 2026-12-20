@@ -853,7 +853,7 @@ export class ReportCardApiService {
 export type ReportCardAccessCode = "NO_CARD" | "NOT_PUBLISHED" | "AUDIENCE_OFF" | "VIEW_HELD" | "DOWNLOAD_OFF" | "DOWNLOAD_HELD" | "PRINT_HELD";
 
 /** Who is looking at the card (manager = reviews, approves or publishes it). */
-export type ReportCardAudience = "student" | "parent" | "teacher" | "manager";
+export type ReportCardAudience = "student" | "parent" | "teacher" | "manager" | "admin";
 
 export interface ReportCardAccess {
   audience: ReportCardAudience;

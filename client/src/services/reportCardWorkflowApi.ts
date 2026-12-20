@@ -73,6 +73,8 @@ export interface CallerCan {
   /** May leave a student out of a round (and include them again). */
   leave_out?: boolean;
   export_pdf?: boolean;
+  /** Admin or super admin: views, downloads and prints any card, holds or not. */
+  full_access?: boolean;
 }
 
 /** A card's holds (services/reportCardControlsApi.ts). */

@@ -147,7 +147,7 @@ export async function authorizeUpload(req: Request, subpath: string): Promise<bo
       `SELECT id, student_id, status, view_hold, download_hold, print_hold, class_group_id, grade_id, term, academic_year FROM report_cards WHERE pdf_path = :p LIMIT 5`,
       { replacements: { p: subpath }, type: QueryTypes.SELECT },
     )) as Array<{ id: number; student_id: number; status: string; view_hold: number; download_hold: number; print_hold: number; class_group_id: number | null; grade_id: number | null; term: string; academic_year: string }>;
-    const staff = perms(req).has("REPORT_CARDS_VIEW_ALL") || isSchoolAdmin(req);
+    const staff = perms(req).has("REPORT_CARDS_VIEW_ALL") || isSchoolAdmin(req) || req.user?.role === "admin";
     const manager = isSchoolAdmin(req) || ["REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"].some((c) => perms(req).has(c));
     const own = staff ? [] : await ownCardStudentIds(req.user);
     const cards = staff ? rows : rows.filter((r) => own.includes(Number(r.student_id)));
@@ -155,7 +155,7 @@ export async function authorizeUpload(req: Request, subpath: string): Promise<bo
     if (!cards.length) return staff && manager && rows.length === 0;
     await flagNoCard(cards);
     const release = await releaseResolver(cards);
-    const audience = staff ? (manager ? "manager" : "teacher") : "student";
+    const audience = isSchoolAdmin(req) || req.user?.role === "admin" ? "admin" : staff ? (manager ? "manager" : "teacher") : "student";
     return cards.every(
       (r) =>
         decideCardAccess(

@@ -85,6 +85,16 @@ describe("decideCardAccess", () => {
     }
   });
 
+  it("the school's admins view, download and print any card: no status, hold, switch or 'no card' stops them", () => {
+    const allOff = { ...on, audience_student: false, audience_parent: false, audience_teacher: false, student_download: false };
+    for (const status of ["draft", "reviewed", "approved", "published"]) {
+      const worst = card({ status, view_hold: true, download_hold: true, print_hold: true, no_card: true });
+      for (const action of ["view", "download", "print"] as const) {
+        expect([status, action, codeOf(decideCardAccess(action, "admin", worst, allOff))]).toEqual([status, action, "OK"]);
+      }
+    }
+  });
+
   it("refusals carry a message a person can act on", () => {
     const d = decideCardAccess("view", "student", card(), { ...on, audience_student: false });
     expect(d.allowed).toBe(false);

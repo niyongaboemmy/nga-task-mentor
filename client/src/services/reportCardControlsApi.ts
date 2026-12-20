@@ -225,7 +225,7 @@ export const HOLD_COPY: Record<HoldKind, { label: string; on: string; tip: strin
   print: {
     label: "Can be printed",
     on: "Printing on hold",
-    tip: "Off: nobody can print this card or get its PDF, staff included, and the class PDF skips it. The card can still be read on screen.",
+    tip: "Off: nobody but the school's admins can print this card or get its PDF, and the class PDF skips it for everyone else. The card can still be read on screen.",
   },
   approval: {
     label: "In this round",

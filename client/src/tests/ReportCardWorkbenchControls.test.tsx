@@ -361,6 +361,18 @@ describe("workbench: class PDF", () => {
     expect(within(held).getByRole("button", { name: /Download PDF/ })).toBeDisabled();
     expect(held).toHaveTextContent("Printing on hold");
   });
+
+  it("keeps the PDF of a card on print hold for an admin", async () => {
+    const wb = workbench(rows());
+    wb.can = { ...wb.can, full_access: true };
+    api.workbench.mockResolvedValue({ success: true, data: wb });
+    api.history.mockResolvedValue({ success: true, data: { report_card_id: 102, status: "published", version: 1, returned_reason: null, publish_at: null, transitions: [], versions: [] } });
+    api.diff.mockResolvedValue({ success: true, data: { frozen: false, changes: [] } });
+    renderWorkbench();
+    fireEvent.click(await screen.findByRole("button", { name: "History of Omar Sample" }));
+    expect(await screen.findByRole("button", { name: /Download PDF/ })).toBeEnabled();
+    expect(screen.queryByTestId("drawer-print-held")).toBeNull();
+  });
 });
 
 describe("workbench control helpers", () => {
