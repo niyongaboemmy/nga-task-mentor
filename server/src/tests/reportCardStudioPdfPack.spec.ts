@@ -286,7 +286,7 @@ describe("renderClassReportCardsPdf (cover + cards)", () => {
     const cover = text.findIndex((t) => t.includes("LEARNER'S ASSESSMENT REPORT"));
     expect(text.length - cover).toBe(40);
     const draftPage = text.findIndex((t, i) => i >= cover && t.includes(c.data.students[0].name!));
-    expect(text[draftPage]).toContain("The QR code is added when the card is approved.");
+    expect(text[draftPage]).toContain("Preview: not approved yet");
     const layout = pdfLayout(pdf);
     expect(watermarksOf(layout[draftPage])).toEqual(["PROVISIONAL"]);
     // Approved cards: no watermark.

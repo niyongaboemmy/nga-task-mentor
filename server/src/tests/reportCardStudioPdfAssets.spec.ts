@@ -503,10 +503,14 @@ describe("real report card documents", () => {
     expect(decodeQr(pdf)).toBe(verificationUrl(doc, OPTS.verificationBaseUrl));
   });
 
-  it("a Studio draft prints PROVISIONAL and no QR", async () => {
-    const pdf = await renderReportCardPdf(studioDoc(c, 2, "draft"), OPTS);
+  it("a Studio draft prints PROVISIONAL and its own QR, marked as a preview with no code", async () => {
+    const doc = studioDoc(c, 2, "draft");
+    const pdf = await renderReportCardPdf(doc, OPTS);
     expect(watermarksOf(pdfLayout(pdf)[0])).toEqual(["PROVISIONAL"]);
-    expect(decodeQr(pdf)).toBeNull();
+    expect(decodeQr(pdf)).toBe(verificationUrl(doc, OPTS.verificationBaseUrl));
+    const t = pdfPagesText(pdf)[0];
+    expect(t).toContain("Preview: not approved yet");
+    expect(t).not.toContain("Scan with a phone camera. Code");
   });
 
   it("the payload's school block wins over the document's (the card prints the MIS profile)", async () => {
@@ -537,10 +541,11 @@ describe("real report card documents", () => {
       expect(decodeQr(pdf)).toBe("https://tm.example/api/public/verify/report-card/11111111-0000-4000-8000-000000000005?v=2");
     });
 
-    it("a legacy draft: PROVISIONAL watermark and no QR", async () => {
-      const pdf = await renderReportCardPdf(legacyDoc(6, "Teta Ineza", "draft"), OPTS);
+    it("a legacy draft: PROVISIONAL watermark and the card's own QR", async () => {
+      const doc = legacyDoc(6, "Teta Ineza", "draft");
+      const pdf = await renderReportCardPdf(doc, OPTS);
       expect(watermarksOf(pdfLayout(pdf)[0])).toEqual(["PROVISIONAL"]);
-      expect(decodeQr(pdf)).toBeNull();
+      expect(decodeQr(pdf)).toBe(verificationUrl(doc, OPTS.verificationBaseUrl));
     });
 
     it("the legacy TVET (CAMIS) card still renders, termly and final term", async () => {

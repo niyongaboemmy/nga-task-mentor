@@ -61,6 +61,7 @@ export const PDF_STRINGS = {
   verifyScan: "Scan with a phone camera. Code ",
   verifyVersion: (v: number) => ` · version ${v}`,
   verifyPending: "The QR code is added when the card is approved.",
+  verifyPreview: "Preview: not approved yet. The code confirms this card once it is approved.",
 
   schoolContacts: "School contacts",
 

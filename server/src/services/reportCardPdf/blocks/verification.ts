@@ -5,8 +5,9 @@ import { NO_PAGE_BREAK, body, bold, drawRuns, drawText, px, runsHeight, runsWidt
 
 /**
  * QR verification (required on every card). Issued cards print a real QR of
- * their verification URL; a card that is not approved yet has no code, so
- * its slot says the QR comes on approval.
+ * their verification URL with their code; a saved card that is not approved
+ * yet prints its QR as a preview (no code). Only a card with no record at
+ * all leaves the slot empty.
  */
 export function verification(b: Block, ctx: Ctx): Laid {
   const v = ctx.verification;
@@ -17,7 +18,10 @@ export function verification(b: Block, ctx: Ctx): Laid {
   const hs: TextStyle = bold(ctx, 10.5, { align: align === "right" ? "right" : "left" });
   const size = px(9.5);
   const lines: Array<{ runs?: Run[]; text?: string; style?: TextStyle }> = [];
-  if (v) {
+  if (v && !v.code) {
+    // Not approved yet: the QR is real, and scanning it says the card is still a preview.
+    lines.push({ text: S.verifyPreview, style: body(ctx, 9.5, { align: align === "right" ? "right" : "left" }) });
+  } else if (v) {
     lines.push({
       runs: [
         { text: S.verifyScan, font: ctx.fonts.body.regular },

@@ -8,9 +8,10 @@
  * phone card (<PhoneReportCard>), which follows the app's dark mode; the
  * printed card is always light paper.
  *
- * Real cards never show the Studio's sample QR: until the card is approved
- * (no verification code yet) the QR block is left out; an issued card
- * without a Studio code keeps the legacy verification link and prints no code.
+ * Real cards never show the Studio's sample QR. A saved card always shows its
+ * own: the Studio code once approved, else the card's verification link with
+ * no code (before approval it is marked as a preview, and scanning it says so).
+ * Only a preview with no saved card leaves the QR block out.
  *
  * Images: the server signs every brand image URL when it serves the document
  * (`asset_urls`), so learners and parents, who cannot read the asset store,
@@ -74,7 +75,12 @@ export default function StudioDocumentView({
   );
 
   const verification = useMemo(
-    () => payload.verification ?? (issued && verificationUrl ? { code: "", version: doc.card.version, url: verificationUrl } : null),
+    () => {
+      if (payload.verification) return payload.verification;
+      // A saved card has its own verification link (a preview with no record has none).
+      const saved = !!verificationUrl && /\/report-card\/[^/?]+/.test(verificationUrl);
+      return saved ? { code: "", version: doc.card.version, url: verificationUrl!, pending: !issued } : null;
+    },
     [payload.verification, issued, verificationUrl, doc.card.version],
   );
   const def = useMemo<TemplateDefinition>(() => {
