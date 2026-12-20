@@ -47,6 +47,8 @@ export interface RosterStudent {
   mis_user_id: number;
   name: string;
   class_group_name: string | null;
+  /** The class group the student is listed in (its report card workbench). */
+  class_group_id?: number | null;
 }
 
 export interface AssignmentRow {

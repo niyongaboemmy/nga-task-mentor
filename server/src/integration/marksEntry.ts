@@ -28,6 +28,13 @@ import { User } from "../models/User.model";
 import { gradeUnsubmittedStudent } from "../controllers/assignment.controller";
 import { getScopedSubjects } from "../utils/scopedSubjects";
 import { subjectsOffFor } from "../services/reportCardSubjectTerms";
+import { buildPerformance, type MarksPerformance, type PerformanceMark } from "../services/marksPerformance";
+import { loadWeightingContext } from "../services/marksWeighting";
+import { loadMarkSources } from "../utils/markSources";
+import { collectMarks } from "../utils/overallRanking";
+import { categoryFromCode, resolveSubjectInfo } from "../services/reportCardDocument";
+import { getGradingBands, type ModuleCategory } from "../services/tenantSettings";
+import { ReportCard } from "../models/ReportCard.model";
 
 /**
  * /api/integration/marks/* -- record marks from the MIS ("Record marks"
@@ -56,6 +63,9 @@ import { subjectsOffFor } from "../services/reportCardSubjectTerms";
  * GET  /marks/subjects/:id/matrix         marks details: students x every assessment, quiz and
  *                                         assignment of the term (assigned subject, or any for school-wide staff)
  * POST /marks/assignments/:assignmentId/grade   a missing assignment mark for one student
+ * GET  /marks/performance                 each student's total per subject, the report card's way, with the
+ *                                         school's rules (?academicTermId=&academicYearId= pick another term)
+ * GET  /marks/performance/students/:id    one student's marks behind those totals
  */
 
 const router = Router();
@@ -681,5 +691,139 @@ router.post(
   guard("mark", withStudents("assignment", "assignmentId", (req) => ({ mis: [Number(req.body?.student_mis_id)] }))),
   gradeUnsubmittedStudent,
 );
+
+// ─── GET /marks/performance ──────────────────────────────────────────────────
+
+/** Read-only routes that may look at another term: the account checks of `ready`, without dropping the picked period. */
+function readyRead(req: Request, res: Response, next: NextFunction) {
+  if (!(req as any).misProvisioned || !req.user) {
+    return fail(res, 409, "NOT_PROVISIONED", "Open Task Mentor once to set up your account, then come back here.");
+  }
+  if ((req as any).accessUnavailable) return fail(res, 503, "ACCESS_UNAVAILABLE", "Access check unavailable -- please try again shortly");
+  next();
+}
+
+const PERFORMANCE_TTL_MS = 60_000;
+const performanceCache = new Map<string, { at: number; body: { data: MarksPerformance; marks: Map<number, PerformanceMark[]> } }>();
+/** Tests only. */
+export const clearMarksPerformanceCache = () => performanceCache.clear();
+
+const categoryFromGroupName = (name: string | null | undefined): ModuleCategory | null => {
+  const n = (name ?? "").toLowerCase();
+  if (n.includes("complementary")) return "complementary";
+  if (n.includes("general")) return "general";
+  if (n.includes("specific") || n.includes("core")) return "specific";
+  return null;
+};
+
+class PerformanceUnavailable extends Error {}
+
+/**
+ * The performance figures for the caller's scope (as Recording completion:
+ * every subject for school-wide staff, else the subjects the MIS assigns them)
+ * in the picked term. Kept a minute per person and term, so opening a student
+ * doesn't work the whole school out again.
+ */
+async function loadPerformance(req: Request, fresh: boolean) {
+  const result = await computeOverview(req, { fresh });
+  const key = tk(`marks-performance:${req.user?.id}:${result.term_id ?? ""}:${result.year_id ?? ""}`);
+  const hit = performanceCache.get(key);
+  if (!fresh && hit && Date.now() - hit.at < PERFORMANCE_TTL_MS) return hit.body;
+
+  const [names, scheme, bands] = await Promise.all([resolveSelectedAcademicPeriodNames(req), getReportCardScheme(), getGradingBands()]);
+  const builder: "normal" | "tvet" = scheme.builder === "tvet" ? "tvet" : "normal";
+  const structure = builderStructure(builder, scheme.category_weights);
+  const schoolWide = result.scope === "all";
+  let subjects = result.overview.subjects;
+  if (!schoolWide) {
+    const raw = await fetchAssignedSubjects(req, result.term_id);
+    if (!raw) throw new PerformanceUnavailable();
+    const assigned = new Set(raw.map((s) => Number(s.subject_id ?? s.id)));
+    subjects = subjects.filter((s) => assigned.has(s.subject_id));
+  }
+  const ids = subjects.map((s) => s.subject_id);
+  const rosters = result.rosters;
+  const studentIds = [...new Set(ids.flatMap((id) => (rosters?.get(id) ?? []).map((st) => st.mis_user_id)))];
+
+  const [info, sources, weighting, cardRows] = await Promise.all([
+    resolveSubjectInfo(req, ids).catch(() => ({}) as Awaited<ReturnType<typeof resolveSubjectInfo>>),
+    ids.length ? loadMarkSources(req, ids, result.term_id, studentIds) : null,
+    loadWeightingContext(ids, names.term, names.academicYear),
+    names.term && names.academicYear && studentIds.length
+      ? ReportCard.findAll({ where: { term: names.term, academic_year: names.academicYear, student_id: { [Op.in]: studentIds } }, attributes: ["id", "status", "student_id"], raw: true })
+      : [],
+  ]);
+  // The card's own rules: a module's category (the school's groups, else its code) and its weight in the average.
+  const groupOf = (sid: number) => scheme.subject_groups.find((g) => g.subject_ids.includes(sid))?.name ?? null;
+  const moduleCategory = (sid: number) => categoryFromGroupName(groupOf(sid)) ?? categoryFromCode(info[sid]?.code);
+  const weightOf = (sid: number) => {
+    if (builder === "tvet") {
+      const own = Number(scheme.tvet.module_weights[String(sid)]);
+      if (Number.isFinite(own) && own > 0) return own;
+      const hours = Number(info[sid]?.learning_hours);
+      return Number.isFinite(hours) && hours > 0 ? hours : scheme.tvet.default_module_weight;
+    }
+    const w = Number(scheme.subject_weights[String(sid)]);
+    return Number.isFinite(w) && w > 0 ? w : 1;
+  };
+
+  const body = buildPerformance({
+    term: names.term,
+    academic_year: names.academicYear,
+    builder,
+    scope: schoolWide ? "all" : "assigned",
+    categories: structure.categories.map((c) => ({ key: c.key, label: c.label, short: c.short, weight: c.weight })),
+    pass_mark: scheme.pass_mark,
+    thresholds: scheme.competence_thresholds,
+    show_competence: builder === "tvet" && scheme.show_competence !== false,
+    bands,
+    rosters_available: !!rosters,
+    subjects: subjects.map((s) => ({
+      id: s.subject_id,
+      name: s.subject_name,
+      code: s.subject_code,
+      class_groups: s.class_groups ?? [],
+      teachers: s.teachers ?? [],
+      module_category: moduleCategory(s.subject_id),
+      weight: weightOf(s.subject_id),
+      roster: rosters?.get(s.subject_id) ?? [],
+    })),
+    marks: sources ? collectMarks(sources) : [],
+    weighting,
+    cards: new Map((cardRows as any[]).map((c) => [Number(c.student_id), { id: Number(c.id), status: String(c.status) }])),
+  });
+  if (performanceCache.size > 200) performanceCache.clear();
+  performanceCache.set(key, { at: Date.now(), body });
+  return body;
+}
+
+router.get("/performance", readyRead, async (req: Request, res: Response) => {
+  try {
+    const { data } = await loadPerformance(req, req.query.fresh === "1");
+    res.set("Cache-Control", "private, no-store");
+    res.status(200).json({ success: true, data });
+  } catch (error) {
+    if (error instanceof PerformanceUnavailable) return fail(res, 503, "MIS_UNAVAILABLE", "Your subjects couldn't be read from the MIS. Try again in a moment.");
+    console.error("marks performance error:", error);
+    fail(res, 500, "SERVER_ERROR", "Server error");
+  }
+});
+
+router.get("/performance/students/:id", readyRead, async (req: Request, res: Response) => {
+  try {
+    const studentId = Number(req.params.id);
+    if (!Number.isInteger(studentId) || studentId <= 0) return fail(res, 404, "NOT_FOUND", "Student not found");
+    const { data, marks } = await loadPerformance(req, false);
+    // Only a student in the caller's own lists: nobody reads marks through an id.
+    const student = data.students.find((s) => s.student_id === studentId);
+    if (!student) return fail(res, 404, "NOT_FOUND", "This student isn't in your subjects this term.");
+    res.set("Cache-Control", "private, no-store");
+    res.status(200).json({ success: true, data: { student_id: studentId, term: data.term, academic_year: data.academic_year, marks: marks.get(studentId) ?? [] } });
+  } catch (error) {
+    if (error instanceof PerformanceUnavailable) return fail(res, 503, "MIS_UNAVAILABLE", "Your subjects couldn't be read from the MIS. Try again in a moment.");
+    console.error("marks performance student error:", error);
+    fail(res, 500, "SERVER_ERROR", "Server error");
+  }
+});
 
 export default router;
