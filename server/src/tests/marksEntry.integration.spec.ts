@@ -2,6 +2,7 @@ import request from "supertest";
 import axios from "axios";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import { setStudentsForTerm } from "../services/reportCardStudentsOff";
 import { QueryTypes } from "sequelize";
 import { buildTestApp, ensureModelsRegistered } from "./testApp";
 import { sequelize } from "../config/database";
@@ -276,6 +277,34 @@ describe("record marks from the MIS", () => {
       const completion = await request(app).get("/api/integration/marks/completion?fresh=1").set(as("teacher"));
       expect(completion.body.data.subjects.map((x: any) => x.subject_id)).toEqual([MINE]);
     });
+  });
+
+  it("does not expect a mark from a student who gets no report card this term", async () => {
+    const made = await request(app)
+      .post("/api/integration/marks/assessments")
+      .set(as("teacher"))
+      .send({ course_id: MINE, title: "No card check", assessment_type: "class_work", max_score: 10 });
+    expect(made.status).toBe(201);
+    const id = made.body.data.id as number;
+    await ManualAssessmentScore.create({ manual_assessment_id: id, student_id: MIS.s1, score: 7 } as any);
+    const itemOf = async () => {
+      clearInstructorOverviewCache();
+      clearMarksAttentionCache();
+      const res = await request(app).get("/api/integration/marks/completion?fresh=1").set(as("teacher"));
+      return res.body.data.subjects[0].categories.flatMap((c: any) => c.items).find((i: any) => i.id === id && i.kind === "manual");
+    };
+    try {
+      expect(await itemOf()).toEqual(expect.objectContaining({ recorded: 1, expected: 2, missing: 1 }));
+      await setStudentsForTerm([MIS.s2], TERM, YEAR, false, null);
+      expect(await itemOf()).toEqual(expect.objectContaining({ recorded: 1, expected: 1, missing: 0 }));
+      await setStudentsForTerm([MIS.s2], TERM, YEAR, true, null);
+      expect(await itemOf()).toEqual(expect.objectContaining({ expected: 2, missing: 1 }));
+    } finally {
+      await setStudentsForTerm([MIS.s2], TERM, YEAR, true, null);
+      await ManualAssessmentScore.destroy({ where: { manual_assessment_id: id } });
+      await ManualAssessment.destroy({ where: { id } });
+      await SubjectAssessmentMapping.destroy({ where: { assessment_type: "manual", assessment_id: id } });
+    }
   });
 
   it("counts only enrolled students' marks: a mark of a student who left doesn't hide a missing one", async () => {

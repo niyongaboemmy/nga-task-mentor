@@ -26,13 +26,15 @@ import { actorName, cardStudentTarget, isOwnStudent, scopedAllow, userPermission
 /** Who is asking, as far as a card is concerned. */
 export type Audience = "manager" | "teacher" | "student" | "parent";
 export type AccessAction = "view" | "download" | "print";
-export type AccessCode = "NOT_PUBLISHED" | "AUDIENCE_OFF" | "VIEW_HELD" | "DOWNLOAD_OFF" | "DOWNLOAD_HELD" | "PRINT_HELD";
+export type AccessCode = "NO_CARD" | "NOT_PUBLISHED" | "AUDIENCE_OFF" | "VIEW_HELD" | "DOWNLOAD_OFF" | "DOWNLOAD_HELD" | "PRINT_HELD";
 
 export interface CardAccessFacts {
   status: string;
   view_hold?: boolean | null;
   download_hold?: boolean | null;
   print_hold?: boolean | null;
+  /** The student gets no report card this term (services/reportCardStudentsOff.ts). */
+  no_card?: boolean | null;
 }
 
 export type AccessDecision = { allowed: true } | { allowed: false; code: AccessCode; message: string };
@@ -48,12 +50,17 @@ const AUDIENCE_FIELD: Record<"student" | "parent" | "teacher", ReleaseField> = {
 /**
  * May this audience take this action on this card? First refusal wins:
  *
+ *   0. a student who gets no card this term: no PDF or print-out for anyone,
+ *      and nothing for the student or the family; staff can still look;
  *   1. a print hold stops every PDF and print-out, for everyone;
  *   2. staff who review, approve or publish the card always see it;
  *   3. teachers work on unpublished cards; the published card follows their switch;
  *   4. students and parents: published, their switch on, no hold on the student.
  */
 export function decideCardAccess(action: AccessAction, audience: Audience, card: CardAccessFacts, settings: ReleaseSettings): AccessDecision {
+  if (card.no_card && (action !== "view" || audience === "student" || audience === "parent")) {
+    return refuse("NO_CARD", "No report card is issued for this student this term. Ask the school office.");
+  }
   if (action !== "view" && card.print_hold) {
     return refuse("PRINT_HELD", "Printing this report card is on hold. Ask the school office.");
   }

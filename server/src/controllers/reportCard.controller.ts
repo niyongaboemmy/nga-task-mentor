@@ -83,6 +83,7 @@ import { loadTermAssessments, pickUnmapped, type UnmappedMark } from "../service
 import { sendControllerError } from "../utils/controllerErrors";
 import { audienceFor, decideCardAccess, releaseResolver, type AccessDecision, type Audience } from "../services/reportCardRelease";
 import { setSchemeMapEntry, MAX_SUBJECT_WEIGHT, type ReleaseSettings } from "../services/tenantSettings";
+import { flagNoCard } from "../services/reportCardStudentsOff";
 import type { AccessAction, CardAccessFacts } from "../services/reportCardRelease";
 import {
   decideParentTerm,
@@ -706,6 +707,7 @@ export const getStudentReportCard = async (req: Request, res: Response) => {
     }
     // Who may see it (services/reportCardRelease.ts): published, the audience's switch, the student's holds.
     const audience = await audienceFor(req, studentId, access);
+    await flagNoCard([reportCard]);
     const settings = (await releaseResolver([reportCard]))(reportCard).settings;
     const view = decideCardAccess("view", audience, reportCard, settings);
     if (!view.allowed) {
@@ -926,6 +928,7 @@ async function annualData(
   const found = await ReportCard.findAll({ where, order: [["term", "ASC"]] });
   // Each term card follows its own release rules (published, the audience's switch, the student's holds).
   const audience: Audience = await audienceFor(req, studentId, { canViewAll });
+  await flagNoCard(found);
   const release = await releaseResolver(found);
   let refused: Exclude<AccessDecision, { allowed: true }> | null = null;
   const termCards = found.filter((c) => {
@@ -1041,6 +1044,7 @@ export const generatePdf = async (req: Request, res: Response) => {
     const access = await reportCardReadAccess(req, reportCard.student_id);
     if (!access.allowed) return denyResponse(req, res, "Not authorized to export this student's report card");
     const audience = await audienceFor(req, reportCard.student_id, access);
+    await flagNoCard([reportCard]);
     const settings = (await releaseResolver([reportCard]))(reportCard).settings;
     const allowed = decideCardAccess("download", audience, reportCard, settings);
     if (!allowed.allowed) return res.status(403).json({ success: false, code: allowed.code, message: allowed.message });
@@ -1395,7 +1399,7 @@ type ParentState = { state: "open" | "waiting" | "blocked"; code: ParentCode | n
 const WAITING = new Set<ParentCode>(["NOT_PUBLISHED", "YEAR_NOT_READY"]);
 const stateOf = (d: ParentDecision): ParentState =>
   d.allowed ? { state: "open", code: null, message: null } : { state: WAITING.has(d.code) ? "waiting" : "blocked", code: d.code, message: d.message };
-const facts = (c: ReportCard): CardAccessFacts => ({ status: c.status, view_hold: c.view_hold, download_hold: c.download_hold, print_hold: c.print_hold });
+const facts = (c: ReportCard): CardAccessFacts => ({ status: c.status, view_hold: c.view_hold, download_hold: c.download_hold, print_hold: c.print_hold, no_card: (c as any).no_card === true });
 
 interface ParentContext {
   link: ParentLink | null;
@@ -1450,6 +1454,7 @@ async function parentContext(req: Request, res: Response): Promise<ParentContext
   const rows = await ReportCard.findAll({ where: { student_id: studentId, academic_year: year.name }, order: [["updatedAt", "DESC"]] });
   const cards = new Map<string, ReportCard>();
   for (const c of rows) if (!cards.has(c.term)) cards.set(c.term, c);
+  await flagNoCard(rows);
   const release = await releaseResolver(rows);
   return { link, year, years: access.years, studentId, cards, settingsOf: (c) => release(c).settings, now: new Date() };
 }

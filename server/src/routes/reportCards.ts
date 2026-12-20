@@ -22,9 +22,10 @@ import {
   putSubjectWeight,
 } from "../controllers/reportCard.controller";
 import { getSubjectTerms, putSubjectTerms } from "../controllers/reportCardSubjectTerms.controller";
-import { putHolds, getSubjectWeights, putModuleWeightOverride, putSampleModuleWeight } from "../controllers/reportCardRelease.controller";
+import { putHolds, putStudentsOff, getSubjectWeights, putModuleWeightOverride, putSampleModuleWeight } from "../controllers/reportCardRelease.controller";
 import {
   holdsSchema,
+  studentsOffSchema,
   subjectWeightSchema,
   subjectTermsSchema,
   moduleWeightSchema,
@@ -233,6 +234,8 @@ router.put(
   validateBody(holdsSchema),
   putHolds,
 );
+// Who gets no report card this term: out of every list, count and class figure.
+router.put("/students-off", authorizePermission("REPORT_CARDS_PUBLISH"), validateBody(studentsOffSchema), putStudentsOff);
 router.get("/templates/school", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), getTemplateSchool);
 router.put("/templates/school", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validate(schoolProfileSchema), putTemplateSchool);
 // The logo on the cards (brand kit; works with the Studio on or off) and, on

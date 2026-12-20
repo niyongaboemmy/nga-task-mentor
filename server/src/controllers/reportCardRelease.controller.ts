@@ -17,7 +17,12 @@ import {
 import { recordControlEvents, resolveRelease, scopeValuesOf, type ScopeValues } from "../services/reportCardRelease";
 import { listSubjectInfo, forgetSubjectInfo } from "../services/reportCardDocument";
 import { saveModuleWeight } from "../services/schoolProfile";
-import type { HoldsPayload, ReleaseSettingsPayload } from "../validations/reportCardRelease.validation";
+import type { HoldsPayload, ReleaseSettingsPayload, StudentsOffPayload } from "../validations/reportCardRelease.validation";
+import { setStudentsForTerm, studentsOffFor } from "../services/reportCardStudentsOff";
+import { clearInstructorOverviewCache, clearMarksAttentionCache } from "./instructorOverview.controller";
+import { clearReportAnalyticsCache } from "./reportAnalytics.controller";
+import { clearAdminReportsCache } from "./adminReports.controller";
+import { clearEmptyAssessmentsCount } from "../services/emptyAssessments";
 
 /**
  * Report card controls (REPORT_CARD_CONTROLS_PLAN.md):
@@ -27,6 +32,7 @@ import type { HoldsPayload, ReleaseSettingsPayload } from "../validations/report
  *   GET  /api/report-cycles/access               a class's students with their holds
  *   GET  /api/report-cycles/control-events       who changed what, when and why
  *   PUT  /api/report-cards/holds                 view / download / print / approval holds over cards
+ *   PUT  /api/report-cards/students-off          who gets no report card this term (services/reportCardStudentsOff.ts)
  *   GET  /api/report-cards/subject-weights       a class's subjects with their weights (the sample card)
  *
  * The rules themselves live in services/reportCardRelease.ts.
@@ -74,6 +80,7 @@ export const getReleaseSettings = async (req: Request, res: Response) => {
     const visible = new Set(
       await filterCardStudents(req, allStudents, ["REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_COMMENT"], { minDepth: "summary" }),
     );
+    const noCard = await studentsOffFor(term, year);
     const [rows, cards] = await Promise.all([
       ReportCardScopeSetting.findAll({ where: { term, academic_year: year } }),
       ReportCard.findAll({
@@ -87,8 +94,9 @@ export const getReleaseSettings = async (req: Request, res: Response) => {
     const classes = directory.class_groups
       .map((g) => {
         const roster = (directory.rosters.get(g.id) ?? []).filter((id) => visible.has(id));
-        const counts = { students: roster.length, cards: 0, published: 0, approved: 0, view_held: 0, download_held: 0, print_held: 0, left_out: 0 };
+        const counts = { students: roster.length, cards: 0, published: 0, approved: 0, view_held: 0, download_held: 0, print_held: 0, left_out: 0, no_card: 0 };
         for (const sid of roster) {
+          if (noCard.has(sid)) counts.no_card += 1;
           const c = cardBy.get(sid);
           if (!c) continue;
           counts.cards += 1;
@@ -278,6 +286,7 @@ export const getClassAccess = async (req: Request, res: Response) => {
     const cards = ids.length ? await ReportCard.findAll({ where: { student_id: { [Op.in]: ids }, term, academic_year: year } }) : [];
     const cardBy = new Map(cards.map((c) => [c.student_id, c]));
     const info = new Map(directory.students.map((s) => [s.mis_user_id, s]));
+    const noCard = await studentsOffFor(term, year);
     const students = ids
       .map((sid) => {
         const c = cardBy.get(sid);
@@ -286,6 +295,8 @@ export const getClassAccess = async (req: Request, res: Response) => {
           student_id: sid,
           name: s?.name ?? `Student #${sid}`,
           registration_number: s?.registration_number ?? null,
+          /** false = no report card for this student this term: in no list, count or class figure. */
+          on_card: !noCard.has(sid),
           card: c
             ? {
                 id: c.id!,
@@ -313,6 +324,7 @@ export const getClassAccess = async (req: Request, res: Response) => {
         term,
         academic_year: year,
         students,
+        no_card: students.filter((s) => !s.on_card).length,
         can_hold: v2Enforced() ? await mayManage(req, ["REPORT_CARDS_PUBLISH"]) : legacyCan(req, ["REPORT_CARDS_PUBLISH"]),
       },
     });
@@ -572,5 +584,91 @@ export const putSampleModuleWeight = async (req: Request, res: Response) => {
   } catch (error: any) {
     if (error?.status) return res.status(error.status).json({ success: false, message: error.message });
     sendControllerError(res, error, "putSampleModuleWeight");
+  }
+};
+
+// ─── PUT /api/report-cards/students-off ──────────────────────────────────────
+
+/**
+ * Switch students off (or back on) the term's report cards. A student who is
+ * off is in nothing built for the term: class lists, missing marks, the
+ * dashboards, class figures; and no card is issued for them. Marks stay saved.
+ */
+export const putStudentsOff = async (req: Request, res: Response) => {
+  try {
+    const body = req.body as StudentsOffPayload;
+    const directory = await directoryFor(req);
+    const group = directory.class_groups.find((g) => g.id === body.class_group_id);
+    if (!group) return res.status(404).json({ success: false, code: "UNKNOWN_SCOPE", message: "This class is not in your school's list." });
+    const roster = new Set(directory.rosters.get(body.class_group_id) ?? []);
+    const wanted = [...new Set(body.student_ids)];
+    const allowed: number[] = [];
+    const refused: Array<{ student_id: number; code: string; message: string }> = [];
+    for (const sid of wanted) {
+      if (!roster.has(sid)) {
+        refused.push({ student_id: sid, code: "NOT_IN_CLASS", message: "This student is not in this class." });
+        continue;
+      }
+      const ok = await scopedAllow(req, { caps: ACCESS_HOLD_CAPS, target: () => cardStudentTarget(req, sid), legacy: legacyCan(req, ACCESS_HOLD_CAPS) });
+      if (!ok) {
+        refused.push({ student_id: sid, code: "FORBIDDEN", message: "Only people who publish report cards can choose who gets one" });
+        continue;
+      }
+      allowed.push(sid);
+    }
+    // A published card is taken back first: a family may already hold it.
+    if (!body.on_card && allowed.length) {
+      const published = await ReportCard.findAll({
+        where: { student_id: { [Op.in]: allowed }, term: body.term, academic_year: body.academic_year, status: "published" },
+        attributes: ["student_id"],
+      });
+      for (const c of published) {
+        allowed.splice(allowed.indexOf(c.student_id), 1);
+        refused.push({ student_id: c.student_id, code: "PUBLISHED", message: "This student's report card is published. Unpublish it first." });
+      }
+    }
+    const actorId = (req as any).user?.id ?? null;
+    const { changed, off } = allowed.length ? await setStudentsForTerm(allowed, body.term, body.academic_year, body.on_card, actorId) : { changed: [] as number[], off: [...(await studentsOffFor(body.term, body.academic_year))] };
+    if (changed.length) {
+      await recordControlEvents(
+        req,
+        changed.map((sid) => ({
+          student_id: sid,
+          scope: "card" as const,
+          class_group_id: body.class_group_id,
+          term: body.term,
+          academic_year: body.academic_year,
+          field: "on_card",
+          old_value: !body.on_card,
+          new_value: body.on_card,
+          reason: body.reason,
+        })),
+      );
+      // Every list and count of the term changes with it.
+      clearInstructorOverviewCache();
+      clearMarksAttentionCache();
+      clearReportAnalyticsCache();
+      clearAdminReportsCache();
+      clearEmptyAssessmentsCount();
+    }
+    const offSet = new Set(off);
+    const n = changed.length;
+    const message = !n
+      ? (refused[0]?.message ?? "Nothing to change")
+      : body.on_card
+        ? `${n} student${n === 1 ? "" : "s"} back on this term's report cards`
+        : `${n} student${n === 1 ? "" : "s"} left off this term's report cards`;
+    res.status(n || !refused.length ? 200 : refused.every((r) => r.code === "FORBIDDEN") ? 403 : 409).json({
+      success: n > 0 || !refused.length,
+      message,
+      code: n ? undefined : refused[0]?.code,
+      data: {
+        changed,
+        refused,
+        students: wanted.filter((sid) => roster.has(sid)).map((sid) => ({ student_id: sid, on_card: !offSet.has(sid) })),
+      },
+    });
+  } catch (error) {
+    sendControllerError(res, error, "putStudentsOff");
   }
 };

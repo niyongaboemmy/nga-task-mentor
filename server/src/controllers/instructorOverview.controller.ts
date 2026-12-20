@@ -18,6 +18,7 @@ import { getScopedSubjects, type ScopedSubject, type SubjectScope } from "../uti
 import { loadSchoolDirectory, type SchoolDirectory } from "../services/schoolDirectory";
 import { getMisToken, resolveAcademicTermId, resolveAcademicYearId, resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import { directoryWithout, subjectsOffFor } from "../services/reportCardSubjectTerms";
+import { directoryWithoutStudents, studentsOffFor } from "../services/reportCardStudentsOff";
 import { sendControllerError } from "../utils/controllerErrors";
 import {
   buildInstructorOverview,
@@ -238,6 +239,14 @@ export async function computeOverview(
       }
     }
   }
+  // A student who gets no report card this term (Report card settings) is in
+  // no class list of the term: not expected to have marks, not counted missing.
+  const offStudents = await studentsOffFor(period.term, period.academicYear);
+  if (rosters && offStudents.size) {
+    for (const [id, list] of rosters) rosters.set(id, list.filter((st) => !offStudents.has(st.mis_user_id)));
+  }
+  // The school reports list students from the directory: the same people are out of it.
+  if (directory && offStudents.size) directory = directoryWithoutStudents(directory, offStudents);
 
   const termWhere = termId ? { [Op.or]: [{ academic_term_id: termId }, { academic_term_id: null }] } : {};
   const [assignments, quizzes] = ids.length

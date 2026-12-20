@@ -32,6 +32,7 @@ function sentence(e: ControlEvent, classes: ReleaseClass[], grades: ReleaseGrade
   if (e.scope === "card") {
     const student = e.student_name?.trim() || "a student";
     const on = e.new_value === "on";
+    if (e.field === "on_card") return on ? `${actor} put ${student} back on this term's report cards${why}` : `${actor} left ${student} off this term's report cards${why}`;
     if (e.field === "approval_hold") return on ? `${actor} left ${student} out of the round${why}` : `${actor} put ${student} back in the round${why}`;
     const word = HOLD_WORD[e.field] ?? e.field.replace(/_hold$/, "");
     return on ? `${actor} put ${student}'s card on ${word} hold${why}` : `${actor} lifted the ${word} hold on ${student}'s card${why}`;

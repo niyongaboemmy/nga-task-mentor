@@ -1,4 +1,5 @@
 import { subjectsOffFor } from "../reportCardSubjectTerms";
+import { studentsOffFor } from "../reportCardStudentsOff";
 import type { Request } from "express";
 import { Op } from "sequelize";
 import { ReportCard } from "../../models/ReportCard.model";
@@ -80,7 +81,9 @@ export async function cycleDefinition(req: Request | null, cycle: ReportCycle) {
 export async function loadCycleContext(req: Request | null, cycle: ReportCycle, opts: { cardIds?: number[] } = {}): Promise<CycleContext> {
   const where: any = { class_group_id: cycle.class_group_id, term: cycle.term, academic_year: cycle.academic_year };
   if (opts.cardIds?.length) where.id = { [Op.in]: opts.cardIds };
-  const cards = await ReportCard.findAll({ where, order: [["id", "ASC"]] });
+  // A student who gets no card this term has nothing to fill in.
+  const noCard = await studentsOffFor(cycle.term, cycle.academic_year);
+  const cards = (await ReportCard.findAll({ where, order: [["id", "ASC"]] })).filter((c) => !noCard.has(Number(c.student_id)));
   const { definition, cardKind, template } = await cycleDefinition(req, cycle);
   const comments = cards.map((c) => c.class_teacher_comment ?? "").filter(Boolean);
   const reqs = requirements(definition, cardKind, { commentTexts: comments });

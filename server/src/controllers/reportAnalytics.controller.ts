@@ -1,4 +1,5 @@
 import { subjectsOffByPeriod } from "../services/reportCardSubjectTerms";
+import { studentsOffByPeriod } from "../services/reportCardStudentsOff";
 import { Request, Response } from "express";
 import axios from "axios";
 import { Op } from "sequelize";
@@ -102,10 +103,13 @@ export const getSchoolReports = async (req: Request, res: Response) => {
     // "Complete marks only" classes rank only the cards with every mark in.
     const release = await releaseResolver(cards);
     const offFor = await subjectsOffByPeriod();
+    const noCardFor = await studentsOffByPeriod();
     const rows: AnalyticsRow[] = [];
     let drafts = 0;
     let truncated = false;
     for (const c of cards) {
+      // A student who gets no card that term is in no school report of it.
+      if (noCardFor(c.term, c.academic_year).has(Number(c.student_id))) continue;
       let subjects: Record<number, number> = {};
       let counted = true;
       let docStudent: ReportCardDocument["student"] | null = null;
