@@ -230,6 +230,16 @@ describe("students who get no report card for a term", () => {
     expect(overview.body.data.classes.find((c: any) => c.class_group_id === CG).counts.no_card).toBe(1);
   });
 
+  it("the Grades list counts recorded marks without his", async () => {
+    const res = await auth(request(app).get(`/api/manual-assessments?course_ids=${SUBJ_A}&term=${encodeURIComponent(TERM)}&academic_year=${encodeURIComponent(YEAR)}&with_counts=true`));
+    expect(res.status).toBe(200);
+    // Maths has a mark for both students: only Aline's counts while Bosco is off.
+    expect(res.body.data.find((a: any) => a.id === assessmentIds[0]).recorded_count).toBe(1);
+    const students = await auth(request(app).get(`/api/courses/${SUBJ_A}/students`));
+    expect(students.status).toBe(200);
+    expect(students.body.data.map((x: any) => Number(x.user.id))).toEqual([misId]);
+  });
+
   it("the class figures are of one student, and Bosco's marks are still saved", async () => {
     const doc = await docOf(misId);
     expect(doc.summary).toMatchObject({ position: 1, position_of: 1, class_average: 60 });
@@ -298,5 +308,7 @@ describe("students who get no report card for a term", () => {
     expect(d.students).toHaveLength(2);
     expect(d.students.find((s: any) => s.student_id === STUDENT_B).missing_marks).toBe(1);
     expect((await access()).no_card).toBe(0);
+    const counts = await auth(request(app).get(`/api/manual-assessments?course_ids=${SUBJ_A}&term=${encodeURIComponent(TERM)}&academic_year=${encodeURIComponent(YEAR)}&with_counts=true`));
+    expect(counts.body.data.find((x: any) => x.id === assessmentIds[0]).recorded_count).toBe(2);
   });
 });

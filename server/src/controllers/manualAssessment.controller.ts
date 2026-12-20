@@ -1,3 +1,4 @@
+import { noCardIds } from "../services/reportCardStudentsOff";
 import { Request, Response } from "express";
 import { subjectsOffFor } from "../services/reportCardSubjectTerms";
 import { autoMapNew, withinSeconds } from "../services/formativeAutoMap";
@@ -163,11 +164,14 @@ export const listManualAssessments = async (req: Request, res: Response) => {
       const ids = assessments.map((a) => a.id);
       const allScores = await ManualAssessmentScore.findAll({
         where: { manual_assessment_id: { [Op.in]: ids } },
-        attributes: ["manual_assessment_id"],
+        attributes: ["manual_assessment_id", "student_id"],
       });
+      // A mark of a student who gets no report card this term is not counted as recorded.
+      const noCard = (await noCardIds(req, term, academic_year)).mis;
 
       const countMap = new Map<number, number>();
       for (const s of allScores) {
+        if (noCard.has(Number(s.student_id))) continue;
         countMap.set(s.manual_assessment_id, (countMap.get(s.manual_assessment_id) ?? 0) + 1);
       }
 

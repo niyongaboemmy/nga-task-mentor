@@ -1,3 +1,4 @@
+import { noCardIds } from "../services/reportCardStudentsOff";
 import { filterActiveMisRows } from "../utils/activeUsers";
 import { autoMapNew, withinSeconds } from "../services/formativeAutoMap";
 import { aiHelpInput, boolInput } from "../tmcode/ai/learning";
@@ -285,6 +286,8 @@ export const getGroupedAssignments = async (req: Request, res: Response) => {
     const PER_SUBJECT_CAP = 25;
 
     const assignmentsBySubject = new Map<number, any[]>();
+    // Staff counts leave out the work of students who get no report card this term.
+    const noCardLocal = isStudent ? new Set<number>() : (await noCardIds(req)).local;
     if (pageSubjects.length > 0) {
       const rows = await Assignment.findAll({
         where: {
@@ -350,10 +353,11 @@ export const getGroupedAssignments = async (req: Request, res: Response) => {
               : null,
           });
         } else {
+          const counted = subs.filter((s) => !noCardLocal.has(Number(s.student_id)));
           list.push({
             ...base,
-            submission_count: subs.length,
-            graded_count: subs.filter(
+            submission_count: counted.length,
+            graded_count: counted.filter(
               (s) => s.grade !== null && s.grade !== undefined && s.grade !== "",
             ).length,
           });
