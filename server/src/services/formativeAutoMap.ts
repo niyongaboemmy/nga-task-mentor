@@ -164,7 +164,8 @@ export async function termAssessments(term: string, academicYear: string, termId
   const termScope = termId != null ? { [Op.or]: [{ academic_term_id: termId }, { academic_term_id: null }] } : { academic_term_id: null };
   const [quizzes, assignments, manuals] = await Promise.all([
     Quiz.findAll({ where: { ...termScope, status: { [Op.ne]: "deleted" } } as any, attributes: ["id", "course_id", "title"] }),
-    Assignment.findAll({ where: { ...termScope, ...COUNTED_MARKS } as any, attributes: ["id", "course_id", "title"] }),
+    // A removed assignment is never mapped (again): it was taken out of every count.
+    Assignment.findAll({ where: { ...termScope, ...COUNTED_MARKS, status: { [Op.ne]: "removed" } } as any, attributes: ["id", "course_id", "title"] }),
     ManualAssessment.findAll({ where: { term, academic_year: academicYear }, attributes: ["id", "course_id", "title", "add_to_final_grade", "assessment_type"] }),
   ]);
   return [
