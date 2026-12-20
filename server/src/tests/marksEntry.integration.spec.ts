@@ -255,6 +255,8 @@ describe("record marks from the MIS", () => {
     const one = await request(app).get(`/api/integration/marks/performance/students/${MIS.s1}`).set(as("teacher"));
     expect(one.status).toBe(200);
     expect(one.body.data.marks).toEqual([expect.objectContaining({ subject_id: MINE, kind: "manual", id: examId, category: "CA", pct: 80 })]);
+    // The exam has a date (a Date from the database): it reaches the page as ISO text.
+    expect(one.body.data.marks[0].date).toMatch(/^2026-12-01T/);
 
     // Another teacher has no subject here: no student, and no marks through an id.
     const other = await request(app).get("/api/integration/marks/performance?fresh=1").set(as("other"));

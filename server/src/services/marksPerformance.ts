@@ -108,6 +108,12 @@ export interface MarksPerformance {
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+/** A recorded mark's date comes as a Date (or a "YYYY-MM-DD" text), a submission's as ISO text. */
+const isoDate = (d: unknown): string | null => {
+  if (!d) return null;
+  const date = d instanceof Date ? d : new Date(String(d));
+  return isNaN(date.getTime()) ? null : date.toISOString();
+};
 
 export function buildPerformance(input: PerformanceInput): { data: MarksPerformance; marks: Map<number, PerformanceMark[]> } {
   const { weighting: ctx } = input;
@@ -155,7 +161,7 @@ export function buildPerformance(input: PerformanceInput): { data: MarksPerforma
           component: m.kind === "recorded" ? m.component ?? "manual" : m.kind,
         });
         const list = details.get(st.mis_user_id) ?? [];
-        list.push({ subject_id: s.id, kind: type, id: m.item_id, title: m.title, category, pct: m.pct, date: m.date });
+        list.push({ subject_id: s.id, kind: type, id: m.item_id, title: String(m.title ?? ""), category, pct: m.pct, date: isoDate(m.date) });
         details.set(st.mis_user_id, list);
       }
       if (!scores.length) continue;
@@ -195,8 +201,8 @@ export function buildPerformance(input: PerformanceInput): { data: MarksPerforma
         students: s.roster.length,
         mapped: mappedSubjects.has(s.id),
       }))
-      .sort((a, b) => (a.code || a.name).localeCompare(b.code || b.name)),
-    students: [...students.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      .sort((a, b) => String(a.code || a.name || "").localeCompare(String(b.code || b.name || ""))),
+    students: [...students.values()].sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""))),
   };
   return { data, marks: details };
 }
