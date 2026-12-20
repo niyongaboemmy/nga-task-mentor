@@ -1,17 +1,21 @@
 /**
- * One class's students with three switches each: can view, can download, can
- * be printed. A switch that is ON means "allowed"; the server stores the
- * opposite (a hold), so every call sends `hold = !allowed`.
+ * One class's students with four switches each: gets a card, can view, can
+ * download, can be printed. A switch that is ON means "allowed"; the server
+ * stores the opposite (a hold), so every hold call sends `hold = !allowed`.
+ *
+ * "Gets a card" off is stronger than a hold: no report card for the student
+ * this term, and they leave every class list, missing-marks count, dashboard
+ * and class figure (server: services/reportCardStudentsOff.ts).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, RotateCcw, Search, Users } from "lucide-react";
+import { AlertCircle, RotateCcw, Search, UserX, Users } from "lucide-react";
 import { toast } from "react-toastify";
 import Select from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
 import { toastWithUndo } from "../../ui/UndoToast";
 import { Chip, InfoTip, Switch } from "../controls/primitives";
 import type { CardStatus } from "../../../services/reportCardWorkflowApi";
-import { HOLD_COPY, ReportCardControlsApi, controlsError, type AccessStudent, type ClassAccess, type HoldResult, type ReleaseClass } from "../../../services/reportCardControlsApi";
+import { HOLD_COPY, ON_CARD_COPY, ReportCardControlsApi, controlsError, type AccessStudent, type ClassAccess, type HoldResult, type ReleaseClass } from "../../../services/reportCardControlsApi";
 import { GHOST_BTN, HINT, INPUT, LABEL, SMALL_BTN } from "./parts";
 
 type AccessKind = "view" | "download" | "print";
@@ -19,8 +23,10 @@ const KINDS: AccessKind[] = ["view", "download", "print"];
 const NOUN: Record<AccessKind, string> = { view: "viewing", download: "download", print: "printing" };
 const STATUS_LABEL: Record<CardStatus, string> = { draft: "Draft", reviewed: "Reviewed", approved: "Approved", published: "Published" };
 const NO_PERMISSION = "Only people who publish report cards can change this";
-const COLS = "sm:grid sm:grid-cols-[2rem_minmax(0,1fr)_6.5rem_repeat(3,5.75rem)] sm:items-center sm:gap-3 lg:grid-cols-[2rem_minmax(0,1fr)_6.5rem_repeat(3,8rem)]";
+const COLS = "sm:grid sm:grid-cols-[2rem_minmax(0,1fr)_6.5rem_repeat(4,5rem)] sm:items-center sm:gap-3 lg:grid-cols-[2rem_minmax(0,1fr)_7.5rem_repeat(4,7rem)]";
 
+const NO_CARD_REASON = "No report card this term";
+const offCard = (s: AccessStudent) => s.on_card === false;
 const held = (s: AccessStudent) => !!s.card && (s.card.holds.view || s.card.holds.download || s.card.holds.print);
 
 export default function StudentAccessGrid({
@@ -44,7 +50,7 @@ export default function StudentAccessGrid({
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"all" | "held">("all");
+  const [filter, setFilter] = useState<"all" | "held" | "off">("all");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState<Set<string>>(new Set());
@@ -82,10 +88,12 @@ export default function StudentAccessGrid({
   const canHold = !!data?.can_hold;
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return students.filter((s) => (filter === "all" || held(s)) && (!q || s.name.toLowerCase().includes(q) || (s.registration_number ?? "").toLowerCase().includes(q)));
+    return students.filter((s) => (filter === "all" || (filter === "off" ? offCard(s) : held(s))) && (!q || s.name.toLowerCase().includes(q) || (s.registration_number ?? "").toLowerCase().includes(q)));
   }, [students, search, filter]);
   const heldCount = students.filter(held).length;
-  const selectable = shown.filter((s) => s.card).map((s) => s.card!.id);
+  const offCount = students.filter(offCard).length;
+  // Students are picked by their MIS id: one with no card yet can still be left off the term's cards.
+  const selectable = shown.map((s) => s.student_id);
   const allSelected = selectable.length > 0 && selectable.every((id) => selected.has(id));
 
   /** Put the server's answer for each card into the list. */
@@ -147,6 +155,54 @@ export default function StudentAccessGrid({
     }
   };
 
+  const setOnCardLocal = (ids: Set<number>, on: boolean) => setData((d) => (d ? { ...d, students: d.students.map((s) => (ids.has(s.student_id) ? { ...s, on_card: on } : s)) } : d));
+
+  /**
+   * Leave students off this term's report cards, or put them back. Shown at
+   * once; each student the server refused goes back to what they were.
+   */
+  const sendOnCard = async (studentIds: number[], on: boolean, undoing = false) => {
+    const now = latest.current;
+    if (!now || !classId || !studentIds.length) return;
+    const changing = now.students.filter((s) => studentIds.includes(s.student_id) && !offCard(s) !== on).map((s) => s.student_id);
+    if (!changing.length) {
+      toast.info(on ? "Already getting a report card." : "Already left off this term's report cards.");
+      return;
+    }
+    const keys = changing.map((id) => `s${id}:card`);
+    setBusy((b) => new Set([...b, ...keys]));
+    if (changing.length > 1) setBulkBusy(true);
+    setOnCardLocal(new Set(changing), on);
+    const note = reason.trim();
+    try {
+      const res = await ReportCardControlsApi.setStudentsOnCard({ term, academic_year: academicYear, class_group_id: classId, student_ids: changing, on_card: on, ...(note ? { reason: note } : {}) });
+      const done = res.data?.changed ?? [];
+      const refused = changing.filter((id) => !done.includes(id));
+      if (refused.length) setOnCardLocal(new Set(refused), !on);
+      if (!done.length) {
+        toast.error(res.data?.refused?.[0]?.message ?? res.message ?? "Couldn't change this.");
+        return;
+      }
+      const one = changing.length === 1 ? now.students.find((s) => s.student_id === changing[0])?.name : null;
+      const who = one ?? `${done.length} ${done.length === 1 ? "student" : "students"}`;
+      const message = on ? `${who}: back on this term's report cards.` : `${who}: no report card this term. Not counted anywhere.`;
+      if (refused.length) toast.warning(`${done.length} of ${changing.length} changed. ${res.data?.refused?.[0]?.message ?? ""}`.trim());
+      else if (undoing) toast.success(`Undone. ${message}`);
+      else toastWithUndo(message, () => void sendOnCard(done, !on, true));
+      onChanged();
+    } catch (e) {
+      setOnCardLocal(new Set(changing), !on);
+      toast.error(controlsError(e, "Couldn't change this."));
+    } finally {
+      setBusy((b) => {
+        const n = new Set(b);
+        keys.forEach((k) => n.delete(k));
+        return n;
+      });
+      setBulkBusy(false);
+    }
+  };
+
   const picker = (
     <Select variant="outline" className="w-full sm:w-56" value={classId != null ? String(classId) : ""} onValueChange={(v) => onClassChange(Number(v) || null)} disabled={classes.length === 0} aria-label="Class to manage" placeholder="Pick a class">
       {classes.map((c) => (
@@ -167,7 +223,9 @@ export default function StudentAccessGrid({
     );
   }
 
-  const chosen = [...selected].filter((id) => students.some((s) => s.card?.id === id));
+  const chosen = [...selected].filter((id) => students.some((s) => s.student_id === id));
+  /** The cards of the chosen students who get one: what a hold applies to. */
+  const chosenCards = students.filter((s) => selected.has(s.student_id) && s.card && !offCard(s)).map((s) => s.card!.id);
 
   return (
     <div data-testid="access-grid">
@@ -182,6 +240,7 @@ export default function StudentAccessGrid({
             [
               ["all", `All (${students.length})`],
               ["held", `On hold (${heldCount})`],
+              ["off", `No card (${offCount})`],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -240,12 +299,20 @@ export default function StudentAccessGrid({
           {canHold && chosen.length > 0 ? (
             <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 p-3 dark:border-blue-500/30 dark:bg-blue-500/10" data-testid="access-bulk" role="region" aria-label="Change the selected students">
               <span className="mr-1 text-sm font-semibold text-blue-900 dark:text-blue-100">{chosen.length} selected</span>
+              <span className="flex gap-1.5">
+                <button type="button" disabled={bulkBusy} onClick={() => void sendOnCard(chosen, false)} className={SMALL_BTN} data-testid="bulk-card-off">
+                  <UserX className="h-3.5 w-3.5" aria-hidden /> No report card
+                </button>
+                <button type="button" disabled={bulkBusy} onClick={() => void sendOnCard(chosen, true)} className={SMALL_BTN} data-testid="bulk-card-on">
+                  Give a card
+                </button>
+              </span>
               {KINDS.map((k) => (
                 <span key={k} className="flex gap-1.5">
-                  <button type="button" disabled={bulkBusy} onClick={() => void send(chosen, k, true)} className={SMALL_BTN} data-testid={`bulk-hold-${k}`}>
+                  <button type="button" disabled={bulkBusy || chosenCards.length === 0} onClick={() => void send(chosenCards, k, true)} className={SMALL_BTN} data-testid={`bulk-hold-${k}`}>
                     Hold {NOUN[k]}
                   </button>
-                  <button type="button" disabled={bulkBusy} onClick={() => void send(chosen, k, false)} className={SMALL_BTN} data-testid={`bulk-allow-${k}`}>
+                  <button type="button" disabled={bulkBusy || chosenCards.length === 0} onClick={() => void send(chosenCards, k, false)} className={SMALL_BTN} data-testid={`bulk-allow-${k}`}>
                     Allow {NOUN[k]}
                   </button>
                 </span>
@@ -275,6 +342,10 @@ export default function StudentAccessGrid({
               <span role="columnheader" className="text-center">
                 Card
               </span>
+              <span role="columnheader" className="flex items-center justify-center gap-0.5 text-center">
+                {ON_CARD_COPY.label}
+                <InfoTip text={ON_CARD_COPY.tip} label={`About: ${ON_CARD_COPY.label}`} />
+              </span>
               {KINDS.map((k) => (
                 <span key={k} role="columnheader" className="flex items-center justify-center gap-0.5 text-center">
                   {HOLD_COPY[k].label}
@@ -284,34 +355,33 @@ export default function StudentAccessGrid({
             </div>
             {shown.length === 0 ? (
               <p className="rounded-2xl border border-dashed border-gray-300 p-5 text-center text-sm text-gray-600 dark:border-white/15 dark:text-gray-400" data-testid="access-no-match">
-                {filter === "held" && !search.trim() ? "No student of this class is on hold." : "No student matches."}
+                {search.trim() ? "No student matches." : filter === "held" ? "No student of this class is on hold." : filter === "off" ? "Every student of this class gets a report card." : "No student matches."}
               </p>
             ) : (
               <div role="rowgroup" className="space-y-2">
                 {shown.map((s) => {
                   const card = s.card;
-                  const onHold = held(s);
+                  const off = offCard(s);
+                  const onHold = !off && held(s);
                   return (
                     <div
                       key={s.student_id}
                       role="row"
                       data-testid={`access-row-${s.student_id}`}
-                      aria-disabled={!card || undefined}
-                      className={`rounded-2xl border p-3 ${COLS} ${onHold ? "border-amber-200 bg-amber-50/50 dark:border-amber-500/30 dark:bg-amber-500/[0.06]" : "border-gray-200 dark:border-white/10"} ${card ? "" : "opacity-70"}`}
+                      data-on-card={off ? "false" : "true"}
+                      className={`rounded-2xl border p-3 transition-colors ${COLS} ${off ? "border-dashed border-gray-300 bg-gray-50 dark:border-white/15 dark:bg-white/[0.03]" : onHold ? "border-amber-200 bg-amber-50/50 dark:border-amber-500/30 dark:bg-amber-500/[0.06]" : "border-gray-200 dark:border-white/10"}`}
                     >
                       <span role="cell" className="max-sm:float-left max-sm:mr-3 max-sm:mt-0.5">
                         {canHold ? (
                           <input
                             type="checkbox"
                             className="h-4 w-4 accent-blue-600"
-                            checked={!!card && selected.has(card.id)}
-                            disabled={!card}
+                            checked={selected.has(s.student_id)}
                             onChange={() =>
-                              card &&
                               setSelected((cur) => {
                                 const n = new Set(cur);
-                                if (n.has(card.id)) n.delete(card.id);
-                                else n.add(card.id);
+                                if (n.has(s.student_id)) n.delete(s.student_id);
+                                else n.add(s.student_id);
                                 return n;
                               })
                             }
@@ -321,7 +391,7 @@ export default function StudentAccessGrid({
                         ) : null}
                       </span>
                       <div role="cell" className="min-w-0">
-                        <p className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">{s.name}</p>
+                        <p className={`truncate text-sm font-medium ${off ? "text-gray-500 line-through decoration-gray-400 dark:text-gray-400" : "text-gray-900 dark:text-gray-100"}`}>{s.name}</p>
                         {s.registration_number ? <p className="truncate text-xs text-gray-500 dark:text-gray-400">{s.registration_number}</p> : null}
                         {card && onHold && card.holds.reason ? (
                           <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300" data-testid={`access-reason-${s.student_id}`}>
@@ -330,7 +400,30 @@ export default function StudentAccessGrid({
                         ) : null}
                       </div>
                       <div role="cell" className="max-sm:mt-2 sm:text-center">
-                        {card ? <Chip tone={card.status === "published" ? "blue" : "gray"}>{STATUS_LABEL[card.status] ?? card.status}</Chip> : <Chip tone="gray">No card yet</Chip>}
+                        {off ? (
+                          <span data-testid={`access-off-${s.student_id}`}>
+                            <Chip tone="gray">{ON_CARD_COPY.off}</Chip>
+                          </span>
+                        ) : card ? (
+                          <Chip tone={card.status === "published" ? "blue" : "gray"}>{STATUS_LABEL[card.status] ?? card.status}</Chip>
+                        ) : (
+                          <Chip tone="gray">No card yet</Chip>
+                        )}
+                      </div>
+                      <div role="cell" className="flex items-center justify-between gap-3 max-sm:mt-2 max-sm:min-h-10 sm:justify-center">
+                        <span className="flex items-center gap-0.5 text-sm text-gray-700 dark:text-gray-300 sm:hidden">
+                          {ON_CARD_COPY.label}
+                          <InfoTip text={ON_CARD_COPY.tip} label={`About: ${ON_CARD_COPY.label}`} />
+                        </span>
+                        <Switch
+                          checked={!off}
+                          onChange={(on) => void sendOnCard([s.student_id], on)}
+                          label={`${ON_CARD_COPY.label}: ${s.name}`}
+                          busy={busy.has(`s${s.student_id}:card`)}
+                          disabled={!canHold || (!off && card?.status === "published")}
+                          disabledReason={!canHold ? NO_PERMISSION : "Published. Unpublish the card first"}
+                          testId={`access-card-${s.student_id}`}
+                        />
                       </div>
                       {KINDS.map((k) => (
                         <div key={k} role="cell" className="flex items-center justify-between gap-3 max-sm:mt-2 max-sm:min-h-10 sm:justify-center">
@@ -339,12 +432,12 @@ export default function StudentAccessGrid({
                             <InfoTip text={HOLD_COPY[k].tip} label={`About: ${HOLD_COPY[k].label}`} />
                           </span>
                           <Switch
-                            checked={!!card && !card.holds[k]}
+                            checked={!off && !!card && !card.holds[k]}
                             onChange={(allowed) => card && void send([card.id], k, !allowed)}
                             label={`${HOLD_COPY[k].label}: ${s.name}`}
                             busy={!!card && busy.has(`${card.id}:${k}`)}
-                            disabled={!card || !canHold}
-                            disabledReason={!card ? "No card yet" : NO_PERMISSION}
+                            disabled={off || !card || !canHold}
+                            disabledReason={off ? NO_CARD_REASON : !card ? "No card yet" : NO_PERMISSION}
                             testId={`access-${k}-${s.student_id}`}
                           />
                         </div>
@@ -355,7 +448,9 @@ export default function StudentAccessGrid({
               </div>
             )}
           </div>
-          <p className={`mt-3 ${HINT}`}>A student with no card yet gets one when the class is opened in the report card workbench.</p>
+          <p className={`mt-3 ${HINT}`}>
+            A student with no card yet gets one when the class is opened in the report card workbench. Switch "{ON_CARD_COPY.label}" off for a student who should not be on this term's report cards: they are then not counted anywhere.
+          </p>
         </>
       )}
     </div>

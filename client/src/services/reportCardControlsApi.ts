@@ -27,7 +27,7 @@ export interface ReleaseClass {
   own: ScopeValues;
   effective: ReleaseSettings;
   sources: Record<ReleaseField, ReleaseSource>;
-  counts: { students: number; cards: number; published: number; approved: number; view_held: number; download_held: number; print_held: number; left_out: number };
+  counts: { students: number; cards: number; published: number; approved: number; view_held: number; download_held: number; print_held: number; left_out: number; no_card?: number };
 }
 
 export interface ReleaseGrade {
@@ -58,6 +58,8 @@ export interface AccessStudent {
   student_id: number;
   name: string;
   registration_number: string | null;
+  /** false = no report card for this student this term: in no list, count or class figure. */
+  on_card?: boolean;
   /** null = no card yet for this term (open the class once to create them). */
   card: { id: number; status: CardStatus; version: number; published_at: string | null; holds: CardHolds } | null;
 }
@@ -67,7 +69,16 @@ export interface ClassAccess {
   term: string;
   academic_year: string;
   students: AccessStudent[];
+  /** Students of this class who get no report card this term. */
+  no_card?: number;
   can_hold: boolean;
+}
+
+export interface StudentsOffResult {
+  success: boolean;
+  message: string;
+  code?: string;
+  data: { changed: number[]; refused: Array<{ student_id: number; code: string; message: string }>; students: Array<{ student_id: number; on_card: boolean }> };
 }
 
 export type HoldKind = "view" | "download" | "print" | "approval";
@@ -183,6 +194,12 @@ export const RELEASE_COPY: Record<ReleaseField, { label: string; hint: string; t
   },
 };
 
+export const ON_CARD_COPY = {
+  label: "Gets a card",
+  off: "No report card",
+  tip: "Off: no report card for this student this term. They leave the class list, the missing marks, every dashboard and the class average and positions. Their marks stay saved.",
+};
+
 export const HOLD_COPY: Record<HoldKind, { label: string; on: string; tip: string }> = {
   view: {
     label: "Can view",
@@ -239,6 +256,22 @@ export const ReportCardControlsApi = {
    * Put cards on hold or lift the hold. `true` = on hold. An approval hold
    * (leave out) needs a reason. A refused batch (409) still carries each card's result.
    */
+  /**
+   * Leave students off this term's report cards, or put them back. Off: the
+   * student is in no class list, missing-marks count, dashboard or class figure
+   * of the term and no card is issued; their marks stay saved.
+   */
+  async setStudentsOnCard(body: { term: string; academic_year: string; class_group_id: number; student_ids: number[]; on_card: boolean; reason?: string | null }): Promise<StudentsOffResult> {
+    try {
+      return (await axios.put("/report-cards/students-off", body)).data;
+    } catch (e: unknown) {
+      // A refused change (403 / 409) still says which students and why.
+      const r = (e as ApiError).response;
+      if (r?.data?.data && Array.isArray((r.data.data as { refused?: unknown }).refused)) return r.data as unknown as StudentsOffResult;
+      throw e;
+    }
+  },
+
   async setHolds(body: { card_ids: number[]; holds: Partial<Record<HoldKind, boolean>>; reason?: string | null }): Promise<{
     success: boolean;
     message: string;

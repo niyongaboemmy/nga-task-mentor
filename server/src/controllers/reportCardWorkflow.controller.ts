@@ -1,4 +1,5 @@
 import { directoryWithout, subjectsOffFor } from "../services/reportCardSubjectTerms";
+import { directoryWithoutStudents, flagNoCard, studentsOffFor } from "../services/reportCardStudentsOff";
 import type { NextFunction, Request, Response } from "express";
 import axios from "axios";
 import multer from "multer";
@@ -102,7 +103,8 @@ const legacyCan = (req: Request, capability: string) => capability.split("|").so
 async function directoryFor(req: Request, term?: string, year?: string): Promise<SchoolDirectory> {
   const yearId = await resolveAcademicYearId(req);
   const directory = await loadSchoolDirectory(req, yearId ?? null);
-  return term && year ? directoryWithout(directory, await subjectsOffFor(term, year)) : directory;
+  // A term's lists leave out its switched-off subjects and the students who get no card that term.
+  return term && year ? directoryWithoutStudents(directoryWithout(directory, await subjectsOffFor(term, year)), await studentsOffFor(term, year)) : directory;
 }
 
 const SUBJECT_OFF_MESSAGE = "This subject is switched off for this term, so it is not on the report cards. An administrator can switch it on in Report card settings.";
@@ -223,6 +225,18 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
           status: card.status,
           code: "FORBIDDEN",
           message: `You can't ${ACTION_RULES[action].label.toLowerCase()} this student's report card`,
+        });
+        continue;
+      }
+      // No card is issued for this student this term (Report card settings > Student access).
+      if ((action === "review" || action === "approve" || action === "publish") && (await studentsOffFor(card.term, card.academic_year)).has(Number(card.student_id))) {
+        results.push({
+          report_card_id: id,
+          student_id: card.student_id,
+          ok: false,
+          status: card.status,
+          code: "NO_CARD",
+          message: "No report card is issued for this student this term. Switch them back on in Report card settings first.",
         });
         continue;
       }
@@ -439,7 +453,10 @@ export async function publishDueCards(now = new Date()): Promise<number> {
     where: { status: "approved", publish_at: { [Op.lte]: now } },
     limit: 500,
   });
+  await flagNoCard(due);
   for (const card of due) {
+    // No card is issued for this student this term: it stays approved, unpublished.
+    if ((card as any).no_card) continue;
     await card.update({ status: "published", published_at: now, publish_at: null });
     await ReportCardTransition.create({
       report_card_id: card.id!,
@@ -1507,6 +1524,7 @@ export const getClassPdf = async (req: Request, res: Response) => {
     }
     // Positions are within the whole class, whoever can see which card.
     const cohort = await ReportCard.findAll({ where: { class_group_id: classGroupId, term, academic_year: year } });
+    await flagNoCard(wanted);
     // Release rules: a print hold keeps a card out for everyone; teachers follow their audience switch;
     // when the class counts complete cards only, a card with marks missing isn't printed.
     const release = (await releaseResolver([{ term, academic_year: year }]))({ class_group_id: classGroupId, grade_id: group?.grade_id ?? found[0]?.grade_id ?? null, term, academic_year: year });

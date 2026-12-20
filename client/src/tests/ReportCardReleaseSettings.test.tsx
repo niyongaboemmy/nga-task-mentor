@@ -7,6 +7,7 @@ import { ReportCardControlsApi, type AccessStudent, type ClassAccess, type Contr
 import { CourseApiService } from "../services/courseApi";
 import { CardLogoApi } from "../services/cardLogoApi";
 import { toastWithUndo } from "../components/ui/UndoToast";
+import { toast } from "react-toastify";
 import { pickOption } from "./helpers/select";
 
 vi.mock("react-toastify", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }));
@@ -17,7 +18,7 @@ vi.mock("../services/reportCardWorkflowApi", async (importOriginal) => {
 });
 vi.mock("../services/reportCardControlsApi", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../services/reportCardControlsApi")>();
-  return { ...orig, ReportCardControlsApi: { overview: vi.fn(), saveRelease: vi.fn(), classAccess: vi.fn(), setHolds: vi.fn(), events: vi.fn(), subjectTerms: vi.fn(async () => ({ academic_year: "2030-2031", builder: "normal", terms: [{ term: "Term 1", off: 0, frozen_cards: 0 }], subjects: [] })), saveSubjectTerms: vi.fn(), subjectWeights: vi.fn(async () => ({ builder: "normal", class_group_id: null, class_name: null, default_weight: 1, limits: { min: 0.01, max: 1000, step: 0.5 }, subjects: [] })), saveSubjectWeight: vi.fn(), saveModuleWeight: vi.fn() } };
+  return { ...orig, ReportCardControlsApi: { overview: vi.fn(), saveRelease: vi.fn(), classAccess: vi.fn(), setHolds: vi.fn(), setStudentsOnCard: vi.fn(), events: vi.fn(), subjectTerms: vi.fn(async () => ({ academic_year: "2030-2031", builder: "normal", terms: [{ term: "Term 1", off: 0, frozen_cards: 0 }], subjects: [] })), saveSubjectTerms: vi.fn(), subjectWeights: vi.fn(async () => ({ builder: "normal", class_group_id: null, class_name: null, default_weight: 1, limits: { min: 0.01, max: 1000, step: 0.5 }, subjects: [] })), saveSubjectWeight: vi.fn(), saveModuleWeight: vi.fn() } };
 });
 vi.mock("../services/courseApi", () => ({ CourseApiService: { getCourses: vi.fn() } }));
 vi.mock("../services/cardLogoApi", () => ({ CardLogoApi: { get: vi.fn(), save: vi.fn(), saveToSchool: vi.fn() } }));
@@ -312,7 +313,7 @@ describe("report card settings: release, access and history", () => {
     await screen.findByTestId("access-row-101");
     expect(screen.queryByTestId("access-bulk")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("access-select-all"));
-    expect(within(screen.getByTestId("access-bulk")).getByText("2 selected")).toBeInTheDocument();
+    expect(within(screen.getByTestId("access-bulk")).getByText("3 selected")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("bulk-hold-print"));
     expect(ReportCardControlsApi.setHolds).toHaveBeenCalledWith({ card_ids: [501, 502], holds: { print: true } });
     await waitFor(() => expect(toastWithUndo).toHaveBeenCalledWith("2 students: printing on hold.", expect.any(Function)));
@@ -324,6 +325,69 @@ describe("report card settings: release, access and history", () => {
     expect(ReportCardControlsApi.setHolds).toHaveBeenLastCalledWith({ card_ids: [501], holds: { view: true } });
   });
 
+  it("leaves a student off the term's report cards, and puts them back with Undo", async () => {
+    vi.mocked(ReportCardControlsApi.setStudentsOnCard).mockImplementation(async (body) => ({
+      success: true,
+      message: "ok",
+      data: { changed: body.student_ids, refused: [], students: body.student_ids.map((id) => ({ student_id: id, on_card: body.on_card })) },
+    }));
+    renderPage("/report-cards/settings?class=1");
+    await screen.findByTestId("access-row-103");
+    // A published card is taken back first.
+    expect(screen.getByTestId("access-card-101")).toBeDisabled();
+    expect(screen.getByTestId("access-card-101")).toHaveAttribute("title", "Published. Unpublish the card first");
+    expect(screen.getByTestId("access-filter-off")).toHaveTextContent("No card (0)");
+    expect(screen.getByTestId("access-card-103")).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByTestId("access-card-103"));
+    expect(ReportCardControlsApi.setStudentsOnCard).toHaveBeenCalledWith({ ...PERIOD, class_group_id: 1, student_ids: [103], on_card: false });
+    await waitFor(() => expect(toastWithUndo).toHaveBeenCalledWith(expect.stringContaining("no report card this term"), expect.any(Function)));
+    expect(screen.getByTestId("access-card-103")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("access-row-103")).toHaveAttribute("data-on-card", "false");
+    expect(screen.getByTestId("access-off-103")).toHaveTextContent("No report card");
+    // Nothing to hold on a card that is not issued.
+    for (const k of ["view", "download", "print"]) {
+      expect(screen.getByTestId(`access-${k}-103`)).toBeDisabled();
+      expect(screen.getByTestId(`access-${k}-103`)).toHaveAttribute("title", "No report card this term");
+    }
+    expect(screen.getByTestId("access-filter-off")).toHaveTextContent("No card (1)");
+    fireEvent.click(screen.getByTestId("access-filter-off"));
+    expect(screen.getByTestId("access-row-103")).toBeInTheDocument();
+    expect(screen.queryByTestId("access-row-102")).not.toBeInTheDocument();
+
+    const undo = vi.mocked(toastWithUndo).mock.calls.at(-1)![1] as () => void;
+    undo();
+    await waitFor(() => expect(ReportCardControlsApi.setStudentsOnCard).toHaveBeenLastCalledWith({ ...PERIOD, class_group_id: 1, student_ids: [103], on_card: true }));
+    await waitFor(() => expect(screen.getByTestId("access-filter-off")).toHaveTextContent("No card (0)"));
+  });
+
+  it("puts the switch back when the server refuses, and leaves several students off at once", async () => {
+    vi.mocked(ReportCardControlsApi.setStudentsOnCard).mockResolvedValueOnce({
+      success: false,
+      message: "This student's report card is published. Unpublish it first.",
+      code: "PUBLISHED",
+      data: { changed: [], refused: [{ student_id: 101, code: "PUBLISHED", message: "This student's report card is published. Unpublish it first." }], students: [{ student_id: 101, on_card: true }] },
+    });
+    renderPage("/report-cards/settings?class=1");
+    await screen.findByTestId("access-row-103");
+    fireEvent.click(screen.getByTestId("access-card-103"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("This student's report card is published. Unpublish it first."));
+    expect(screen.getByTestId("access-card-103")).toHaveAttribute("aria-checked", "true");
+
+    vi.mocked(ReportCardControlsApi.setStudentsOnCard).mockImplementation(async (body) => ({
+      success: true,
+      message: "ok",
+      data: { changed: body.student_ids, refused: [], students: body.student_ids.map((id) => ({ student_id: id, on_card: body.on_card })) },
+    }));
+    fireEvent.click(screen.getByTestId("access-select-all"));
+    fireEvent.click(screen.getByTestId("bulk-card-off"));
+    const sent = vi.mocked(ReportCardControlsApi.setStudentsOnCard).mock.calls.at(-1)![0];
+    expect(sent.on_card).toBe(false);
+    expect(sent.student_ids.length).toBeGreaterThanOrEqual(2);
+    expect(sent.student_ids).toContain(103);
+    await waitFor(() => expect(screen.getByTestId("access-card-103")).toHaveAttribute("aria-checked", "false"));
+  });
+
   it("disables a student with no card, and filters by search and by hold", async () => {
     renderPage("/report-cards/settings?class=1");
     const row = await screen.findByTestId("access-row-103");
@@ -332,7 +396,8 @@ describe("report card settings: release, access and history", () => {
       expect(screen.getByTestId(`access-${k}-103`)).toBeDisabled();
       expect(screen.getByTestId(`access-${k}-103`)).toHaveAttribute("title", "No card yet");
     }
-    expect(screen.getByTestId("access-select-103")).toBeDisabled();
+    // No card yet, but he can still be picked: to be left off the term's cards.
+    expect(screen.getByTestId("access-select-103")).toBeEnabled();
 
     fireEvent.click(screen.getByTestId("access-filter-held"));
     expect(screen.getByTestId("access-row-102")).toBeInTheDocument();

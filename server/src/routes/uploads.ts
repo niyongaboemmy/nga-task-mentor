@@ -1,3 +1,4 @@
+import { flagNoCard } from "../services/reportCardStudentsOff";
 import crypto from "crypto";
 import { decideCardAccess, releaseResolver } from "../services/reportCardRelease";
 import fs from "fs";
@@ -155,13 +156,14 @@ export async function authorizeUpload(req: Request, subpath: string): Promise<bo
     const own = [Number(req.user.id), Number(req.user.mis_user_id)].filter((n) => n > 0);
     const mine = rows.filter((r) => own.includes(Number(r.student_id)));
     if (!mine.length) return false;
+    await flagNoCard(mine);
     const release = await releaseResolver(mine);
     return mine.every(
       (r) =>
         decideCardAccess(
           "download",
           "student",
-          { status: r.status, view_hold: !!r.view_hold, download_hold: !!r.download_hold, print_hold: !!r.print_hold },
+          { status: r.status, view_hold: !!r.view_hold, download_hold: !!r.download_hold, print_hold: !!r.print_hold, no_card: (r as any).no_card === true },
           release(r).settings,
         ).allowed,
     );

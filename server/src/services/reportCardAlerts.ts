@@ -1,3 +1,4 @@
+import { flagNoCard } from "./reportCardStudentsOff";
 import { Request } from "express";
 import { Op } from "sequelize";
 import { ReportCard } from "../models/ReportCard.model";
@@ -31,6 +32,7 @@ export async function studentReportCardReminders(userId: number, misUserId: numb
       limit: 6,
     });
     // Only cards the student can actually open (the class's audience switch, the student's own hold).
+    await flagNoCard(found);
     const release = await releaseResolver(found);
     const cards = found.filter((c) => decideCardAccess("view", "student", c, release(c).settings).allowed).slice(0, 3);
     return cards.map((c) => ({

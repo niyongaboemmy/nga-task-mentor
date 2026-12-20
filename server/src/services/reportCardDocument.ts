@@ -36,6 +36,7 @@ import { attachStudioPayloads } from "./reportCardTemplates/studioDocuments";
 import { approvedDecisions } from "./reportCardTemplates/decisions";
 import type { StudioDocPayload } from "./reportCardPdf/types";
 import { subjectsOffByPeriod, subjectsOffFor } from "./reportCardSubjectTerms";
+import { studentsOffByPeriod } from "./reportCardStudentsOff";
 
 /**
  * The rendered report card: everything the card shows, computed once. A
@@ -787,6 +788,9 @@ export async function buildCardDocuments(
   const releaseOf = (c: ReportCard) => release({ class_group_id: classOf(c), grade_id: c.grade_id ?? null, term: c.term, academic_year: c.academic_year }).settings;
   const uncounted = new Set<number>();
   for (const c of cohort.values()) if (!countsInClass(releaseOf(c), computed.get(c.id!)!)) uncounted.add(c.id!);
+  // A student who gets no card this term is in no class figure either, whatever card they still have.
+  const noCardFor = await studentsOffByPeriod();
+  for (const c of cohort.values()) if (noCardFor(c.term, c.academic_year).has(Number(c.student_id))) uncounted.add(c.id!);
   const cohortStats = new Map<
     string,
     {

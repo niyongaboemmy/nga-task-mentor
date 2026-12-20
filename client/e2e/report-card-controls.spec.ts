@@ -931,6 +931,11 @@ async function setup(
           can_hold: true,
         });
       }
+      if (path === "/report-cards/students-off") {
+        const { student_ids, on_card } = body as { student_ids: number[]; on_card: boolean };
+        for (const st of state.access as Array<{ student_id: number; on_card?: boolean }>) if (student_ids.includes(st.student_id)) st.on_card = on_card;
+        return ok({ changed: student_ids, refused: [], students: student_ids.map((id) => ({ student_id: id, on_card })) });
+      }
       if (path === "/report-cards/holds") {
         const { card_ids, holds: change } = body as {
           card_ids: number[];
@@ -1870,6 +1875,47 @@ for (const size of SIZES) {
         await expect(page.getByTestId("removed-quiz-71")).toHaveCount(0);
         await page.getByTestId("cleanup-tab-empty").click();
         await expect(page.getByTestId("row-quiz-71")).toBeVisible();
+      });
+    }
+  });
+}
+
+for (const size of SIZES) {
+  test.describe(`no report card, ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height }, hasTouch: size.name === "phone" });
+    for (const theme of THEMES) {
+      test(`no card: a student is left off the term's cards and put back (${size.name}, ${theme})`, async ({ page }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards/settings?class=1#access");
+        const access = page.locator("#access");
+        await expect(access.getByText("Delphine Marwa").first()).toBeVisible({ timeout: 20_000 });
+        // A published card is taken back before its student can be left off.
+        await expect(page.getByTestId("access-card-101")).toBeDisabled();
+        const sw = page.getByTestId("access-card-104");
+        await sw.scrollIntoViewIfNeeded();
+        await expect(sw).toHaveAttribute("aria-checked", "true");
+        await sw.click();
+        await expect(sw).toHaveAttribute("aria-checked", "false");
+        await expect(page.locator(".Toastify__toast").first()).toContainText("no report card this term");
+        expect(mock.calls.some((c) => c.method === "PUT" && c.path === "/report-cards/students-off" && c.body?.on_card === false && c.body?.student_ids?.[0] === 104)).toBe(true);
+        await expect(page.getByTestId("access-off-104")).toBeVisible();
+        for (const k of ["view", "download", "print"]) await expect(page.getByTestId(`access-${k}-104`)).toBeDisabled();
+        await expect(page.getByTestId("access-filter-off")).toContainText("No card (1)");
+        await shot(page, "no-card", size, theme, false);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectFlatAndBlue(page, "#access");
+        await expectRoundButtons(page, "#access");
+
+        await page.getByTestId("access-filter-off").click();
+        await expect(page.getByTestId("access-row-104")).toBeVisible();
+        await expect(page.getByTestId("access-row-101")).toHaveCount(0);
+        // Put back: nobody is left in the "No card" list.
+        await sw.click();
+        await expect(page.getByTestId("access-filter-off")).toContainText("No card (0)");
+        await expect(page.getByTestId("access-no-match")).toContainText("Every student of this class gets a report card.");
+        await page.getByTestId("access-filter-all").click();
+        await expect(sw).toHaveAttribute("aria-checked", "true");
+        expect(mock.calls.some((c) => c.method === "PUT" && c.path === "/report-cards/students-off" && c.body?.on_card === true)).toBe(true);
       });
     }
   });

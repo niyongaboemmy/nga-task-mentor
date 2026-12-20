@@ -53,6 +53,19 @@ export const holdsSchema = z
     }
   });
 
+/** PUT /report-cards/students-off: who gets (or does not get) a report card this term. */
+export const studentsOffSchema = z
+  .object({
+    term,
+    academic_year: year,
+    class_group_id: id,
+    student_ids: z.array(id).min(1, "Pick at least one student").max(500, "At most 500 students at a time"),
+    on_card: z.boolean({ error: "Say whether the students get a report card" }),
+    reason,
+  })
+  .strict();
+export type StudentsOffPayload = z.infer<typeof studentsOffSchema>;
+
 const weightNumber = z
   .number({ error: "The weight must be a number" })
   .finite("The weight must be a number")
