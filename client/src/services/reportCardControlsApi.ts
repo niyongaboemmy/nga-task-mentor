@@ -7,14 +7,22 @@ import type { ReportCardBuilderKind } from "./reportCardApi";
  * rules in services/reportCardRelease.ts):
  *
  *   release settings  who sees a published card and who counts in class figures:
- *                     the school's default, then a grade's and a class's own
- *                     (null = inherit: class -> grade -> school)
+ *                     the school's default, the whole school for one year or
+ *                     one term, then a grade's and a class's own
+ *                     (null = inherit: class -> grade -> term -> year -> school)
  *   holds             per student: view, download (the student and parents),
  *                     print (everyone), approval (left out of a round)
  *   subject weights   a subject's weight, edited on the sample card
  */
 
-export type ReleaseScope = "school" | "grade" | "class_group";
+/** school = every year; year / term = the whole school for that period only. */
+export type ReleaseScope = "school" | "year" | "term" | "grade" | "class_group";
+export type PeriodScope = "year" | "term";
+export interface ReleasePeriodLevel {
+  own: ScopeValues;
+  effective: ReleaseSettings;
+  sources: Record<ReleaseField, ReleaseSource>;
+}
 /** A scope's own values: true / false, or null = inherited. */
 export type ScopeValues = Record<ReleaseField, boolean | null>;
 
@@ -46,6 +54,8 @@ export interface ReleaseOverview {
   academic_year: string;
   fields: ReleaseField[];
   school: ReleaseSettings;
+  /** The whole school's own values for this year, and for this term. */
+  period?: Record<PeriodScope, ReleasePeriodLevel>;
   grades: ReleaseGrade[];
   classes: ReleaseClass[];
   /** Which settings the caller may change. */
@@ -94,7 +104,7 @@ export interface HoldResult {
 
 export interface ControlEvent {
   id: number;
-  scope: "school" | "grade" | "class_group" | "card";
+  scope: "school" | "year" | "term" | "grade" | "class_group" | "card";
   scope_id: number | null;
   class_group_id: number | null;
   report_card_id: number | null;
@@ -157,6 +167,7 @@ export interface SubjectWeights {
 
 /** What a refusal means, in words for the person reading it. */
 export const ACCESS_CODE_LABEL: Record<string, string> = {
+  NO_CARD: "No report card this term",
   NOT_PUBLISHED: "Not published yet",
   AUDIENCE_OFF: "Not released yet",
   VIEW_HELD: "On hold",

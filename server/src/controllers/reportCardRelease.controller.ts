@@ -19,6 +19,7 @@ import { listSubjectInfo, forgetSubjectInfo } from "../services/reportCardDocume
 import { saveModuleWeight } from "../services/schoolProfile";
 import type { HoldsPayload, ReleaseSettingsPayload, StudentsOffPayload } from "../validations/reportCardRelease.validation";
 import { setStudentsForTerm, studentsOffFor } from "../services/reportCardStudentsOff";
+import { periodReleaseFor, setPeriodRelease } from "../services/reportCardPeriodRelease";
 import { clearInstructorOverviewCache, clearMarksAttentionCache } from "./instructorOverview.controller";
 import { clearReportAnalyticsCache } from "./reportAnalytics.controller";
 import { clearAdminReportsCache } from "./adminReports.controller";
@@ -81,6 +82,7 @@ export const getReleaseSettings = async (req: Request, res: Response) => {
       await filterCardStudents(req, allStudents, ["REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_COMMENT"], { minDepth: "summary" }),
     );
     const noCard = await studentsOffFor(term, year);
+    const periodOwn = await periodReleaseFor(term, year);
     const [rows, cards] = await Promise.all([
       ReportCardScopeSetting.findAll({ where: { term, academic_year: year } }),
       ReportCard.findAll({
@@ -109,7 +111,7 @@ export const getReleaseSettings = async (req: Request, res: Response) => {
         }
         const own = scopeValuesOf(rowOf("class_group", g.id));
         const gradeOwn = scopeValuesOf(rowOf("grade", g.grade_id ?? null));
-        const r = resolveRelease(scheme.release, gradeOwn, own);
+        const r = resolveRelease(scheme.release, gradeOwn, own, periodOwn);
         return {
           class_group_id: g.id,
           name: g.name,
@@ -130,7 +132,7 @@ export const getReleaseSettings = async (req: Request, res: Response) => {
       .map((gid) => {
         const mine = classes.filter((c) => c.grade_id === gid);
         const own = scopeValuesOf(rowOf("grade", gid));
-        const r = resolveRelease(scheme.release, own, null);
+        const r = resolveRelease(scheme.release, own, null, periodOwn);
         return {
           grade_id: gid,
           name: mine[0]?.grade_name ?? `Grade ${gid}`,
@@ -154,6 +156,15 @@ export const getReleaseSettings = async (req: Request, res: Response) => {
         academic_year: year,
         fields: RELEASE_FIELDS,
         school: scheme.release,
+        // The whole school for this year, and for this term (each inherits from the one before).
+        period: (() => {
+          const y = resolveRelease(scheme.release, null, null, { year: periodOwn.year });
+          const t = resolveRelease(scheme.release, null, null, periodOwn);
+          return {
+            year: { own: periodOwn.year, effective: y.settings, sources: y.sources },
+            term: { own: periodOwn.term, effective: t.settings, sources: t.sources },
+          };
+        })(),
         grades,
         classes,
         can,
@@ -193,6 +204,29 @@ export const putReleaseSettings = async (req: Request, res: Response) => {
         fields.map((f) => ({ scope: "school" as const, term: body.term, academic_year: body.academic_year, field: f, old_value: before[f], new_value: scheme.release[f], reason: body.reason })),
       );
       return res.status(200).json({ success: true, message: "School default saved", data: { scope: "school", effective: scheme.release } });
+    }
+
+    // The whole school, for this year or this term only (null = follow the level above).
+    if (body.scope === "year" || body.scope === "term") {
+      const patch: Record<string, boolean | null> = {};
+      for (const f of fields) patch[f] = body.settings[f] ?? null;
+      const { before, after } = await setPeriodRelease(body.scope, body.term, body.academic_year, patch, actorId);
+      await recordControlEvents(
+        req,
+        fields.map((f) => ({
+          scope: body.scope as "year" | "term",
+          term: body.term,
+          academic_year: body.academic_year,
+          field: f,
+          old_value: before[f] ?? "inherited",
+          new_value: after[f] ?? "inherited",
+          reason: body.reason,
+        })),
+      );
+      const school = (await getReportCardScheme()).release;
+      const own = await periodReleaseFor(body.term, body.academic_year);
+      const r = body.scope === "year" ? resolveRelease(school, null, null, { year: own.year }) : resolveRelease(school, null, null, own);
+      return res.status(200).json({ success: true, message: "Settings saved", data: { scope: body.scope, own: own[body.scope], effective: r.settings, sources: r.sources } });
     }
 
     // A grade or a class of this school, for this term.
@@ -255,7 +289,8 @@ export const putReleaseSettings = async (req: Request, res: Response) => {
       const gradeRow = gradeId != null ? await ReportCardScopeSetting.findOne({ where: { scope: "grade", scope_id: gradeId, term: body.term, academic_year: body.academic_year } }) : null;
       gradeOwn = scopeValuesOf(gradeRow);
     }
-    const r = body.scope === "grade" ? resolveRelease(scheme.release, own, null) : resolveRelease(scheme.release, gradeOwn, own);
+    const periodOwn = await periodReleaseFor(body.term, body.academic_year);
+    const r = body.scope === "grade" ? resolveRelease(scheme.release, own, null, periodOwn) : resolveRelease(scheme.release, gradeOwn, own, periodOwn);
     res.status(200).json({ success: true, message: "Settings saved", data: { scope: body.scope, scope_id: scopeId, own, effective: r.settings, sources: r.sources } });
   } catch (error: any) {
     if (error instanceof Error && !(error as any).name?.startsWith?.("Sequelize") && !(error as any).status) {
@@ -454,7 +489,7 @@ export const getControlEvents = async (req: Request, res: Response) => {
       const group = (await directoryFor(req).catch(() => null))?.class_groups.find((g) => g.id === classGroupId);
       (where as any)[Op.or] = [
         { class_group_id: classGroupId },
-        { scope: "school" },
+        { scope: { [Op.in]: ["school", "year", "term"] } },
         ...(group?.grade_id != null ? [{ scope: "grade", scope_id: group.grade_id }] : []),
       ];
     }

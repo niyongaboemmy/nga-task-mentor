@@ -7,6 +7,7 @@ import {
   BookOpen,
   ClipboardList,
   FileText,
+  ScrollText,
   Users,
   ShieldCheck,
   Database,
@@ -76,6 +77,7 @@ const MarksCleanupPage = lazyPage(() => import("../pages/MarksCleanupPage"));
 const ReportCardWorkbenchPage = lazyPage(() => import("../pages/ReportCardWorkbenchPage"));
 const MyReportCardCommentsPage = lazyPage(() => import("../pages/MyReportCardCommentsPage"));
 const ClassCommentsPage = lazyPage(() => import("../pages/ClassCommentsPage"));
+const MyReportCardsPage = lazyPage(() => import("../pages/MyReportCardsPage"));
 const ReportCardSettingsPage = lazyPage(() => import("../pages/ReportCardSettingsPage"));
 const ReportCardTemplatesPage = lazyPage(() => import("../pages/ReportCardTemplatesPage"));
 // Report Card Studio: one-screen editor for a template (lazy chunk, behind the studio.enabled setting).
@@ -485,6 +487,13 @@ export const appRoutes: AppRoute[] = [
     path: "/grades/subjects/:courseId",
     element: <SubjectGradesPage />,
     permissions: ["REPORT_CARDS_CREATE", "REPORT_CARDS_EDIT", "REPORT_CARDS_APPROVE"],
+  },
+  // A student's own report cards, term by term (staff have "Report cards" below).
+  {
+    path: "/my-report-cards",
+    element: <MyReportCardsPage />,
+    permissions: ["REPORT_CARDS_VIEW_OWN"],
+    navItem: { label: "My report cards", icon: ScrollText, group: "General", hideIfCan: ["REPORT_CARDS_VIEW_ALL"] },
   },
   // Report cards, class by class: draft -> reviewed -> approved -> published.
   {

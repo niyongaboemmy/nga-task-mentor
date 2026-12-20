@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
-import { Clock3, Info, Lock, PhoneCall, Printer, type LucideIcon } from "lucide-react";
+import { Clock3, FileX2, Info, Lock, PhoneCall, Printer, type LucideIcon } from "lucide-react";
 import type { ReportCardAccessCode, ReportCardAudience } from "../../../services/reportCardApi";
 
 /**
@@ -31,6 +31,12 @@ function copyFor(code: ReportCardAccessCode, audience: Reader): Copy {
   const card = mine ? "Your report card" : "The report card";
   const school = mine ? "your school" : "the school";
   switch (code) {
+    case "NO_CARD":
+      return {
+        Icon: FileX2,
+        title: "No report card this term",
+        text: mine ? "Your school is not issuing a report card for you this term. The school office can tell you more." : "The school is not issuing a report card for this student this term.",
+      };
     case "NOT_PUBLISHED":
       return {
         Icon: Clock3,

@@ -1674,3 +1674,96 @@ export const parentYearPdf = async (req: Request, res: Response) => {
     sendControllerError(res, error, "parentYearPdf");
   }
 };
+
+// ─── The student's own report cards ──────────────────────────────────────────
+// One list of every term card of the signed-in student, each with what the
+// school lets them do with it, and one term's card to read on screen. Every
+// card follows the same rules as everywhere else (decideCardAccess as the
+// student audience): published, the school's / year's / term's / grade's /
+// class's switch, and the holds on the student.
+
+const ownStudentId = (req: Request): number | null => {
+  const user = (req as any).user;
+  const n = Number(user?.mis_user_id ?? user?.id);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
+const studentState = (d: AccessDecision) =>
+  d.allowed ? { state: "open" as const, code: null, message: null } : { state: d.code === "NOT_PUBLISHED" ? ("waiting" as const) : ("blocked" as const), code: d.code, message: d.message };
+
+/** GET /api/report-cards/mine: the student's term cards, newest year first. */
+export const myCardsOverview = async (req: Request, res: Response) => {
+  try {
+    // Whether a card exists, and its marks: never kept by a browser or a proxy.
+    res.set("Cache-Control", "private, no-store");
+    const studentId = ownStudentId(req);
+    if (!studentId) return res.status(401).json({ success: false, message: "Not signed in" });
+    const ids = await cardStudentIds(studentId);
+    const rows = await ReportCard.findAll({ where: { student_id: { [Op.in]: ids } }, order: [["updatedAt", "DESC"]] });
+    // One card per term of a year (the one keyed on the student's own id first).
+    const byPeriod = new Map<string, ReportCard>();
+    for (const c of rows) {
+      const key = `${c.academic_year}\u0000${c.term}`;
+      const prev = byPeriod.get(key);
+      if (!prev || (c.student_id === studentId && prev.student_id !== studentId)) byPeriod.set(key, c);
+    }
+    const cards = [...byPeriod.values()];
+    await flagNoCard(cards);
+    const release = await releaseResolver(cards);
+    const list = cards
+      .map((c) => {
+        const settings = release(c).settings;
+        const view = decideCardAccess("view", "student", c, settings);
+        const download = view.allowed ? decideCardAccess("download", "student", c, settings) : view;
+        return {
+          term: c.term,
+          academic_year: c.academic_year,
+          ...studentState(view),
+          can_download: download.allowed,
+          download_code: download.allowed ? null : download.code,
+          download_message: download.allowed ? null : download.message,
+          // Nothing about a card the student may not open.
+          report_card_id: view.allowed ? c.id : null,
+          published_at: view.allowed ? (c.published_at ?? null) : null,
+          version: view.allowed ? (c.version ?? 1) : null,
+        };
+      })
+      .sort((a, b) => b.academic_year.localeCompare(a.academic_year, undefined, { numeric: true }) || a.term.localeCompare(b.term, undefined, { numeric: true }));
+    res.status(200).json({ success: true, data: { student_id: studentId, cards: list } });
+  } catch (error) {
+    sendControllerError(res, error, "myCardsOverview");
+  }
+};
+
+/** GET /api/report-cards/mine/card?term&academic_year: one term's card, to read on screen. */
+export const myTermCard = async (req: Request, res: Response) => {
+  try {
+    res.set("Cache-Control", "private, no-store");
+    const studentId = ownStudentId(req);
+    if (!studentId) return res.status(401).json({ success: false, message: "Not signed in" });
+    const term = String(req.query.term ?? "").trim();
+    const academicYear = String(req.query.academic_year ?? "").trim();
+    if (!term || !academicYear) return res.status(400).json({ success: false, code: "VALIDATION", message: "Choose a term." });
+    const card = await findStudentCard(studentId, { term, academic_year: academicYear });
+    // No card and an unpublished card answer the same: nothing to show yet.
+    const notYet = () => res.status(404).json({ success: false, code: "NOT_PUBLISHED", message: "This report card has not been published yet" });
+    if (!card) return notYet();
+    await flagNoCard([card]);
+    const settings = (await releaseResolver([card]))(card).settings;
+    const view = decideCardAccess("view", "student", card, settings);
+    if (!view.allowed) return view.code === "NOT_PUBLISHED" ? notYet() : res.status(403).json({ success: false, code: view.code, message: view.message });
+    const download = decideCardAccess("download", "student", card, settings);
+    const doc = await documentFor(req, card, { staff: false });
+    res.status(200).json({
+      success: true,
+      data: {
+        ...parentCardShape(card, doc),
+        report_card_id: card.id,
+        version: card.version ?? 1,
+        ranked: doc.completeness?.counted !== false,
+        access: { audience: "student", can_download: download.allowed, download_code: download.allowed ? null : download.code, download_message: download.allowed ? null : download.message },
+      },
+    });
+  } catch (error) {
+    sendControllerError(res, error, "myTermCard");
+  }
+};

@@ -7,6 +7,8 @@ import {
   saveSubjectMapping,
   saveAttributes,
   getStudentReportCard,
+  myCardsOverview,
+  myTermCard,
   getAnnualReportCard,
   getReportCardPreview,
   getCourseOverview,
@@ -259,6 +261,12 @@ router.patch(
   gateLegacyStatus(),
   updateStatus,
 );
+
+// ── The student's own cards ────────────────────────────────────────────────────
+// Every term card of the signed-in student with what they may do with it, and
+// one term's card to read on screen. Each follows the release rules.
+router.get("/mine", authorizePermission("REPORT_CARDS_VIEW_OWN"), myCardsOverview);
+router.get("/mine/card", authorizePermission("REPORT_CARDS_VIEW_OWN"), myTermCard);
 
 // ── Read ───────────────────────────────────────────────────────────────────────
 // Callers without REPORT_CARDS_VIEW_ALL receive only their own published cards.
