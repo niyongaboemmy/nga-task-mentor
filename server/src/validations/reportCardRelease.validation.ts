@@ -118,3 +118,14 @@ export const mapFormativeSchema = z.object({ dry_run: z.boolean().optional() });
 
 export type ReleaseSettingsPayload = z.infer<typeof releaseSettingsSchema>;
 export type HoldsPayload = z.infer<typeof holdsSchema>;
+
+/** Switch subjects on or off on the report card for one term. */
+export const subjectTermsSchema = z
+  .object({
+    academic_year: year,
+    term,
+    subject_ids: z.array(id).min(1, "Pick at least one subject").max(300, "Change at most 300 subjects at once"),
+    enabled: z.boolean(),
+  })
+  .strict();
+export type SubjectTermsPayload = z.infer<typeof subjectTermsSchema>;

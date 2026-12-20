@@ -36,6 +36,8 @@ function sentence(e: ControlEvent, classes: ReleaseClass[], grades: ReleaseGrade
     const word = HOLD_WORD[e.field] ?? e.field.replace(/_hold$/, "");
     return on ? `${actor} put ${student}'s card on ${word} hold${why}` : `${actor} lifted the ${word} hold on ${student}'s card${why}`;
   }
+  // A subject switched on or off for the term: the reason field carries its name.
+  if (e.field === "subject_on_card") return `${actor} switched ${e.reason?.trim() || "a subject"} ${e.new_value === "on" ? "on" : "off"} for this term's report cards`;
   const label = RELEASE_COPY[e.field as ReleaseField]?.label ?? e.field;
   const where =
     e.scope === "school"

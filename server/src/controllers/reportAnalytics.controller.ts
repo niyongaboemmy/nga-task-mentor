@@ -1,9 +1,10 @@
+import { subjectsOffByPeriod } from "../services/reportCardSubjectTerms";
 import { Request, Response } from "express";
 import axios from "axios";
 import { Op } from "sequelize";
 import { ReportCard } from "../models/ReportCard.model";
 import { ReportCardSnapshot } from "../models/ReportCardWorkflow.model";
-import { computeCardGrades, resolveSubjectNames, type ReportCardDocument } from "../services/reportCardDocument";
+import { computeCardGrades, resolveSubjectInfo, type ReportCardDocument } from "../services/reportCardDocument";
 import { frozenDocument } from "../services/reportCardSnapshot.service";
 import { isFrozen } from "../services/reportCardWorkflow";
 import { loadSchoolDirectory } from "../services/schoolDirectory";
@@ -100,6 +101,7 @@ export const getSchoolReports = async (req: Request, res: Response) => {
 
     // "Complete marks only" classes rank only the cards with every mark in.
     const release = await releaseResolver(cards);
+    const offFor = await subjectsOffByPeriod();
     const rows: AnalyticsRow[] = [];
     let drafts = 0;
     let truncated = false;
@@ -111,7 +113,9 @@ export const getSchoolReports = async (req: Request, res: Response) => {
         const doc = snapBy.get(c.id!) ?? (await frozenDocument(req, c));
         if (!doc) continue;
         docStudent = doc.student;
-        for (const g of doc.groups) for (const s of g.subjects) if (s.total != null) subjects[s.subject_id] = s.total;
+        // A frozen card keeps a subject switched off after it was frozen: the report leaves it out.
+        const off = offFor(c.term, c.academic_year);
+        for (const g of doc.groups) for (const s of g.subjects) if (s.total != null && !off.has(s.subject_id)) subjects[s.subject_id] = s.total;
         counted = doc.completeness?.counted !== false;
       } else {
         if (drafts >= MAX_DRAFTS) {
@@ -152,7 +156,27 @@ export const getSchoolReports = async (req: Request, res: Response) => {
     }
 
     const subjectIds = [...new Set(rows.flatMap((r) => Object.keys(r.subjects).map(Number)))];
-    const names = await resolveSubjectNames(req, subjectIds);
+    const subjectInfo = await resolveSubjectInfo(req, subjectIds);
+    const names = Object.fromEntries(Object.entries(subjectInfo).map(([id, v]) => [Number(id), v.name])) as Record<number, string>;
+    // A student's average counts each subject by its weight, as the card does:
+    // the module weight (TVET: the school's own, else the subject's in Amashuri,
+    // else the default) or the school's subject weight (Normal, 1 when none).
+    const tvet = scheme.builder === "tvet";
+    const weightOf = (sid: number): number => {
+      if (!tvet) {
+        const w = Number(scheme.subject_weights[String(sid)]);
+        return Number.isFinite(w) && w > 0 ? w : 1;
+      }
+      const own = scheme.tvet.module_weights[String(sid)];
+      if (own != null && own > 0) return own;
+      const mis = subjectInfo[sid]?.learning_hours;
+      return mis != null && mis > 0 ? mis : scheme.tvet.default_module_weight;
+    };
+    for (const r of rows) {
+      const entries = Object.entries(r.subjects).map(([sid, total]) => ({ total, w: weightOf(Number(sid)) }));
+      const wSum = entries.reduce((a, e) => a + e.w, 0);
+      r.average = entries.length && wSum > 0 ? Math.round((entries.reduce((a, e) => a + e.total * e.w, 0) / wSum) * 100) / 100 : null;
+    }
     const order = await termOrder(req, year, [...new Set(rows.map((r) => r.term))]);
     const analytics = computeSchoolAnalytics(rows, { pass_mark: scheme.pass_mark, bands, subject_names: names, term, term_order: order });
 

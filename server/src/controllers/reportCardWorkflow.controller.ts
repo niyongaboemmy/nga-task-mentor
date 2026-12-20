@@ -1,3 +1,4 @@
+import { directoryWithout, subjectsOffFor } from "../services/reportCardSubjectTerms";
 import type { NextFunction, Request, Response } from "express";
 import axios from "axios";
 import multer from "multer";
@@ -97,10 +98,14 @@ const legacyCan = (req: Request, capability: string) => capability.split("|").so
 
 // ─── Shared loaders ──────────────────────────────────────────────────────────
 
-async function directoryFor(req: Request): Promise<SchoolDirectory> {
+/** The school's directory; given a term, without the subjects switched off for it. */
+async function directoryFor(req: Request, term?: string, year?: string): Promise<SchoolDirectory> {
   const yearId = await resolveAcademicYearId(req);
-  return loadSchoolDirectory(req, yearId ?? null);
+  const directory = await loadSchoolDirectory(req, yearId ?? null);
+  return term && year ? directoryWithout(directory, await subjectsOffFor(term, year)) : directory;
 }
+
+const SUBJECT_OFF_MESSAGE = "This subject is switched off for this term, so it is not on the report cards. An administrator can switch it on in Report card settings.";
 
 async function findOrCreateCycle(classGroupId: number, term: string, year: string, className?: string | null) {
   const [cycle] = await ReportCycle.findOrCreate({
@@ -260,7 +265,8 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
         const cycle = cg != null ? await ReportCycle.findOne({ where: { class_group_id: cg, term: card.term, academic_year: card.academic_year } }) : null;
         const signoffs = cycle ? await ReportCycleSubjectSignoff.findAll({ where: { cycle_id: cycle.id, status: "submitted" } }) : [];
         const names = await resolveSubjectNames(req, [...g.mappedSubjects]);
-        const classSubjects = cg != null ? (directory?.class_group_subjects.get(cg) ?? []) : [];
+        const off = await subjectsOffFor(card.term, card.academic_year);
+        const classSubjects = (cg != null ? (directory?.class_group_subjects.get(cg) ?? []) : []).filter((sid) => !off.has(sid));
         readiness = readinessOf(card, g, new Set(signoffs.map((s) => s.subject_id)), classSubjects, names, scheme.attributes.length);
       }
       const check = checkTransition(action, card.status, {
@@ -781,7 +787,7 @@ export const getWorkbench = async (req: Request, res: Response) => {
     if (!Number.isInteger(classGroupId) || classGroupId <= 0 || !term || !year) {
       return res.status(400).json({ success: false, message: "class_group_id, term and academic_year are required" });
     }
-    const directory = await directoryFor(req);
+    const directory = await directoryFor(req, term, year);
     const group = directory.class_groups.find((g) => g.id === classGroupId);
     const roster = directory.rosters.get(classGroupId) ?? [];
     const visible = new Set(
@@ -1097,7 +1103,7 @@ export const listCycles = async (req: Request, res: Response) => {
     const term = String(req.query.term ?? "").trim();
     const year = String(req.query.academic_year ?? "").trim();
     if (!term || !year) return res.status(400).json({ success: false, message: "term and academic_year are required" });
-    const directory = await directoryFor(req);
+    const directory = await directoryFor(req, term, year);
     const allStudents = [...new Set([...directory.rosters.values()].flat())];
     const visible = new Set(
       await filterCardStudents(req, allStudents, ["REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_COMMENT"], {
@@ -1234,7 +1240,7 @@ async function missingMarksFor(
   term: string,
   year: string,
 ): Promise<{ items: MissingItem[]; cards: ReportCard[]; directory: SchoolDirectory }> {
-  const directory = await directoryFor(req);
+  const directory = await directoryFor(req, term, year);
   const roster = directory.rosters.get(classGroupId) ?? [];
   const cards = await ReportCard.findAll({
     where: { student_id: { [Op.in]: roster.length ? roster : [-1] }, term, academic_year: year },
@@ -1289,6 +1295,7 @@ export const previewSignoff = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: "class_group_id, subject_id, term and academic_year are required" });
     }
     if (!(await maySignoff(req, subjectId, classGroupId))) return denyResponse(req, res, "Not authorized to submit marks for this subject and class");
+    if ((await subjectsOffFor(term, year)).has(subjectId)) return res.status(409).json({ success: false, code: "SUBJECT_OFF", message: SUBJECT_OFF_MESSAGE });
     const { items, cards } = await missingMarksFor(req, classGroupId, subjectId, term, year);
     const cycle = await ReportCycle.findOne({ where: { class_group_id: classGroupId, term, academic_year: year } });
     const signoff = cycle ? await ReportCycleSubjectSignoff.findOne({ where: { cycle_id: cycle.id, subject_id: subjectId } }) : null;
@@ -1313,6 +1320,9 @@ export const signoffSubject = async (req: Request, res: Response) => {
     const reviewer = legacyCan(req, "REPORT_CARDS_REVIEW|REPORT_CARDS_APPROVE");
     if (!isOwnTeacher && !(action === "reopen" && reviewer)) {
       return denyResponse(req, res, "Not authorized to change the sign-off of this subject and class");
+    }
+    if (action !== "reopen" && (await subjectsOffFor(term, academic_year)).has(subject_id)) {
+      return res.status(409).json({ success: false, code: "SUBJECT_OFF", message: SUBJECT_OFF_MESSAGE });
     }
     const cycle = await findOrCreateCycle(class_group_id, term, academic_year);
     const [signoff] = await ReportCycleSubjectSignoff.findOrCreate({
@@ -1551,7 +1561,7 @@ export const getClassPdf = async (req: Request, res: Response) => {
 export const remindMarks = async (req: Request, res: Response) => {
   try {
     const body = req.body as RemindMarksPayload;
-    const directory = await directoryFor(req);
+    const directory = await directoryFor(req, body.term, body.academic_year);
     const group = directory.class_groups.find((g) => g.id === body.class_group_id);
     const roster = directory.rosters.get(body.class_group_id) ?? [];
     const visible = roster.length

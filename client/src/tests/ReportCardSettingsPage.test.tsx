@@ -32,6 +32,23 @@ vi.mock("../services/reportCardControlsApi", async (importOriginal) => {
       classAccess: vi.fn(),
       setHolds: vi.fn(),
       events: vi.fn(async () => []),
+      subjectTerms: vi.fn(async () => ({ academic_year: "2030-2031",
+      builder: "normal",
+      terms: [{ term: "Term 1",
+      off: 0,
+      frozen_cards: 0 }],
+      subjects: [] })),
+      saveSubjectTerms: vi.fn(),
+      subjectWeights: vi.fn(async () => ({ builder: "normal",
+      class_group_id: null,
+      class_name: null,
+      default_weight: 1,
+      limits: { min: 0.01,
+      max: 1000,
+      step: 0.5 },
+      subjects: [] })),
+      saveSubjectWeight: vi.fn(),
+      saveModuleWeight: vi.fn(),
     },
   };
 });
@@ -111,8 +128,10 @@ const renderPage = () =>
     </MemoryRouter>,
   );
 
-const loaded = async () => {
-  await screen.findByRole("heading", { name: "Grading scale" });
+/** The page is up; with a tab, that section is opened (its controls are hidden until then). */
+const loaded = async (tab?: "subjects" | "marks" | "card" | "access" | "history") => {
+  await screen.findByTestId("settings-tabs");
+  if (tab) fireEvent.click(screen.getByTestId(`settings-tab-${tab}`));
 };
 
 describe("ReportCardSettingsPage", () => {
@@ -137,11 +156,11 @@ describe("ReportCardSettingsPage", () => {
     renderPage();
     expect(screen.getByTestId("settings-skeleton")).toBeInTheDocument();
     resolve({ success: true, data: { scheme: SCHEME, bands: BANDS } });
-    await loaded();
+    await loaded("card");
     expect(screen.queryByTestId("settings-skeleton")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Band 1 letter")).toHaveValue("A");
     expect(screen.getByLabelText("EOT weight")).toHaveValue(50);
-    expect(screen.getByLabelText("Pass mark")).toHaveValue(50);
+    expect(screen.getByRole("spinbutton", { name: "Pass mark", hidden: true })).toHaveValue(50);
     expect(screen.getByLabelText("Attribute 3")).toHaveValue("Neatness");
     expect(screen.getByLabelText("Group 1 name")).toHaveValue("Core modules");
     expect(
@@ -167,6 +186,7 @@ describe("ReportCardSettingsPage", () => {
   it("shows the card logo and saves the edited one over it", async () => {
     const { toast } = await import("react-toastify");
     renderPage();
+    await loaded("card");
     expect(await screen.findByAltText("The logo on the card")).toHaveAttribute("src", LOGO.url);
     fireEvent.click(screen.getByTestId("edit-logo"));
     expect(screen.getByRole("dialog")).toHaveAttribute("data-new", "false");
@@ -181,6 +201,7 @@ describe("ReportCardSettingsPage", () => {
   it("starts from the school's logo and saves it back to the MIS too", async () => {
     vi.mocked(CardLogoApi.get).mockResolvedValue({ ...LOGO, source: "none", url: null });
     renderPage();
+    await loaded("card");
     expect(await screen.findByText("No logo on the cards yet")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Use the school's logo/ }));
     expect(screen.getByRole("dialog")).toHaveAttribute("data-source", "https://mis.example/school.png");
@@ -192,6 +213,7 @@ describe("ReportCardSettingsPage", () => {
   it("keeps the studio open and reloads when someone else changed the logo", async () => {
     vi.mocked(CardLogoApi.save).mockRejectedValueOnce({ response: { status: 409, data: { message: "conflict" } } });
     renderPage();
+    await loaded("card");
     fireEvent.click(await screen.findByTestId("edit-logo"));
     fireEvent.click(screen.getByRole("button", { name: "Finish" }));
     await waitFor(() => expect(studioErrors[0]).toMatch(/Someone changed/));
@@ -211,7 +233,7 @@ describe("ReportCardSettingsPage", () => {
   it("applies the NGA preset and saves the bands", async () => {
     const { toast } = await import("react-toastify");
     renderPage();
-    await loaded();
+    await loaded("marks");
     expect(screen.getByTestId("save-bands")).toBeDisabled(); // nothing changed yet
     fireEvent.click(screen.getByTestId("nga-preset"));
     expect(within(screen.getByTestId("band-rows")).getAllByRole("listitem")).toHaveLength(NGA_BANDS.length);
@@ -223,7 +245,7 @@ describe("ReportCardSettingsPage", () => {
 
   it("validates band rows live and blocks the save", async () => {
     renderPage();
-    await loaded();
+    await loaded("marks");
     fireEvent.change(screen.getByLabelText("Band 3 minimum percent"), { target: { value: "75" } });
     const errors = screen.getByTestId("band-errors");
     expect(errors).toHaveTextContent("Each band needs a different minimum.");
@@ -235,7 +257,7 @@ describe("ReportCardSettingsPage", () => {
 
   it("adds and removes band rows", async () => {
     renderPage();
-    await loaded();
+    await loaded("marks");
     fireEvent.click(screen.getByRole("button", { name: /Add band/ }));
     expect(within(screen.getByTestId("band-rows")).getAllByRole("listitem")).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: "Remove band 4" }));
@@ -272,7 +294,7 @@ describe("ReportCardSettingsPage", () => {
   it("edits, reorders and removes attributes, groups subjects, flips toggles and saves the scheme", async () => {
     const { toast } = await import("react-toastify");
     renderPage();
-    await loaded();
+    await loaded("card");
     await within(screen.getByTestId("group-0")).findByRole("button", { name: "Remove Mathematics (MAT) from Core modules" });
 
     // Attributes: rename, add, move up, remove.
@@ -296,7 +318,7 @@ describe("ReportCardSettingsPage", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Show subject teacher" }));
     fireEvent.click(screen.getByRole("switch", { name: "Approver must differ from reviewer" }));
     fireEvent.change(screen.getByLabelText("Head of school title"), { target: { value: "Head teacher" } });
-    fireEvent.change(screen.getByLabelText("Pass mark"), { target: { value: "40" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Pass mark", hidden: true }), { target: { value: "40" } });
 
     fireEvent.click(screen.getByTestId("save-scheme"));
     await waitFor(() => expect(ReportCardWorkflowApi.saveScheme).toHaveBeenCalledTimes(1));
@@ -335,7 +357,7 @@ describe("ReportCardSettingsPage", () => {
     vi.mocked(ReportCardWorkflowApi.saveScheme).mockRejectedValueOnce({ response: { status: 400, data: { message: "Give between 1 and 16 attributes." } } });
     renderPage();
     await loaded();
-    fireEvent.change(screen.getByLabelText("Pass mark"), { target: { value: "45" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Pass mark", hidden: true }), { target: { value: "45" } });
     fireEvent.click(screen.getByTestId("save-scheme"));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Give between 1 and 16 attributes."));
     expect(screen.getByTestId("save-scheme")).not.toBeDisabled();

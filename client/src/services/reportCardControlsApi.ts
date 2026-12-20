@@ -112,6 +112,29 @@ export interface WeightSubject {
   override: number | null;
 }
 
+/** A subject on the report card settings page, with the terms it is switched off for. */
+export interface TermSubject {
+  subject_id: number;
+  name: string;
+  code: string | null;
+  category: "specific" | "general" | "complementary" | null;
+  /** How many classes take it this year. */
+  classes: number;
+  weight: number;
+  weight_source: "school" | "mis" | "default";
+  /** Names of the terms it is off for. */
+  off_terms: string[];
+  /** Term name -> assessments mapped to it (what stops counting while it is off). */
+  mapped: Record<string, number>;
+}
+
+export interface SubjectTerms {
+  academic_year: string;
+  builder: ReportCardBuilderKind;
+  terms: Array<{ term: string; off: number; frozen_cards: number }>;
+  subjects: TermSubject[];
+}
+
 export interface SubjectWeights {
   builder: ReportCardBuilderKind;
   class_group_id: number | null;
@@ -235,6 +258,15 @@ export const ReportCardControlsApi = {
     return (await axios.get("/report-cycles/control-events", { params: { ...rest, ...(class_group_id ? { class_group_id } : {}) } })).data.data.events;
   },
   /** The subjects a sample card lists (a class's own, else every subject) with the weight the card uses. */
+  /** Every subject taught this year and the terms it is switched off for. */
+  async subjectTerms(params: { academic_year: string; terms: string[] }): Promise<SubjectTerms> {
+    return (await axios.get("/report-cards/subject-terms", { params: { academic_year: params.academic_year, terms: params.terms.join(",") } })).data.data;
+  },
+  /** Switch subjects on or off on the report card for one term. */
+  async saveSubjectTerms(body: { academic_year: string; term: string; subject_ids: number[]; enabled: boolean }): Promise<{ message: string; changed: number[]; off: number[]; frozen_cards: number }> {
+    const res = (await axios.put("/report-cards/subject-terms", body)).data;
+    return { message: res.message, ...res.data };
+  },
   async subjectWeights(classGroupId?: number | null): Promise<SubjectWeights> {
     return (await axios.get("/report-cards/subject-weights", { params: classGroupId ? { class_group_id: classGroupId } : {} })).data.data;
   },

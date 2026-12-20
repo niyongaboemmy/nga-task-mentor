@@ -35,6 +35,7 @@ import { applyEngineV2, type EngineAdapterContext } from "./reportCardEngineAdap
 import { attachStudioPayloads } from "./reportCardTemplates/studioDocuments";
 import { approvedDecisions } from "./reportCardTemplates/decisions";
 import type { StudioDocPayload } from "./reportCardPdf/types";
+import { subjectsOffByPeriod, subjectsOffFor } from "./reportCardSubjectTerms";
 
 /**
  * The rendered report card: everything the card shows, computed once. A
@@ -478,7 +479,11 @@ export async function computeCardGrades(reportCard: ReportCard, grading?: Gradin
     resolveCardStudent(reportCard.student_id),
   ]);
   const { builder, weights: w } = grading ?? gradingOf(await getReportCardScheme());
-  const [marks, componentConfig] = await Promise.all([loadStudentMarks(identity, assessmentMappings), getComponentWeights()]);
+  const [marks, componentConfig, off] = await Promise.all([
+    loadStudentMarks(identity, assessmentMappings),
+    getComponentWeights(),
+    subjectsOffFor(reportCard.term, reportCard.academic_year),
+  ]);
 
   const subjectMap = new Map<number, AssessmentScore[]>();
   const missingBySubject = new Map<number, number>();
@@ -487,6 +492,8 @@ export async function computeCardGrades(reportCard: ReportCard, grading?: Gradin
   for (const mapping of assessmentMappings) {
     const type = mapping.assessment_type as AssessmentScore["assessment_type"];
     const key = `${type}:${mapping.assessment_id}` as ScoreKey;
+    // A subject switched off for this term counts in nothing: no total, no missing mark.
+    if (off.has(mapping.subject_id)) continue;
     if (!marks.valid.has(key)) continue; // deleted quiz / "part of" assignment
     // The category this mapping counts under in the school's builder (a
     // mapping made under the other builder is read, never rewritten).
@@ -675,11 +682,16 @@ export async function buildCardDocuments(
   }
   // Every subject the class takes is listed, mapped or not, so a missing
   // mapping shows on the card instead of the subject silently vanishing.
-  const classSubjectsOf = (classGroupId: number | null): number[] =>
-    classGroupId != null && opts.directory ? (opts.directory.class_group_subjects.get(classGroupId) ?? []) : [];
+  // ... except a subject switched off for the card's term, which is left off it.
+  const offFor = await subjectsOffByPeriod();
+  const classSubjectsOf = (classGroupId: number | null, card: ReportCard): number[] => {
+    if (classGroupId == null || !opts.directory) return [];
+    const off = offFor(card.term, card.academic_year);
+    return (opts.directory.class_group_subjects.get(classGroupId) ?? []).filter((id) => !off.has(id));
+  };
   for (const c of cards) {
     const cgId = c.class_group_id ?? info.get(c.student_id)?.class_group_id ?? null;
-    classSubjectsOf(cgId).forEach((id) => allSubjectIds.add(id));
+    classSubjectsOf(cgId, c).forEach((id) => allSubjectIds.add(id));
   }
 
   // TVET: a final-term card shows the earlier terms of the year too. A frozen
@@ -714,7 +726,13 @@ export async function buildCardDocuments(
       const snaps = await ReportCardSnapshot.findAll({
         where: { report_card_id: { [Op.in]: frozenIds }, superseded_at: { [Op.is]: null } as any },
       });
-      for (const sn of snaps as any[]) gradesOf.set(Number(sn.report_card_id), (sn.payload as ReportCardDocument | null)?.grades ?? []);
+      // A frozen earlier card still carries a subject switched off after it was frozen: leave it out of the year.
+      const termOf = new Map(earlier.map((c) => [c.id!, c]));
+      for (const sn of snaps as any[]) {
+        const c = termOf.get(Number(sn.report_card_id));
+        const off = offFor(c?.term, c?.academic_year);
+        gradesOf.set(Number(sn.report_card_id), ((sn.payload as ReportCardDocument | null)?.grades ?? []).filter((x) => !off.has(x.subject_id)));
+      }
     }
     for (const c of earlier) if (!gradesOf.has(c.id!)) gradesOf.set(c.id!, (await computeCardGrades(c, grading)).grades);
     for (const m of finals) {
@@ -910,7 +928,7 @@ export async function buildCardDocuments(
       ...new Set([
         ...g.mappedSubjects,
         ...gradeBySubject.keys(),
-        ...classSubjectsOf(cg),
+        ...classSubjectsOf(cg, card),
         ...earlier.flatMap((e) => e.grades.map((x) => x.subject_id)),
       ]),
     ];

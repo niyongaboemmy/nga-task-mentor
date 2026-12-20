@@ -21,10 +21,12 @@ import {
   putSubjectComponentWeights,
   putSubjectWeight,
 } from "../controllers/reportCard.controller";
+import { getSubjectTerms, putSubjectTerms } from "../controllers/reportCardSubjectTerms.controller";
 import { putHolds, getSubjectWeights, putModuleWeightOverride, putSampleModuleWeight } from "../controllers/reportCardRelease.controller";
 import {
   holdsSchema,
   subjectWeightSchema,
+  subjectTermsSchema,
   moduleWeightSchema,
   schemeSaveSchema,
   defaultComponentWeightsSchema,
@@ -215,6 +217,9 @@ router.put(
 // The subjects a sample card lists with the weight the school's card uses; a
 // weight is changed from the card itself (Normal: the subject's weight in the
 // overall average; TVET: the module's weight in MIS).
+// Subjects switched on or off on the report card, term by term.
+router.get("/subject-terms", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT", "REPORT_CARDS_REVIEW", "REPORT_CARDS_VIEW_ALL"), getSubjectTerms);
+router.put("/subject-terms", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validateBody(subjectTermsSchema), putSubjectTerms);
 router.get("/subject-weights", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT", "REPORT_CARD_TEMPLATES_MANAGE"), getSubjectWeights);
 router.put("/subject-weights/:id(\\d+)", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validateBody(subjectWeightSchema), putSubjectWeight);
 router.put("/subject-weights/:id(\\d+)/module", authorizePermission("REPORT_CARDS_APPROVE", "USERS_EDIT"), validateBody(moduleWeightSchema), putSampleModuleWeight);

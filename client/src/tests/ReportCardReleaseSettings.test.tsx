@@ -17,7 +17,7 @@ vi.mock("../services/reportCardWorkflowApi", async (importOriginal) => {
 });
 vi.mock("../services/reportCardControlsApi", async (importOriginal) => {
   const orig = await importOriginal<typeof import("../services/reportCardControlsApi")>();
-  return { ...orig, ReportCardControlsApi: { overview: vi.fn(), saveRelease: vi.fn(), classAccess: vi.fn(), setHolds: vi.fn(), events: vi.fn() } };
+  return { ...orig, ReportCardControlsApi: { overview: vi.fn(), saveRelease: vi.fn(), classAccess: vi.fn(), setHolds: vi.fn(), events: vi.fn(), subjectTerms: vi.fn(async () => ({ academic_year: "2030-2031", builder: "normal", terms: [{ term: "Term 1", off: 0, frozen_cards: 0 }], subjects: [] })), saveSubjectTerms: vi.fn(), subjectWeights: vi.fn(async () => ({ builder: "normal", class_group_id: null, class_name: null, default_weight: 1, limits: { min: 0.01, max: 1000, step: 0.5 }, subjects: [] })), saveSubjectWeight: vi.fn(), saveModuleWeight: vi.fn() } };
 });
 vi.mock("../services/courseApi", () => ({ CourseApiService: { getCourses: vi.fn() } }));
 vi.mock("../services/cardLogoApi", () => ({ CardLogoApi: { get: vi.fn(), save: vi.fn(), saveToSchool: vi.fn() } }));
@@ -153,7 +153,8 @@ describe("report card settings: release, access and history", () => {
     expect(screen.getByTestId("complete-count")).toHaveTextContent("1 of 2 classes count only students with all marks.");
     expect(screen.getByTestId("override-count")).toHaveTextContent("1 grade or class has their own setting.");
     expect(await screen.findByTestId("nav-count-access")).toHaveTextContent("2");
-    expect(screen.getByText("Approving and publishing make a card official. These switches decide who can open it.")).toBeInTheDocument();
+    // The explanation sits behind the "?" beside the title, not in a paragraph.
+    expect(screen.getByRole("button", { name: "About Release and audiences", hidden: true })).toBeInTheDocument();
   });
 
   it("shows where each value comes from when the level changes", async () => {
@@ -383,9 +384,10 @@ describe("report card settings: release, access and history", () => {
   it("explains the existing settings with tips", async () => {
     renderPage();
     await ready();
-    for (const name of ["About Pass mark (%)", "About Show position in class", "About Approver must differ from reviewer", "About Subject groups", "About Competence (RTB)", "About Class work (CW)", "About: Count only students with all marks"]) {
-      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    for (const name of ["About Pass mark", "About Show position in class", "About Approver must differ from reviewer", "About Subject groups", "About Competent from", "About Class work (CW)", "About: Count only students with all marks"]) {
+      expect(screen.getByRole("button", { name, hidden: true })).toBeInTheDocument();
     }
+    fireEvent.click(screen.getByTestId("settings-tab-card"));
     fireEvent.click(screen.getByRole("button", { name: "About Approver must differ from reviewer" }));
     expect(screen.getByRole("tooltip")).toHaveTextContent("two different people must check every card");
   });

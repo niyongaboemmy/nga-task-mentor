@@ -1,3 +1,4 @@
+import { subjectsOffFor } from "../services/reportCardSubjectTerms";
 import { inactiveMisIds, isActiveStatus, misRowStatus } from "../utils/activeUsers";
 import { withStudioAssetUrls } from "../services/reportCardTemplates/studioDocuments";
 import { Request, Response } from "express";
@@ -770,6 +771,9 @@ export const getReportCardPreview = async (req: Request, res: Response) => {
       }
     }
     for (const m of cardMappings) if (!names.has(m.subject_id)) names.set(m.subject_id, "");
+    // A subject switched off for this term is not on the card, so not in its preview.
+    const offThisTerm = await subjectsOffFor(term, academic_year);
+    for (const id of offThisTerm) names.delete(id);
     const subjectIds = [...names.keys()];
 
     const [subjectMappings, manualForPeriod] = subjectIds.length

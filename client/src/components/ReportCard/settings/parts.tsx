@@ -51,16 +51,28 @@ export function Section({
 }) {
   return (
     <section id={id} aria-labelledby={`${id}-title`} className={`${PANEL} scroll-mt-32 lg:scroll-mt-20 p-4 sm:p-6`}>
-      <div className="flex flex-wrap items-start gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <span className="grid h-10 w-10 flex-none place-items-center rounded-2xl bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300">{icon}</span>
         <div className="min-w-0 flex-1 basis-52">
           <div className="flex items-center gap-1">
             <h2 id={`${id}-title`} className="text-base font-semibold text-gray-900 dark:text-gray-50">
               {title}
             </h2>
-            {tip ? <InfoTip text={tip} label={`About ${title}`} /> : null}
+            {tip || hint ? (
+              <InfoTip
+                text={
+                  tip && hint ? (
+                    <>
+                      {hint} {tip}
+                    </>
+                  ) : (
+                    (tip ?? hint)
+                  )
+                }
+                label={`About ${title}`}
+              />
+            ) : null}
           </div>
-          {hint ? <p className={`mt-0.5 max-w-2xl ${HINT}`}>{hint}</p> : null}
         </div>
         {aside ? <div className="flex flex-wrap gap-2">{aside}</div> : null}
       </div>
@@ -84,19 +96,39 @@ export function Errors({ items, testId }: { items: string[]; testId: string }) {
   );
 }
 
-export function Toggle({ label, hint, tip, checked, onChange }: { label: string; hint?: string; tip?: ReactNode; checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({
+  label,
+  hint,
+  tip,
+  icon,
+  checked,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  tip?: ReactNode;
+  icon?: ReactNode;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  const about = tip && hint ? `${hint} ${typeof tip === "string" ? tip : ""}`.trim() : (tip ?? hint);
   return (
     <div
-      className={`flex items-start justify-between gap-3 rounded-2xl border p-4 transition-colors ${
+      className={`flex items-center gap-3 rounded-2xl border p-3.5 transition-colors ${
         checked ? "border-blue-200 bg-blue-50/60 dark:border-blue-500/30 dark:bg-blue-500/[0.07]" : "border-gray-200 dark:border-white/10"
       }`}
     >
-      <div className="min-w-0">
-        <div className="flex items-center gap-0.5">
-          <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{label}</p>
-          {tip ? <InfoTip text={tip} label={`About ${label}`} /> : null}
-        </div>
-        {hint ? <p className={`mt-0.5 ${HINT}`}>{hint}</p> : null}
+      {icon ? (
+        <span
+          className={`grid h-9 w-9 flex-none place-items-center rounded-full transition-colors ${checked ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-500 dark:bg-white/10 dark:text-gray-400"}`}
+          aria-hidden
+        >
+          {icon}
+        </span>
+      ) : null}
+      <div className="flex min-w-0 flex-1 items-center gap-0.5">
+        <p className="min-w-0 text-sm font-medium text-gray-900 dark:text-gray-100">{label}</p>
+        {about ? <InfoTip text={about} label={`About ${label}`} /> : null}
       </div>
       <button
         type="button"
@@ -108,6 +140,70 @@ export function Toggle({ label, hint, tip, checked, onChange }: { label: string;
       >
         <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`} />
       </button>
+    </div>
+  );
+}
+
+/**
+ * A number set with a slider or typed exactly: the slider for a quick change,
+ * the box for a precise one. Both carry the same value.
+ */
+export function SliderField({
+  id,
+  label,
+  ariaLabel,
+  tip,
+  value,
+  onChange,
+  min = 0,
+  max = 100,
+  step = 5,
+  swatch,
+}: {
+  id: string;
+  label: string;
+  /** The typed box's accessible name (the slider is "<name> slider"). */
+  ariaLabel: string;
+  tip?: ReactNode;
+  value: string;
+  onChange: (next: string) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  /** A colour square before the label (ties the row to its share of a bar). */
+  swatch?: string;
+}) {
+  const n = Number(value);
+  const at = value.trim() !== "" && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : min;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_4.75rem] items-center gap-x-3 gap-y-1 sm:grid-cols-[9.5rem_minmax(0,1fr)_4.75rem]">
+      <div className="flex min-w-0 items-center gap-2 max-sm:col-span-2">
+        {swatch ? <span className="h-3 w-3 flex-none rounded" style={{ background: swatch }} aria-hidden /> : null}
+        <FieldLabel htmlFor={id} tip={tip}>
+          {label}
+        </FieldLabel>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={at}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={`${ariaLabel} slider`}
+        className="h-7 w-full cursor-pointer accent-blue-600"
+      />
+      <input
+        id={id}
+        type="number"
+        min={min}
+        max={max}
+        inputMode="decimal"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        aria-label={ariaLabel}
+        className={`${INPUT} w-full text-right font-semibold tabular-nums`}
+      />
     </div>
   );
 }
@@ -280,5 +376,66 @@ export function PageSkeleton() {
         ))}
       </div>
     </div>
+  );
+}
+
+export interface SettingsTab {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  /** A small picture of the section's state (a ring, a bar, dots). */
+  visual?: ReactNode;
+  /** The section's state in a few characters ("9 / 12", "Pass 50"). */
+  value?: string;
+  mark?: "unsaved" | "error" | null;
+  count?: number;
+  countLabel?: string;
+}
+
+/** The page's sections as cards: each shows its state at a glance and opens its panel. */
+export function SettingsTabs({ tabs, active, onPick }: { tabs: SettingsTab[]; active: string; onPick: (id: string) => void }) {
+  return (
+    <nav aria-label="Settings sections" data-testid="settings-tabs">
+      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
+        {tabs.map((t) => {
+          const on = active === t.id;
+          return (
+            <li key={t.id} className="min-w-0">
+              <button
+                type="button"
+                aria-current={on ? "page" : undefined}
+                data-testid={`settings-tab-${t.id}`}
+                onClick={() => onPick(t.id)}
+                className={`flex h-full min-h-[6.5rem] w-full flex-col gap-2.5 rounded-3xl border p-3.5 text-left transition-colors ${RING} ${
+                  on
+                    ? "border-blue-500 bg-blue-50 dark:border-blue-400/70 dark:bg-blue-500/10"
+                    : "border-gray-200 bg-white hover:border-blue-300 dark:border-panel-line dark:bg-panel-dark dark:hover:border-blue-400/40"
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <span className={`grid h-9 w-9 flex-none place-items-center rounded-full ${on ? "bg-blue-600 text-white" : "bg-gray-100 text-gray-600 dark:bg-white/10 dark:text-gray-300"}`}>{t.icon}</span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-50">{t.label}</span>
+                  {t.count ? (
+                    <span data-testid={`nav-count-${t.id}`} className="flex-none rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold tabular-nums text-amber-800 dark:bg-amber-500/15 dark:text-amber-300">
+                      {t.count}
+                      <span className="sr-only"> {t.countLabel ?? ""}</span>
+                    </span>
+                  ) : null}
+                  {t.mark ? (
+                    <span className={`h-2.5 w-2.5 flex-none rounded-full ${t.mark === "error" ? "bg-red-500" : "bg-amber-500"}`}>
+                      <span className="sr-only">{t.mark === "error" ? "Needs attention" : "Unsaved changes"}</span>
+                    </span>
+                  ) : null}
+                </span>
+                <span className="flex min-h-7 items-center gap-2.5">
+                  {t.visual}
+                  {t.value ? <span className="whitespace-nowrap text-base font-bold tabular-nums text-gray-900 dark:text-gray-50">{t.value}</span> : null}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }

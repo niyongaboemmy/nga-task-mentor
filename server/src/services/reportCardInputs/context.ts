@@ -1,3 +1,4 @@
+import { subjectsOffFor } from "../reportCardSubjectTerms";
 import type { Request } from "express";
 import { Op } from "sequelize";
 import { ReportCard } from "../../models/ReportCard.model";
@@ -96,10 +97,12 @@ export async function loadCycleContext(req: Request | null, cycle: ReportCycle, 
   const mapped = cards.length
     ? await ReportCardAssessment.findAll({ where: { report_card_id: { [Op.in]: cards.map((c) => c.id!) } }, attributes: ["report_card_id", "subject_id"], raw: true })
     : [];
-  const classSubjects = directory?.class_group_subjects.get(cycle.class_group_id) ?? [];
+  // A subject switched off for the cycle's term has no row to fill in.
+  const off = await subjectsOffFor(cycle.term, cycle.academic_year);
+  const classSubjects = (directory?.class_group_subjects.get(cycle.class_group_id) ?? []).filter((id) => !off.has(id));
   const cardSubjects = new Map<number, number[]>();
   for (const c of cards) {
-    const own = mapped.filter((m: any) => Number(m.report_card_id) === c.id).map((m: any) => Number(m.subject_id));
+    const own = mapped.filter((m: any) => Number(m.report_card_id) === c.id).map((m: any) => Number(m.subject_id)).filter((id: number) => !off.has(id));
     cardSubjects.set(c.id!, [...new Set([...classSubjects, ...own])].sort((a, b) => a - b));
   }
   const allSubjects = [...new Set([...cardSubjects.values()].flat())];

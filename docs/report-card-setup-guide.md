@@ -192,6 +192,21 @@ On the class workbench, select students and choose **Leave out**, then give a re
 
 On the report card template page, click a subject's weight on the sample card to change it. The sample shows the new overall average before you save. On a TVET card the weight is saved on the module in Amashuri. On a Normal card every subject starts with weight 1, so nothing changes until you edit a weight.
 
+### Subjects on the card, term by term
+
+**Report cards → Settings → Subjects** lists every subject taught this year with one switch per term. Switch a subject off for a term it is not taught in (for example a subject that starts in Term 2).
+
+While a subject is off for a term it is left out of that term's totals, class average, positions, missing-marks lists, marks completion and performance reports, and the printed card. Marks already entered stay saved and count again when the subject is switched back on. Other terms are not affected.
+
+A card that is already approved or published keeps what it showed. Return it and approve it again to apply the change.
+
+### Each subject's own weight
+
+**Settings → Marks** shows the template in use and each subject's weight:
+
+- **TVET card**: every module has its own weight, taken from the subject's details in Amashuri. Changing it here saves it to the subject in Amashuri. The "No weight set" value is used only for a module that has none.
+- **Normal card**: every subject counts once (weight 1) unless your school gives it another weight here.
+
 ### History
 
 **Change history** lists who changed which setting or hold, when, and the reason given.
