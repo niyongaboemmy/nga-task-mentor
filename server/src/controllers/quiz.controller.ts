@@ -1,3 +1,4 @@
+import { noCardIds } from "../services/reportCardStudentsOff";
 import { Request, Response } from "express";
 import { autoMapNew, withinSeconds } from "../services/formativeAutoMap";
 import { isPersonalAiUnavailableError, personalAiErrorBody, personalAiFrom } from "../services/myAiGateway";
@@ -344,10 +345,13 @@ export const getGroupedQuizzes = async (req: Request, res: Response) => {
       if (quizIds.length > 0) {
         const subRows = (await QuizSubmission.findAll({
           where: { quiz_id: { [Op.in]: quizIds }, status: "completed" },
-          attributes: ["quiz_id", "grade_status"],
+          attributes: ["quiz_id", "grade_status", "student_id"],
           raw: true,
         })) as any[];
+        // The counts leave out students who get no report card this term.
+        const noCardLocal = (await noCardIds(req)).local;
         for (const r of subRows) {
+          if (noCardLocal.has(Number(r.student_id))) continue;
           const c = subCounts.get(r.quiz_id) ?? { total: 0, graded: 0 };
           c.total += 1;
           if (["graded", "auto_graded"].includes(r.grade_status)) c.graded += 1;

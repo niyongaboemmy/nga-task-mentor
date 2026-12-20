@@ -1,4 +1,6 @@
-import { AppSetting } from "../models";
+import type { Request } from "express";
+import { AppSetting, User } from "../models";
+import { resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import { tk } from "../tenancy/keys";
 import { periodKey } from "./reportCardSubjectTerms";
 
@@ -134,4 +136,24 @@ export async function flagNoCard<T extends { student_id: number; term: string; a
   const offFor = await studentsOffByPeriod();
   for (const c of cards) (c as any).no_card = offFor(c.term, c.academic_year).has(Number(c.student_id));
   return cards;
+}
+
+/**
+ * The term's no-card students as both kinds of id marks are keyed on:
+ * recorded marks carry the MIS id, submissions the local account id. For
+ * "recorded 17 of 17" counts, which must not count a mark of a student who is
+ * not on the term's cards. The term is the one given, else the selected one.
+ */
+export async function noCardIds(req: Request, term?: string | null, academicYear?: string | null): Promise<{ mis: ReadonlySet<number>; local: ReadonlySet<number> }> {
+  let t = term ?? null;
+  let y = academicYear ?? null;
+  if (!t || !y) {
+    const p = await resolveSelectedAcademicPeriodNames(req).catch(() => null);
+    t = t ?? p?.term ?? null;
+    y = y ?? p?.academicYear ?? null;
+  }
+  const mis = await studentsOffFor(t, y);
+  if (!mis.size) return { mis, local: EMPTY };
+  const accounts = (await User.findAll({ where: { mis_user_id: [...mis] }, attributes: ["id"], raw: true }).catch(() => [])) as Array<{ id: number }>;
+  return { mis, local: new Set(accounts.map((u) => Number(u.id))) };
 }
