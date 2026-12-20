@@ -495,6 +495,7 @@ export default function ReportCardSettingsPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
       <PageHeader
+        back={{ to: "/report-cards", label: "Back to report cards" }}
         breadcrumb={[{ label: "Report cards", to: "/report-cards" }, { label: "Settings" }]}
         icon={<Settings2 className="h-6 w-6 text-blue-600 dark:text-blue-400" aria-hidden />}
         title="Report card settings"

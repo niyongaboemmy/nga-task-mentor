@@ -104,6 +104,8 @@ export interface CycleRow {
   counts: { draft: number; reviewed: number; approved: number; published: number; not_started: number };
   subjects_total: number;
   subjects_submitted: number;
+  /** Subjects whose marks are not submitted yet, the caller's own first (older servers omit it). */
+  waiting_subjects?: Array<{ subject_id: number; name: string; teachers: string[]; mine: boolean }>;
   i_teach: boolean;
   /** `id` is the report cycle row (absent on servers before the Studio). */
   cycle: (CycleSettings & { id?: number }) | null;
@@ -111,7 +113,7 @@ export interface CycleRow {
 
 export interface CyclesResponse {
   success: boolean;
-  data: { term: string; academic_year: string; classes: CycleRow[]; can: CallerCan };
+  data: { term: string; academic_year: string; classes: CycleRow[]; /** Subjects switched off on the card this term. */ subjects_off?: number; can: CallerCan };
 }
 
 export interface WorkbenchSubject {

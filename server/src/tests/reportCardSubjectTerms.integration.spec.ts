@@ -256,6 +256,17 @@ describe("subjects switched off for a term", () => {
     expect(res.body.code).toBe("SUBJECT_OFF");
   });
 
+  it("lists the class with the subjects still waiting, without the one that is off", async () => {
+    const res = await auth(request(app).get(`/api/report-cycles?${q}`));
+    expect(res.status).toBe(200);
+    expect(res.body.data.subjects_off).toBe(1);
+    const row = res.body.data.classes.find((c: any) => c.class_group_id === CG);
+    expect(row.subjects_total).toBe(1);
+    expect(row.waiting_subjects.map((w: any) => w.subject_id)).toEqual([SUBJ_A]);
+    expect(row.waiting_subjects[0].name).toBe(`ST Maths ${RUN}`);
+    expect(Array.isArray(row.waiting_subjects[0].teachers)).toBe(true);
+  });
+
   it("leaves it out of the school report", async () => {
     const res = await auth(request(app).get(`/api/reports/school?${q}&include_drafts=1&fresh=1`));
     expect(res.status).toBe(200);
