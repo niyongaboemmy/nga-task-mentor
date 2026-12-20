@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Save,
@@ -11,16 +12,25 @@ import {
   UserCheck,
   Search,
   X,
-  Zap,
   Sparkles,
   Lock,
   Download,
   ArrowDownToLine,
+  History,
+  Maximize2,
+  Minimize2,
+  MessageSquarePlus,
+  ChevronRight,
+  ChevronLeft,
+  SlidersHorizontal,
+  LayoutList,
+  Table2,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import { ReportCardApiService, type AttributeRating } from "../../services/reportCardApi";
 import { ReportCardWorkflowApi, apiMessage } from "../../services/reportCardWorkflowApi";
 import Select from "../ui/Select";
+import EntryHistoryDrawer from "./EntryHistoryDrawer";
 import { AiAnsweredBy, AiSourceControl } from "../ai/AiSourceControl";
 import HandoffControl from "../ai/HandoffControl";
 import { useAiPolicy } from "../../hooks/useAiAccess";
@@ -136,6 +146,8 @@ interface StudentFormState {
   behaviour: string;
   attributes: Partial<Record<string, AttributeRating>>;
   comment: string;
+  /** How the comment was made, kept in the entry history. */
+  commentSource?: "teacher" | "ai_draft";
   saved: boolean;
   saving: boolean;
   /** Edited since load/save (an initialData refresh leaves it alone). */
@@ -164,6 +176,8 @@ export interface GeneralAttributesFormProps {
   onImportAttendance?: () => Promise<void | string>;
   /** Hide the page-style heading (when embedded in another page). */
   hideHeading?: boolean;
+  /** "list": one light row per student, edited in a popup (default). "grid": every field of every student at once. */
+  defaultView?: "list" | "grid";
 }
 
 /** "Aline Uwase" -> "Aline": what replaces [NAME] in an AI draft. */
@@ -208,7 +222,7 @@ function AiDraftButton({ student, busy, onDraft, compact }: { student: StudentRo
       disabled={busy}
       aria-label={`Draft a comment for ${student.name} with AI`}
       title="Draft with AI (you can edit it before saving)"
-      className={`inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-200 ${compact ? "px-1.5 py-1 text-[10px]" : "px-2 py-1 text-[11px]"}`}
+      className={`inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-200 ${compact ? "px-1.5 py-1 text-[10px]" : "px-2 py-1 text-[11px]"}`}
     >
       {busy ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Sparkles className="h-3 w-3" aria-hidden />}
       {compact ? "AI" : "Draft with AI"}
@@ -238,6 +252,7 @@ function RadioPill({
   label,
   colorClass,
   disabled = false,
+  short,
 }: {
   name: string;
   value: string;
@@ -246,11 +261,14 @@ function RadioPill({
   label: string;
   colorClass: string;
   disabled?: boolean;
+  /** Compact text for the table (the full word stays the accessible name and the tooltip). */
+  short?: string;
 }) {
   return (
     <label
+      title={short ? label.replace("V.Good", "Very good") : undefined}
       className={`
-        flex items-center justify-center px-2.5 py-1 rounded-lg border text-xs font-medium select-none
+        flex items-center justify-center ${short ? "h-7 min-w-[2.25rem] px-2" : "px-2.5 py-1"} rounded-full border text-xs font-semibold select-none
         transition-colors duration-150
         focus-within:ring-2 focus-within:ring-blue-400/50 focus-within:ring-offset-1 focus-within:ring-offset-transparent
         ${disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}
@@ -270,7 +288,7 @@ function RadioPill({
         className="sr-only"
         aria-label={label}
       />
-      {label}
+      {short ?? label}
     </label>
   );
 }
@@ -369,6 +387,7 @@ interface RowHandlers {
   onAttributeChange: (studentId: number, attr: string, rating: AttributeRating) => void;
   onCommentChange: (studentId: number, comment: string) => void;
   onDraft?: (student: StudentRow) => void;
+  onHistory?: (student: StudentRow) => void;
 }
 
 // ─── Mobile student card (accordion) ──────────────────────────────────────────
@@ -574,6 +593,8 @@ function MobileStudentCard({
 
 // ─── Desktop table row ────────────────────────────────────────────────────────
 
+const SHORT_RATING: Record<AttributeRating, string> = { Excellent: "E", "Very good": "VG", Good: "G" };
+
 function StudentTableRow({
   student,
   state,
@@ -589,25 +610,99 @@ function StudentTableRow({
   handlers: RowHandlers;
   drafting?: boolean;
 }) {
+  const rated = attributes.filter((a) => state.attributes[a]).length;
+  const complete = rated === attributes.length;
   return (
     <tr
       data-testid={`student-row-${student.id}`}
       title={locked ? LOCK_HINT : undefined}
-      className={`border-b border-slate-100 dark:border-white/5 transition-colors ${locked ? "bg-slate-50/70 dark:bg-white/[0.02]" : state.saved ? "bg-emerald-50/50 dark:bg-emerald-500/5" : "hover:bg-slate-50 dark:hover:bg-white/[0.03]"}`}
+      className={`group border-b border-slate-100 dark:border-white/5 transition-colors ${locked ? "bg-slate-50/70 dark:bg-white/[0.02]" : "hover:bg-blue-50/40 dark:hover:bg-white/[0.03]"}`}
     >
-      <td className="px-4 py-3 whitespace-nowrap">
-        <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-full bg-blue-600 flex items-center justify-center text-[11px] font-bold text-white flex-shrink-0">
+      {/* Pinned while the ratings scroll sideways. */}
+      <td className="sticky left-0 z-[1] whitespace-nowrap border-r border-slate-100 bg-white px-4 py-2.5 dark:border-white/5 dark:bg-neutral-900">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold text-white">
             {student.name.charAt(0).toUpperCase()}
           </div>
-          <span className="text-sm font-medium text-text-primary-light dark:text-text-primary-dark">{student.name}</span>
-          {state.saved && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />}
-          {locked && <LockBadge />}
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-sm font-medium text-text-primary-light dark:text-text-primary-dark">{student.name}</span>
+              {state.saved && <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0 text-emerald-500" aria-label="Saved" />}
+              {locked && <LockBadge />}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-text-secondary-light dark:text-text-secondary-dark">
+              <span className={complete ? "text-emerald-700 dark:text-emerald-300" : ""}>
+                {rated}/{attributes.length} rated
+              </span>
+              {state.dirty && !state.saved && !locked && (
+                <span className="inline-flex items-center gap-1 text-orange-700 dark:text-orange-300">
+                  <span className="h-1.5 w-1.5 rounded-full bg-orange-500" aria-hidden /> Not saved
+                </span>
+              )}
+            </div>
+          </div>
+          {/* Always in view: says whether this student has a comment, and jumps to it. */}
+          {(!locked || state.comment.trim()) && <button
+            type="button"
+            onClick={() => {
+              const el = document.getElementById(`ga-comment-${student.id}`) as HTMLTextAreaElement | null;
+              el?.scrollIntoView?.({ block: "nearest", inline: "center" });
+              el?.focus();
+            }}
+            data-testid={`comment-marker-${student.id}`}
+            aria-label={state.comment.trim() ? `Edit the comment for ${student.name}` : `Add a comment for ${student.name}`}
+            title={state.comment.trim() ? "Comment written. Click to edit it." : "No comment yet. Click to write one."}
+            className={`ml-auto inline-flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50 ${
+              state.comment.trim()
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-400/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                : "border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-400/40 dark:bg-orange-500/10 dark:text-orange-300"
+            }`}
+          >
+            {state.comment.trim() ? <MessageSquare className="h-3 w-3" aria-hidden /> : <MessageSquarePlus className="h-3 w-3" aria-hidden />}
+            {state.comment.trim() ? "Comment" : "Add comment"}
+          </button>}
+          {handlers.onHistory && (
+            <button
+              type="button"
+              onClick={() => handlers.onHistory?.(student)}
+              aria-label={`History of entries for ${student.name}`}
+              title="Who entered what, and when"
+              className="flex h-7 w-7 [&:first-of-type]:ml-auto items-center justify-center rounded-full text-text-secondary-light transition-colors hover:bg-blue-50 hover:text-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50 dark:text-text-secondary-dark dark:hover:bg-white/10 dark:hover:text-blue-400"
+            >
+              <History className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          )}
         </div>
       </td>
 
+      <td className="min-w-[300px] px-3 py-2.5">
+        <div className="flex items-start gap-2">
+          <textarea
+            value={state.comment}
+            onChange={(e) => handlers.onCommentChange(student.id, e.target.value)}
+            readOnly={locked}
+            placeholder="Teacher's comment…"
+            rows={2}
+            className="w-full resize-y rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-text-primary-light placeholder-slate-400 transition-colors focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/40 read-only:opacity-60 dark:border-white/10 dark:bg-slate-800 dark:text-white/80 dark:placeholder-white/30"
+            aria-label={`Comment for ${student.name}`}
+            id={`ga-comment-${student.id}`}
+          />
+          {handlers.onDraft && !locked && <AiDraftButton student={student} busy={drafting} onDraft={handlers.onDraft} compact />}
+        </div>
+        {state.commentSource === "ai_draft" && state.comment.trim() && (
+          <p className="mt-1 flex items-center gap-1 text-[10px] text-orange-700 dark:text-orange-300">
+            <Sparkles className="h-3 w-3" aria-hidden /> Started from an AI draft. Read it before saving.
+          </p>
+        )}
+        {state.error && (
+          <p className="mt-1 flex items-center gap-1 text-[10px] text-red-600 dark:text-red-400">
+            <AlertCircle className="h-3 w-3" /> {state.error}
+          </p>
+        )}
+      </td>
+
       {ATTENDANCE_FIELDS.map((f) => (
-        <td key={f.key} className="px-1 py-3 text-center">
+        <td key={f.key} className="px-1 py-2.5 text-center">
           <CountInput
             student={student}
             field={f}
@@ -617,16 +712,16 @@ function StudentTableRow({
           />
         </td>
       ))}
-      <td className="px-2 py-3" data-testid={`attendance-total-${student.id}`}>
+      <td className="px-2 py-2.5" data-testid={`attendance-total-${student.id}`}>
         <AttendanceSummary counts={state.attendance} />
       </td>
-      <td className="px-2 py-3">
+      <td className="px-2 py-2.5">
         <BehaviourInput student={student} value={state.behaviour} disabled={locked} onChange={(v) => handlers.onBehaviourChange(student.id, v)} />
       </td>
 
       {attributes.map((attr) => (
-        <td key={attr} className="px-3 py-3">
-          <div className="flex flex-col gap-1">
+        <td key={attr} className="px-2 py-2.5">
+          <div role="radiogroup" aria-label={`${attr} for ${student.name}`} className="inline-flex items-center gap-0.5 rounded-full bg-slate-100 p-0.5 dark:bg-white/5">
             {RATINGS.map((rating) => (
               <RadioPill
                 key={rating}
@@ -635,6 +730,7 @@ function StudentTableRow({
                 checked={state.attributes[attr] === rating}
                 onChange={() => handlers.onAttributeChange(student.id, attr, rating)}
                 label={rating === "Very good" ? "V.Good" : rating}
+                short={SHORT_RATING[rating]}
                 colorClass={RATING_COLORS[rating]}
                 disabled={locked}
               />
@@ -643,28 +739,252 @@ function StudentTableRow({
         </td>
       ))}
 
-      <td className="px-4 py-3 min-w-[180px]">
-        <textarea
-          value={state.comment}
-          onChange={(e) => handlers.onCommentChange(student.id, e.target.value)}
-          readOnly={locked}
-          placeholder="Teacher's comment…"
-          rows={2}
-          className="w-full text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-white/10 rounded-lg px-2.5 py-2 text-text-primary-light dark:text-white/80 placeholder-slate-400 dark:placeholder-white/25 resize-none focus:outline-none focus:ring-2 focus:ring-blue-400/30 focus:border-blue-400/60 focus:bg-white dark:focus:bg-slate-700 transition-colors scrollbar-thin read-only:opacity-70"
-          aria-label={`Comment for ${student.name}`}
-        />
-        {handlers.onDraft && !locked && (
-          <div className="mt-1 flex justify-end">
-            <AiDraftButton student={student} busy={drafting} onDraft={handlers.onDraft} compact />
-          </div>
-        )}
-        {state.error && (
-          <p className="text-red-600 dark:text-red-400 text-[10px] mt-1 flex items-center gap-1">
-            <AlertCircle className="w-3 h-3" /> {state.error}
-          </p>
-        )}
-      </td>
     </tr>
+  );
+}
+
+// ─── Minimal list row + edit popup ────────────────────────────────────────────
+
+/** One light line per student: what is filled in, at a glance. Click to edit. */
+function StudentListRow({ student, state, attributes, locked, onOpen }: { student: StudentRow; state: StudentFormState; attributes: string[]; locked: boolean; onOpen: () => void }) {
+  const pct = attendancePct(state.attendance);
+  const hasComment = !!state.comment.trim();
+  const behaviour = parseBehaviour(state.behaviour);
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onOpen}
+        data-testid={`student-line-${student.id}`}
+        aria-label={`${locked ? "View" : "Edit"} ${student.name}`}
+        className="group flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors hover:bg-blue-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50 dark:hover:bg-white/[0.04]"
+      >
+        <span className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-blue-600 text-[11px] font-bold text-white">{student.name.charAt(0).toUpperCase()}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate text-sm font-medium text-text-primary-light dark:text-text-primary-dark">{student.name}</span>
+            {state.saved && <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0 text-emerald-500" aria-label="Saved" />}
+            {locked && <LockBadge />}
+            {state.dirty && !state.saved && !locked && <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-orange-500" title="Not saved yet" aria-label="Not saved yet" />}
+          </span>
+          {state.error && <span className="block truncate text-[11px] text-red-600 dark:text-red-400">{state.error}</span>}
+        </span>
+        {/* Ratings: one dot each, coloured once rated. */}
+        <span className="hidden items-center gap-1 sm:flex" title={`${attributes.filter((a) => state.attributes[a]).length} of ${attributes.length} rated`} aria-hidden>
+          {attributes.map((a) => (
+            <span key={a} className={`h-2 w-2 rounded-full ${state.attributes[a] ? RATING_DOT[state.attributes[a] as AttributeRating] : "bg-slate-200 dark:bg-white/10"}`} />
+          ))}
+        </span>
+        <span className="hidden w-12 text-right text-xs tabular-nums text-text-secondary-light dark:text-text-secondary-dark md:block" title="Attendance">
+          {pct == null ? "–" : `${pct}%`}
+        </span>
+        <span className="hidden w-12 text-right text-xs tabular-nums text-text-secondary-light dark:text-text-secondary-dark md:block" title={`Behaviour out of ${BEHAVIOUR_MAX}`}>
+          {behaviour == null ? "–" : `${behaviour}/${BEHAVIOUR_MAX}`}
+        </span>
+        <span
+          className={`inline-flex w-[7.25rem] flex-shrink-0 items-center justify-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+            hasComment ? "text-emerald-700 dark:text-emerald-300" : locked ? "text-text-secondary-light dark:text-text-secondary-dark" : "bg-orange-50 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300"
+          }`}
+        >
+          {hasComment ? <MessageSquare className="h-3 w-3" aria-hidden /> : <MessageSquarePlus className="h-3 w-3" aria-hidden />}
+          {hasComment ? "Comment" : locked ? "No comment" : "Add comment"}
+        </span>
+        <ChevronRight className="h-4 w-4 flex-shrink-0 text-text-secondary-light/60 transition-transform group-hover:translate-x-0.5 dark:text-text-secondary-dark/50" aria-hidden />
+      </button>
+    </li>
+  );
+}
+
+/** The short popup that edits one student: comment first, then ratings, attendance and behaviour. */
+function StudentEditPopup({
+  student,
+  state,
+  attributes,
+  locked,
+  handlers,
+  drafting,
+  position,
+  onClose,
+  onSave,
+  onStep,
+}: {
+  student: StudentRow;
+  state: StudentFormState;
+  attributes: string[];
+  locked: boolean;
+  handlers: RowHandlers;
+  drafting: boolean;
+  position: { index: number; total: number };
+  onClose: () => void;
+  onSave: () => Promise<boolean>;
+  onStep: (by: 1 | -1) => void;
+}) {
+  const commentRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    commentRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [student.id, onClose]);
+  const label = "mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-text-secondary-light dark:text-text-secondary-dark";
+  return createPortal(
+    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} aria-hidden="true" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Edit ${student.name}`}
+        data-testid="student-edit-popup"
+        className="relative flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white dark:border-white/10 dark:bg-neutral-900"
+      >
+        <div className="flex items-center gap-3 border-b border-slate-100 px-5 py-3.5 dark:border-white/5">
+          <span className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-blue-600 text-xs font-bold text-white">{student.name.charAt(0).toUpperCase()}</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="truncate text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">{student.name}</span>
+              {locked && <LockBadge />}
+            </div>
+            <span className="text-[11px] text-text-secondary-light dark:text-text-secondary-dark">
+              {position.index + 1} of {position.total}
+            </span>
+          </div>
+          {handlers.onHistory && (
+            <button
+              type="button"
+              onClick={() => handlers.onHistory?.(student)}
+              aria-label={`History of entries for ${student.name}`}
+              title="Who entered what, and when"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-text-secondary-light hover:bg-blue-50 hover:text-blue-600 dark:text-text-secondary-dark dark:hover:bg-white/10"
+            >
+              <History className="h-4 w-4" aria-hidden />
+            </button>
+          )}
+          <button type="button" onClick={onClose} aria-label="Close" className="flex h-8 w-8 items-center justify-center rounded-full text-text-secondary-light hover:bg-slate-100 dark:text-text-secondary-dark dark:hover:bg-white/10">
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+
+        <div className="space-y-5 overflow-y-auto px-5 py-4">
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className={label.replace("mb-1.5 block ", "")}>Comment</span>
+              {handlers.onDraft && !locked && <AiDraftButton student={student} busy={drafting} onDraft={handlers.onDraft} compact />}
+            </div>
+            <textarea
+              ref={commentRef}
+              value={state.comment}
+              onChange={(e) => handlers.onCommentChange(student.id, e.target.value)}
+              readOnly={locked}
+              rows={3}
+              placeholder="Write a short comment for this student…"
+              aria-label={`Comment for ${student.name}`}
+              className="w-full resize-y rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-text-primary-light placeholder-slate-400 focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/40 read-only:opacity-60 dark:border-white/10 dark:bg-slate-800 dark:text-white/90 dark:placeholder-white/30"
+            />
+            {state.commentSource === "ai_draft" && state.comment.trim() && (
+              <p className="mt-1 flex items-center gap-1 text-[11px] text-orange-700 dark:text-orange-300">
+                <Sparkles className="h-3 w-3" aria-hidden /> Started from an AI draft. Read it before saving.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <span className={label}>Ratings</span>
+            <div className="divide-y divide-slate-100 dark:divide-white/5">
+              {attributes.map((attr) => (
+                <div key={attr} className="flex items-center justify-between gap-3 py-1.5">
+                  <span className="min-w-0 truncate text-xs text-text-primary-light dark:text-text-primary-dark" title={attr}>{attr}</span>
+                  <div role="radiogroup" aria-label={`${attr} for ${student.name}`} className="inline-flex flex-shrink-0 items-center gap-0.5 rounded-full bg-slate-100 p-0.5 dark:bg-white/5">
+                    {RATINGS.map((rating) => (
+                      <RadioPill
+                        key={rating}
+                        name={`popup-${attr}-${student.id}`}
+                        value={rating}
+                        checked={state.attributes[attr] === rating}
+                        onChange={() => handlers.onAttributeChange(student.id, attr, rating)}
+                        label={rating === "Very good" ? "V.Good" : rating}
+                        colorClass={RATING_COLORS[rating]}
+                        disabled={locked}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_auto]">
+            <div>
+              <span className={label}>Attendance (days)</span>
+              <div className="grid grid-cols-5 gap-1.5">
+                {ATTENDANCE_FIELDS.map((f) => (
+                  <label key={f.key} className="text-center">
+                    <span className={`mb-0.5 block text-[10px] font-semibold ${f.cls}`}>{f.label}</span>
+                    <CountInput student={student} field={f} value={state.attendance[f.key]} disabled={locked} onChange={(v) => handlers.onCountChange(student.id, f.key, v)} wide />
+                  </label>
+                ))}
+              </div>
+              <div className="mt-1.5">
+                <AttendanceSummary counts={state.attendance} />
+              </div>
+            </div>
+            <div>
+              <span className={label}>Behaviour</span>
+              <BehaviourInput student={student} value={state.behaviour} disabled={locked} onChange={(v) => handlers.onBehaviourChange(student.id, v)} />
+            </div>
+          </div>
+
+          {state.error && (
+            <p className="flex items-center gap-1.5 rounded-2xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-300">
+              <AlertCircle className="h-3.5 w-3.5" aria-hidden /> {state.error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-5 py-3 dark:border-white/5">
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={() => onStep(-1)} disabled={position.index === 0} aria-label="Previous student" className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-text-secondary-light hover:bg-slate-50 disabled:opacity-30 dark:border-white/10 dark:text-text-secondary-dark dark:hover:bg-white/5">
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </button>
+            <button type="button" onClick={() => onStep(1)} disabled={position.index >= position.total - 1} aria-label="Next student" className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 text-text-secondary-light hover:bg-slate-50 disabled:opacity-30 dark:border-white/10 dark:text-text-secondary-dark dark:hover:bg-white/5">
+              <ChevronRight className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+          {!locked && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void onSave()}
+                disabled={state.saving}
+                data-testid="popup-save"
+                className="flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-sm font-semibold text-text-primary-light hover:bg-slate-50 disabled:opacity-50 dark:border-white/10 dark:text-white/80 dark:hover:bg-white/5"
+              >
+                {state.saving ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : state.saved ? <CheckCircle2 className="h-4 w-4 text-emerald-500" aria-hidden /> : <Save className="h-4 w-4" aria-hidden />}
+                {state.saving ? "Saving…" : state.saved ? "Saved" : "Save"}
+              </button>
+              {position.index < position.total - 1 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (await onSave()) onStep(1);
+                  }}
+                  disabled={state.saving}
+                  data-testid="popup-save-next"
+                  className="flex items-center gap-1.5 rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  Save &amp; next <ChevronRight className="h-4 w-4" aria-hidden />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -720,6 +1040,7 @@ export default function GeneralAttributesForm({
   lockedStudentIds,
   onImportAttendance,
   hideHeading = false,
+  defaultView = "list",
 }: GeneralAttributesFormProps) {
   const [formState, setFormState] = useState<Record<number, StudentFormState>>(() =>
     buildInitialState(students, initialData),
@@ -737,9 +1058,29 @@ export default function GeneralAttributesForm({
   const formStateRef = useRef(formState);
   formStateRef.current = formState;
   const [query, setQuery] = useState("");
+  const [show, setShow] = useState<"all" | "todo" | "nocomment" | "saved">("all");
+  const [historyFor, setHistoryFor] = useState<StudentRow | null>(null);
+  const [view, setView] = useState<"list" | "grid">(defaultView);
+  // The bulk tools (fill days, import, AI drafts) stay out of the way until asked for.
+  const [toolsOpen, setToolsOpen] = useState(defaultView === "grid");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  // Full screen: the whole window for the table, Esc to leave.
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !historyFor && editingId == null) setFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [fullscreen, historyFor, editingId]);
   const [fillDays, setFillDays] = useState("");
   const tableScrollRef = useRef<HTMLDivElement>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
   // ── The attribute list: the prop, else the school's scheme ──
@@ -797,7 +1138,6 @@ export default function GeneralAttributesForm({
   const updateScrollFades = useCallback(() => {
     const el = tableScrollRef.current;
     if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 4);
     setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
   }, []);
 
@@ -823,7 +1163,9 @@ export default function GeneralAttributesForm({
       patchRow(studentId, (r) => ({ attendance: { ...r.attendance, [key]: value }, saved: false, dirty: true })),
     onAttributeChange: (studentId, attr, rating) =>
       patchRow(studentId, (r) => ({ attributes: { ...r.attributes, [attr]: rating }, saved: false, dirty: true })),
-    onCommentChange: (studentId, comment) => patchRow(studentId, () => ({ comment, saved: false, dirty: true })),
+    // An edited AI draft still started as one; a cleared comment starts over.
+    onCommentChange: (studentId, comment) => patchRow(studentId, (r) => ({ comment, commentSource: comment.trim() ? r.commentSource : "teacher", saved: false, dirty: true })),
+    onHistory: (s) => setHistoryFor(s),
     onBehaviourChange: (studentId, behaviour) => patchRow(studentId, () => ({ behaviour, saved: false, dirty: true })),
     onDraft: (s) => void draftComment(s),
   };
@@ -845,7 +1187,7 @@ export default function GeneralAttributesForm({
 
   const putComment = (student: StudentRow, comment: string) => {
     const text = comment.split("[NAME]").join(firstName(student.name));
-    patchRow(student.id, () => ({ comment: text, saved: false, dirty: true }));
+    patchRow(student.id, () => ({ comment: text, commentSource: "ai_draft", saved: false, dirty: true }));
   };
 
   /** "Open in my AI ▾": which student's comment the hand-off is for. */
@@ -937,6 +1279,7 @@ export default function GeneralAttributesForm({
         attendance_sick: state.attendance.sick,
         behaviour_mark: behaviour,
         attributes: rated,
+        ...(state.commentSource === "ai_draft" && state.comment.trim() ? { comment_source: "ai_draft" as const } : {}),
       });
 
       patchRow(student.id, () => ({ saving: false, saved: true, dirty: false, reportCardId: result.data.report_card_id }));
@@ -1002,9 +1345,15 @@ export default function GeneralAttributesForm({
 
   const filteredStudents = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return students;
-    return students.filter((s) => s.name.toLowerCase().includes(q));
-  }, [students, query]);
+    return students.filter((s) => {
+      if (q && !s.name.toLowerCase().includes(q)) return false;
+      const row = formState[s.id];
+      if (show === "todo") return !isLocked(s.id) && !row?.saved;
+      if (show === "saved") return !!row?.saved;
+      if (show === "nocomment") return !row?.comment.trim();
+      return true;
+    });
+  }, [students, query, show, formState, isLocked]);
   const filteredEditable = filteredStudents.filter((s) => !isLocked(s.id));
 
   // Bulk actions — rating a class of 18+ students one radio at a time is the
@@ -1056,10 +1405,14 @@ export default function GeneralAttributesForm({
   };
 
   return (
-    <div className="p-4 md:p-6">
+    <div
+      data-testid="attributes-form"
+      data-fullscreen={fullscreen || undefined}
+      className={fullscreen ? "fixed inset-0 z-[55] overflow-auto bg-gray-100 p-4 dark:bg-black md:p-6" : "p-4 md:p-6"}
+    >
 
       {/* ── Sticky header + progress ── */}
-      <div className="sticky top-16 z-10 pb-4 bg-gray-100/95 dark:bg-black/90 backdrop-blur-sm">
+      <div className={`sticky ${fullscreen ? "top-0" : "top-16"} z-10 pb-4 bg-gray-100/95 dark:bg-black/90 backdrop-blur-sm`}>
         <div className="pt-1 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           {!hideHeading && (
             <div>
@@ -1077,6 +1430,98 @@ export default function GeneralAttributesForm({
           )}
 
           <div className="flex items-center gap-3 flex-wrap w-full sm:w-auto">
+            {students.length > 6 && (
+              <div className="relative flex-1 min-w-[140px] sm:flex-none">
+                <Search className="w-4 h-4 text-text-secondary-light dark:text-text-secondary-dark/50 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search student…"
+                  className="w-full sm:w-52 pl-9 pr-8 py-2 text-sm rounded-full border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 text-text-primary-light dark:text-white/80 placeholder-slate-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/40 focus:border-blue-400/60 transition-colors"
+                  aria-label="Search students"
+                />
+                {query && (
+                  <button
+                    onClick={() => setQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-secondary-light dark:text-text-secondary-dark/50 hover:text-text-primary-light dark:hover:text-white/80 transition-colors"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+            {savedCount > 0 && (
+              <span className="flex items-center gap-1.5 text-sm text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20 rounded-full px-3 py-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {savedCount}/{editableStudents.length} saved
+              </span>
+            )}
+            <div role="group" aria-label="View" className="inline-flex rounded-full border border-slate-200 bg-white p-0.5 dark:border-white/10 dark:bg-white/5">
+              {(
+                [
+                  ["list", "List", LayoutList],
+                  ["grid", "Grid", Table2],
+                ] as const
+              ).map(([key, text, Icon]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setView(key)}
+                  aria-pressed={view === key}
+                  data-testid={`view-${key}`}
+                  title={key === "list" ? "One line per student. Click a student to edit." : "Every field of every student at once"}
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${view === key ? "bg-blue-600 text-white" : "text-text-secondary-light hover:text-blue-700 dark:text-text-secondary-dark"}`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden />
+                  {text}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => setToolsOpen((v) => !v)}
+              aria-expanded={toolsOpen}
+              data-testid="tools-toggle"
+              title="Fill attendance for everyone, import attendance, draft comments with AI"
+              className={`flex items-center gap-2 rounded-full border px-4 py-2.5 text-sm font-semibold transition-colors ${toolsOpen ? "border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-400/40 dark:bg-blue-500/10 dark:text-blue-300" : "border-slate-200 bg-white text-text-primary-light hover:border-blue-300 dark:border-white/10 dark:bg-slate-800 dark:text-white/80"}`}
+            >
+              <SlidersHorizontal className="h-4 w-4" aria-hidden />
+              Tools
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullscreen((v) => !v)}
+              aria-pressed={fullscreen}
+              data-testid="fullscreen-toggle"
+              title={fullscreen ? "Leave full screen (Esc)" : "Use the whole screen for the table"}
+              className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-text-primary-light transition-colors hover:border-blue-300 hover:bg-blue-50 dark:border-white/10 dark:bg-slate-800 dark:text-white/80 dark:hover:border-blue-400/40"
+            >
+              {fullscreen ? <Minimize2 className="h-4 w-4" aria-hidden /> : <Maximize2 className="h-4 w-4" aria-hidden />}
+              <span className="hidden xl:inline">{fullscreen ? "Exit full screen" : "Full screen"}</span>
+              <span className="sr-only xl:hidden">{fullscreen ? "Exit full screen" : "Full screen"}</span>
+            </button>
+            <button
+              onClick={handleSaveAll}
+              disabled={isSavingAll || allSaved || editableStudents.length === 0}
+              data-testid="save-all-button"
+              className="flex items-center gap-2 px-5 py-2.5 rounded-full font-semibold text-sm bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-200 active:scale-95"
+            >
+              {isSavingAll ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : allSaved ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              {isSavingAll ? "Saving…" : allSaved ? "All Saved" : "Save All"}
+            </button>
+          </div>
+        </div>
+
+        {toolsOpen && (
+          <div data-testid="tools-panel" className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 py-2.5 dark:border-white/10 dark:bg-white/5">
             {students.length > 1 && (
               <div className="flex items-center gap-1.5">
                 <label className="sr-only" htmlFor="ga-fill-days">Days in term</label>
@@ -1089,14 +1534,14 @@ export default function GeneralAttributesForm({
                   value={fillDays}
                   onChange={(e) => setFillDays(e.target.value)}
                   placeholder="Days"
-                  className="w-20 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-text-primary-light focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/40 dark:border-white/10 dark:bg-slate-800 dark:text-white/80"
+                  className="w-20 rounded-full border border-slate-200 bg-white px-3 py-2 text-sm text-text-primary-light focus:border-blue-400/60 focus:outline-none focus:ring-2 focus:ring-blue-400/40 dark:border-white/10 dark:bg-slate-800 dark:text-white/80"
                 />
                 <button
                   type="button"
                   onClick={markAllPresent}
                   disabled={!toCount(fillDays) || filteredEditable.length === 0}
                   title="Set every visible, unlocked student present for this many days"
-                  className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-text-primary-light transition-colors hover:border-blue-300 disabled:opacity-40 dark:border-white/10 dark:bg-white/5 dark:text-text-primary-dark"
+                  className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-text-primary-light transition-colors hover:border-blue-300 disabled:opacity-40 dark:border-white/10 dark:bg-white/5 dark:text-text-primary-dark"
                 >
                   <UserCheck className="h-4 w-4" aria-hidden />
                   All present
@@ -1110,33 +1555,11 @@ export default function GeneralAttributesForm({
                 disabled={importing}
                 data-testid="import-attendance"
                 title="Pull day counts from the attendance registers (locked cards are left alone)"
-                className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-200"
+                className="flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-50 dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-200"
               >
                 {importing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
                 {importing ? "Importing…" : "Import attendance"}
               </button>
-            )}
-            {students.length > 6 && (
-              <div className="relative flex-1 min-w-[140px] sm:flex-none">
-                <Search className="w-4 h-4 text-text-secondary-light dark:text-text-secondary-dark/50 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search student…"
-                  className="w-full sm:w-52 pl-9 pr-8 py-2 text-sm rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 text-text-primary-light dark:text-white/80 placeholder-slate-400 dark:placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/40 focus:border-blue-400/60 transition-colors"
-                  aria-label="Search students"
-                />
-                {query && (
-                  <button
-                    onClick={() => setQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-secondary-light dark:text-text-secondary-dark/50 hover:text-text-primary-light dark:hover:text-white/80 transition-colors"
-                    aria-label="Clear search"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
             )}
             {students.length > 0 && (
               <div className="flex flex-col gap-1">
@@ -1170,35 +1593,14 @@ export default function GeneralAttributesForm({
                 disabled={!!bulk || emptyCount === 0}
                 data-testid="ai-draft-all"
                 title="Draft every empty comment with AI. Nothing is saved until you save."
-                className="flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-40 dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-200"
+                className="flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 transition-colors hover:bg-blue-100 disabled:opacity-40 dark:border-blue-400/30 dark:bg-blue-500/10 dark:text-blue-200"
               >
                 {bulk ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
                 {bulk ? `Drafting ${bulk.done}/${bulk.total}…` : `Draft empty comments (${emptyCount})`}
               </button>
             )}
-            {savedCount > 0 && (
-              <span className="flex items-center gap-1.5 text-sm text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/20 rounded-full px-3 py-1">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                {savedCount}/{editableStudents.length} saved
-              </span>
-            )}
-            <button
-              onClick={handleSaveAll}
-              disabled={isSavingAll || allSaved || editableStudents.length === 0}
-              data-testid="save-all-button"
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-200 active:scale-95"
-            >
-              {isSavingAll ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : allSaved ? (
-                <CheckCircle2 className="w-4 h-4" />
-              ) : (
-                <Save className="w-4 h-4" />
-              )}
-              {isSavingAll ? "Saving…" : allSaved ? "All Saved" : "Save All"}
-            </button>
           </div>
-        </div>
+        )}
 
         {editableStudents.length > 0 && (
           <div className="mt-5 space-y-1.5">
@@ -1220,11 +1622,42 @@ export default function GeneralAttributesForm({
           </div>
         )}
 
-        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-text-secondary-light dark:text-text-secondary-dark/60">
+        {students.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Show students">
+            {(
+              [
+                ["all", "All", students.length],
+                ["todo", "To save", editableStudents.filter((s) => !formState[s.id]?.saved).length],
+                ["nocomment", "No comment", students.filter((s) => !formState[s.id]?.comment.trim()).length],
+                ["saved", "Saved", savedCount],
+              ] as const
+            ).map(([key, label, n]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setShow(key)}
+                aria-pressed={show === key}
+                data-testid={`show-${key}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50 ${
+                  show === key
+                    ? "border-blue-600 bg-blue-600 text-white"
+                    : key === "nocomment" && n > 0
+                      ? "border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-400/40 dark:bg-orange-500/10 dark:text-orange-300"
+                      : "border-slate-200 bg-white text-text-secondary-light hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-text-secondary-dark"
+                }`}
+              >
+                {label}
+                <span className="tabular-nums opacity-80">{n}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className={`mt-3 flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-text-secondary-light dark:text-text-secondary-dark/60 ${view === "grid" || schemeState !== "idle" ? "flex" : "hidden"}`}>
           {RATINGS.map((r) => (
             <span key={r} className="flex items-center gap-1.5">
               <span className={`w-2 h-2 rounded-full ${RATING_DOT[r]}`} />
-              {r}
+              <b className="font-semibold">{SHORT_RATING[r]}</b> {r}
             </span>
           ))}
           <span className="flex items-center gap-1 text-text-secondary-light/70 dark:text-text-secondary-dark/40">
@@ -1254,9 +1687,29 @@ export default function GeneralAttributesForm({
       ) : filteredStudents.length === 0 ? (
         <div className="py-16 text-center text-text-secondary-light dark:text-text-secondary-dark/40">
           <Search className="w-8 h-8 mx-auto mb-3 opacity-30" />
-          <p>No students match “{query}”.</p>
+          <p>{query.trim() ? `No students match “${query}”.` : "No students in this view."}</p>
+          {show !== "all" && (
+            <button type="button" onClick={() => setShow("all")} className="mt-3 rounded-full border border-slate-200 px-4 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:border-white/10 dark:text-blue-300 dark:hover:bg-white/5">
+              Show all students
+            </button>
+          )}
         </div>
       ) : (
+        view === "list" ? (
+          <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-1.5 dark:border-white/10 dark:bg-white/5" data-testid="students-list">
+            <ul className="divide-y divide-slate-100 dark:divide-white/5">
+              {filteredStudents.map((student) => (
+                <StudentListRow key={student.id} student={student} state={rowOf(student.id)} attributes={attributes} locked={isLocked(student.id)} onOpen={() => setEditingId(student.id)} />
+              ))}
+            </ul>
+            <div className="flex items-center justify-between px-3 py-2 text-xs text-text-secondary-light dark:text-text-secondary-dark/50">
+              <span>
+                {filteredStudents.length !== students.length ? `${filteredStudents.length} of ${students.length} students shown` : `${students.length} student${students.length !== 1 ? "s" : ""} total`}
+              </span>
+              <span>Click a student to edit</span>
+            </div>
+          </div>
+        ) : (
         <>
           {/* ── Mobile / tablet: accordion cards (hidden on lg+) ── */}
           <div className="lg:hidden space-y-3 mt-4">
@@ -1276,9 +1729,6 @@ export default function GeneralAttributesForm({
 
           {/* ── Desktop: scrollable table (hidden below lg) ── */}
           <div className="hidden lg:block mt-4 bg-white dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-2xl overflow-hidden relative">
-            {canScrollLeft && (
-              <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-8 z-10 bg-gradient-to-r from-white dark:from-gray-900 to-transparent" />
-            )}
             {canScrollRight && (
               <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 z-10 bg-gradient-to-l from-white dark:from-gray-900 to-transparent" />
             )}
@@ -1286,7 +1736,8 @@ export default function GeneralAttributesForm({
               <table className="w-full border-collapse text-sm" data-testid="attributes-table">
                 <thead>
                   <tr className="border-b border-slate-100 dark:border-white/5 bg-slate-50 dark:bg-white/[0.03]">
-                    <th className="px-4 pt-3" />
+                    <th className="sticky left-0 z-[2] border-r border-slate-100 bg-slate-50 px-4 pt-3 dark:border-white/5 dark:bg-neutral-900" />
+                    <th className="px-3 pt-3" />
                     <th
                       colSpan={ATTENDANCE_FIELDS.length + 1}
                       className="px-2 pt-3 text-center text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/70 uppercase tracking-wider whitespace-nowrap border-x border-slate-100 dark:border-white/5"
@@ -1294,11 +1745,14 @@ export default function GeneralAttributesForm({
                     >
                       Attendance
                     </th>
-                    <th colSpan={attributes.length + 2} className="px-3 pt-3" />
+                    <th colSpan={attributes.length + 1} className="px-3 pt-3" />
                   </tr>
                   <tr className="border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03]">
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/70 uppercase tracking-wider whitespace-nowrap">
+                    <th className="sticky left-0 z-[2] border-r border-slate-100 bg-slate-50 px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-text-secondary-light whitespace-nowrap dark:border-white/5 dark:bg-neutral-900 dark:text-text-secondary-dark/70">
                       Student
+                    </th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/70 uppercase tracking-wider">
+                      Comment
                     </th>
                     {ATTENDANCE_FIELDS.map((f) => (
                       <th key={f.key} className="px-1 py-3 text-center text-xs font-semibold whitespace-nowrap">
@@ -1310,7 +1764,7 @@ export default function GeneralAttributesForm({
                             disabled={filteredEditable.length < 2}
                             aria-label={`Copy the first row's ${f.label} days to all visible students`}
                             title={`Copy the first row's ${f.label} days down`}
-                            className="rounded p-0.5 text-text-secondary-light/60 transition-colors hover:text-blue-600 disabled:opacity-30 dark:text-text-secondary-dark/40 dark:hover:text-blue-400"
+                            className="rounded-full p-0.5 text-text-secondary-light/60 transition-colors hover:text-blue-600 disabled:opacity-30 dark:text-text-secondary-dark/40 dark:hover:text-blue-400"
                           >
                             <ArrowDownToLine className="h-3 w-3" aria-hidden />
                           </button>
@@ -1331,33 +1785,27 @@ export default function GeneralAttributesForm({
                         key={attr}
                         className="px-3 py-3 text-left text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/70 uppercase tracking-wider whitespace-nowrap"
                       >
-                        <div className="flex items-center gap-1">
+                        <div className="flex flex-col gap-1">
                           <span>{attr}</span>
-                          <label className="relative">
-                            <span className="sr-only">Quick fill {attr} for all visible students</span>
-                            <Select
-                              value=""
-                              onChange={(e) => {
-                                if (e.target.value) applyRatingToColumn(attr, e.target.value as AttributeRating);
-                                e.target.value = "";
-                              }}
-                              className="w-4"
-                              aria-label={`Quick fill ${attr} for all visible students`}
-                              title={`Quick fill ${attr}`}
-                            >
-                              <option value="" disabled>Fill…</option>
-                              {RATINGS.map((r) => (
-                                <option key={r} value={r}>{r}</option>
-                              ))}
-                            </Select>
-                            <Zap className="w-3 h-3 text-text-secondary-light/60 dark:text-text-secondary-dark/40 hover:text-blue-500 dark:hover:text-blue-400 transition-colors" />
-                          </label>
+                          <div className="flex items-center gap-1 normal-case tracking-normal" role="group" aria-label={`Set ${attr} for all visible students`}>
+                            <span className="text-[10px] font-medium text-text-secondary-light/70 dark:text-text-secondary-dark/50">All</span>
+                            {RATINGS.map((r) => (
+                              <button
+                                key={r}
+                                type="button"
+                                onClick={() => applyRatingToColumn(attr, r)}
+                                disabled={filteredEditable.length === 0}
+                                aria-label={`Set ${attr} to ${r} for all visible students`}
+                                title={`Set ${attr} to ${r} for every student shown`}
+                                className="flex h-5 min-w-[1.6rem] items-center justify-center rounded-full border border-slate-200 px-1 text-[10px] font-semibold text-text-secondary-light transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-30 dark:border-white/10 dark:text-text-secondary-dark dark:hover:border-blue-400/40 dark:hover:bg-blue-500/10 dark:hover:text-blue-300"
+                              >
+                                {SHORT_RATING[r]}
+                              </button>
+                            ))}
+                          </div>
                         </div>
                       </th>
                     ))}
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-text-secondary-light dark:text-text-secondary-dark/70 uppercase tracking-wider">
-                      Comment
-                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1386,7 +1834,31 @@ export default function GeneralAttributesForm({
             </div>
           </div>
         </>
+        )
       )}
+      {(() => {
+        const at = editingId == null ? -1 : filteredStudents.findIndex((x) => x.id === editingId);
+        const student = editingId == null ? null : (filteredStudents[at] ?? students.find((x) => x.id === editingId) ?? null);
+        if (!student || historyFor) return null;
+        return (
+          <StudentEditPopup
+            student={student}
+            state={rowOf(student.id)}
+            attributes={attributes}
+            locked={isLocked(student.id)}
+            handlers={handlers}
+            drafting={!!drafting[student.id]}
+            position={{ index: Math.max(at, 0), total: Math.max(filteredStudents.length, 1) }}
+            onClose={() => setEditingId(null)}
+            onSave={async () => (await saveStudent(student, true)) !== null}
+            onStep={(by) => {
+              const next = filteredStudents[Math.max(at, 0) + by];
+              if (next) setEditingId(next.id);
+            }}
+          />
+        );
+      })()}
+      <EntryHistoryDrawer student={historyFor} term={term} academicYear={academicYear} onClose={() => setHistoryFor(null)} />
     </div>
   );
 }

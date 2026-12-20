@@ -257,11 +257,13 @@ function placeRow(row: Row, rowIndex: number, occupied: Set<string>): number[] {
   return at;
 }
 
-function naturalWidths(ctx: Ctx, rows: Row[], nCols: number, m: Metrics, commentCol: number, teacherCol: number): number[] {
+function naturalWidths(ctx: Ctx, rows: Row[], nCols: number, m: Metrics, commentCol: number, teacherCol: number, out?: { scoreCols?: Set<number> }): number[] {
   const w = new Array<number>(nCols).fill(0);
   const pad = m.padX * 2;
   const occupied = new Set<string>();
   const spans: Array<{ at: number; span: number; need: number }> = [];
+  /** FA, IA, CA, TO… of every term and the year: drawn at one width, as an even grid. */
+  const scoreCols = new Set<number>();
   rows.forEach((row, ri) => {
     const at = placeRow(row, ri, occupied);
     row.cells.forEach((c, i) => {
@@ -275,6 +277,7 @@ function naturalWidths(ctx: Ctx, rows: Row[], nCols: number, m: Metrics, comment
       if (c.sub) need = Math.max(need, textWidth(ctx, c.sub, subStyle(ctx, m.fs, ctx.theme.ink)) + pad);
       if (c.span === 1) w[at[i]] = Math.max(w[at[i]], need);
       else if (need > 0) spans.push({ at: at[i], span: c.span, need });
+      if (c.span === 1 && (c.kind === "n" || c.kind === "an")) scoreCols.add(at[i]);
     });
   });
   // Spanning cells (term groups, summary labels) widen their columns when needed.
@@ -285,7 +288,21 @@ function naturalWidths(ctx: Ctx, rows: Row[], nCols: number, m: Metrics, comment
       for (let k = sp.at; k < sp.at + sp.span; k++) w[k] += add;
     }
   }
+  if (out) out.scoreCols = scoreCols;
   return w;
+}
+
+/**
+ * Every score column as wide as the widest one, when the table has the room
+ * for it (the room left over is then shared evenly too). A table already at
+ * the edge of its page keeps its natural widths: names are never squeezed
+ * for the sake of an even grid.
+ */
+function evenScoreColumns(widths: number[], scoreCols: Set<number>, avail: number): number[] {
+  if (scoreCols.size < 2) return widths;
+  const widest = Math.max(...[...scoreCols].map((k) => widths[k]));
+  const even = widths.map((v, k) => (scoreCols.has(k) ? widest : v));
+  return even.reduce((a, v) => a + v, 0) <= avail + 0.5 ? even : widths;
 }
 
 interface Layout {
@@ -311,6 +328,9 @@ function layoutTable(ctx: Ctx): Layout {
     m.fs = Math.max(px(MIN_FS), m.fs - px(0.25));
     widths = naturalWidths(ctx, rows, nCols, m, commentCol, teacherCol);
   }
+  const found: { scoreCols?: Set<number> } = {};
+  naturalWidths(ctx, rows, nCols, m, commentCol, teacherCol, found);
+  widths = evenScoreColumns(widths, found.scoreCols ?? new Set(), avail);
   const total = widths.reduce((a, v) => a + v, 0);
   if (total < avail) {
     // width: 100%: the comment column takes the room, else every column shares it.

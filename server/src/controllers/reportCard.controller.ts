@@ -42,6 +42,7 @@ import {
 } from "../services/reportCardSnapshot.service";
 import { isEditable, isFrozen, legacyStatusToActions } from "../services/reportCardWorkflow";
 import { getReportCardScheme } from "../services/tenantSettings";
+import { changedEntries, entryHistory, recordEntryChanges } from "../services/reportCardEntryAudit";
 import { builderStructure, effectiveCategory, gradingOf } from "../services/reportCardBuilders";
 import {
   COMPONENT_KEYS,
@@ -458,6 +459,22 @@ export const saveAttributes = async (req: Request, res: Response) => {
       body.attendance_present != null || body.attendance_absent != null || body.attendance_late != null ||
       body.attendance_excused != null || body.attendance_sick != null;
 
+    // What the card holds now, for the entry history (who changed what, from what).
+    const ratingsOf = (rows: Array<{ attribute_name: string; rating: string }>) =>
+      Object.fromEntries([...rows].sort((x, y) => x.attribute_name.localeCompare(y.attribute_name)).map((x) => [x.attribute_name, x.rating]));
+    const entryFacts = async () => ({
+      class_teacher_comment: reportCard.class_teacher_comment ?? null,
+      head_teacher_comment: reportCard.head_teacher_comment ?? null,
+      attendance_present: reportCard.attendance_present,
+      attendance_absent: reportCard.attendance_absent,
+      attendance_late: reportCard.attendance_late,
+      attendance_excused: reportCard.attendance_excused,
+      attendance_sick: reportCard.attendance_sick,
+      behaviour_mark: reportCard.behaviour_mark == null ? null : Number(reportCard.behaviour_mark),
+      attributes: ratingsOf(await ReportCardAttribute.findAll({ where: { report_card_id: reportCard.id }, raw: true })),
+    });
+    const entryBefore = await entryFacts();
+
     await reportCard.update({
       class_teacher_comment: class_teacher_comment ?? null,
       attendance_present: body.attendance_present ?? reportCard.attendance_present,
@@ -473,6 +490,14 @@ export const saveAttributes = async (req: Request, res: Response) => {
     await ReportCardAttribute.destroy({ where: { report_card_id: reportCard.id } });
     const created = await ReportCardAttribute.bulkCreate(
       attributes.map((a) => ({ report_card_id: reportCard.id!, attribute_name: a.attribute_name, rating: a.rating })),
+    );
+    const entryChanges = changedEntries(entryBefore, await entryFacts());
+    await recordEntryChanges(
+      req,
+      reportCard.id!,
+      entryChanges,
+      body.attendance_source === "imported" && entryChanges.every((c) => c.key.startsWith("attendance_")) ? "import" : "teacher",
+      body.comment_source === "ai_draft" ? { class_teacher_comment: "ai_draft" } : {},
     );
 
     res.status(200).json({
@@ -736,6 +761,27 @@ export const getStudentReportCard = async (req: Request, res: Response) => {
     });
   } catch (error) {
     sendControllerError(res, error, "getStudentReportCard");
+  }
+};
+
+// ─── GET /api/report-cards/student/:studentId/entries ────────────────────────
+// Who typed what on this student's card for the term (comments, attendance,
+// behaviour, ratings), newest first. Staff who read every card only.
+
+export const getStudentEntryHistory = async (req: Request, res: Response) => {
+  try {
+    const studentId = parseInt(req.params.studentId, 10);
+    if (isNaN(studentId) || studentId <= 0) return res.status(400).json({ success: false, message: "Invalid studentId" });
+    const access = await reportCardReadAccess(req, studentId);
+    if (!access.allowed || !access.canViewAll) return denyResponse(req, res, "Not authorized to see this report card's history");
+    const term = String(req.query.term ?? "").trim();
+    const academic_year = String(req.query.academic_year ?? "").trim();
+    if (!term || !academic_year) return res.status(400).json({ success: false, message: "term and academic_year are required" });
+    const card = await findStudentCard(studentId, { term, academic_year });
+    const entries = card ? ((await entryHistory([card.id!])).get(card.id!) ?? []) : [];
+    res.status(200).json({ success: true, data: { report_card_id: card?.id ?? null, entries } });
+  } catch (error) {
+    sendControllerError(res, error, "getStudentEntryHistory");
   }
 };
 

@@ -67,6 +67,7 @@ import {
 import { sendControllerError } from "../utils/controllerErrors";
 import { notify } from "../services/reportCardTemplates/notifications";
 import { localIdsForMis } from "../services/reportCardTemplates/people";
+import { changedEntries, entryHistory, recordEntryChanges } from "../services/reportCardEntryAudit";
 import { countsInClass, decideCardAccess, isCardManager, missingMarksOf, recordControlEvents, releaseResolver, scopeValuesOf } from "../services/reportCardRelease";
 import { RELEASE_FIELDS } from "../services/tenantSettings";
 import type {
@@ -485,18 +486,21 @@ export const getCardHistory = async (req: Request, res: Response) => {
       legacy: perms(req).has("REPORT_CARDS_VIEW_ALL"),
     });
     if (!ok) return denyResponse(req, res, "Not authorized to view this report card's history");
-    const [transitions, versions] = await Promise.all([
+    const [transitions, versions, entries] = await Promise.all([
       ReportCardTransition.findAll({ where: { report_card_id: card.id }, order: [["created_at", "DESC"]], limit: 200 }),
       ReportCardSnapshot.findAll({
         where: { report_card_id: card.id },
         attributes: ["version", "approved_at", "approved_by", "pdf_sha256", "superseded_at", "superseded_reason", "backfilled"],
         order: [["version", "DESC"]],
       }),
+      entryHistory([card.id!]).then((m) => m.get(card.id!) ?? []),
     ]);
     res.status(200).json({
       success: true,
       data: {
         report_card_id: card.id,
+        // Who typed what: comments, attendance, behaviour and ratings, newest first.
+        entries,
         status: card.status,
         version: card.version,
         returned_reason: card.returned_reason,
@@ -1625,13 +1629,15 @@ export const importAttendance = async (req: Request, res: Response) => {
         locked++;
         continue;
       }
-      await card.update({
+      const days = {
         attendance_present: Math.max(0, Number(r.present) || 0),
         attendance_absent: Math.max(0, Number(r.absent) || 0),
         attendance_late: Math.max(0, Number(r.late) || 0),
         attendance_excused: Math.max(0, Number(r.excused) || 0),
-        attendance_source: "imported",
-      });
+      };
+      const was = { attendance_present: card.attendance_present, attendance_absent: card.attendance_absent, attendance_late: card.attendance_late, attendance_excused: card.attendance_excused };
+      await card.update({ ...days, attendance_source: "imported" });
+      await recordEntryChanges(req, card.id!, changedEntries(was, days), "import");
       updated++;
     }
     res.status(200).json({

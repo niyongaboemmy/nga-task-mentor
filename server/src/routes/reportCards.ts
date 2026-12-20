@@ -11,6 +11,7 @@ import {
   myTermCard,
   getAnnualReportCard,
   getReportCardPreview,
+  getStudentEntryHistory,
   getCourseOverview,
   getSubjectOverview,
   updateStatus,
@@ -280,6 +281,9 @@ router.get(
 // What the card would show today, before it exists or every mark is in.
 // Computed on demand, never stored; the controller also requires view-all
 // access over the student.
+// Who typed what on a student's card for the term (comments, attendance, ratings).
+router.get("/student/:studentId/entries", authorizePermission("REPORT_CARDS_VIEW_ALL"), getStudentEntryHistory);
+
 router.get(
   "/preview/:studentId",
   authorizePermission("REPORT_CARDS_VIEW_ALL"),

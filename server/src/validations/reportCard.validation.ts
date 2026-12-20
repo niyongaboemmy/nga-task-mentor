@@ -54,6 +54,8 @@ export const attributesSaveSchema = z.object({
   /** Behaviour out of 40 (RTB/CAMIS card); null clears it, omitted = unchanged. */
   behaviour_mark: z.number().min(0, "Behaviour can't be negative").max(40, "Behaviour is out of 40").nullable().optional(),
   attributes: z.array(attributeItemSchema).min(1, "At least one attribute is required").max(16),
+  /** How the comment was made, for the entry history: typed, or started from an AI draft. */
+  comment_source: z.enum(["teacher", "ai_draft"] as const).optional(),
 });
 
 export const generatePdfSchema = z.object({

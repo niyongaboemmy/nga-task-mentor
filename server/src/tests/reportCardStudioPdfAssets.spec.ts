@@ -23,6 +23,8 @@ import {
   countColour,
   decodeQr,
   findItem,
+  norm,
+  rowItems,
   imageObjects,
   legacyDoc,
   pdfLayout,
@@ -67,6 +69,21 @@ function cellColour(pdf: Buffer, page: PageLayout, label: string): [number, numb
 }
 
 // ─── theme ──────────────────────────────────────────────────────────────────
+
+describe("score columns", () => {
+  it("a termly card draws its score columns at one width: their headings sit at even steps", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
+    const centre = (i: { x: number; w: number }) => i.x + i.w / 2;
+    // The sub-line under each heading ("/W") is centred in its column: one per score column, on one line.
+    const first = page.items.filter((i) => !i.rot && norm(i.str) === "FA").sort((a, b) => a.y - b.y)[0];
+    expect(first).toBeDefined();
+    const heads = rowItems(page, first, 1.5).filter((i) => /^[A-Z]{2}$/.test(norm(i.str)));
+    expect(heads.length).toBeGreaterThanOrEqual(3);
+    const steps = heads.slice(1).map((h, k) => centre(h) - centre(heads[k]));
+    for (const st of steps) expect(Math.abs(st - steps[0])).toBeLessThan(0.75);
+  });
+});
 
 describe("theme colours", () => {
   it("default theme: the header band and group band are the accent's tints", async () => {
