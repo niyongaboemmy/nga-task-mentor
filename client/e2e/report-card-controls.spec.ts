@@ -48,6 +48,7 @@ const PERIOD = { term: TERM, academic_year: YEAR };
 const STAFF_PERMISSIONS = [
   "ASSIGNMENTS_MANAGE_ANY",
   "QUIZZES_MANAGE_ANY",
+  "QUIZZES_GRADE",
   "REPORT_CARDS_VIEW_ALL",
   "REPORT_CARDS_CREATE",
   "REPORT_CARDS_EDIT",
@@ -1128,6 +1129,41 @@ async function setup(
         });
       }
 
+      // Quiz results page: one quiz, its attempts and the class of its subject.
+      if (path === "/quizzes/901") return ok({ id: 901, title: "Quiz 1: Web UI introduction", description: "", total_points: 10, created_by: 1, can_manage: true, can_grade: true });
+      if (path === "/quizzes/901/submissions") {
+        const att = (n: number, name: string, pct: number, over: Record<string, unknown> = {}) => ({
+          id: 700 + n,
+          submission_id: 700 + n,
+          student_id: 300 + n,
+          student_name: name,
+          student_email: `${name.split(" ")[0].toLowerCase()}@school.example`,
+          completed_at: "2030-11-19T09:21:00Z",
+          time_taken: 120 + n * 37,
+          total_score: (pct / 10).toFixed(2),
+          max_score: "10.00",
+          percentage: pct,
+          status: "completed",
+          grade_status: "auto_graded",
+          attempt_number: 1,
+          ...over,
+        });
+        return ok([
+          att(1, "Avo Lindqvist", 100),
+          att(2, "Bexley Okoro", 90, { grade_status: "graded" }),
+          att(3, "Cirro Vantongeren-Abernathy", 85),
+          att(4, "Delphine Marwa", 72),
+          att(5, "Emeka Solberg", 64),
+          att(6, "Fenna Kiplagat", 40),
+          att(7, "Goran Achterberg", 0, { grade_status: "pending", total_score: "0.00" }),
+          att(8, "Halima Otieno-Brandt", 0, { status: "in_progress", grade_status: "pending", completed_at: null, time_taken: 0 }),
+        ]);
+      }
+      if (path === "/quizzes/901/students") {
+        const names = ["Avo Lindqvist", "Bexley Okoro", "Cirro Vantongeren-Abernathy", "Delphine Marwa", "Emeka Solberg", "Fenna Kiplagat", "Goran Achterberg", "Halima Otieno-Brandt", "Ikenna Vasquez", "Jorun Mbeki"];
+        return ok(names.map((name, i) => ({ id: 301 + i, name, email: `${name.split(" ")[0].toLowerCase()}@school.example` })));
+      }
+
       mock.fallback.add(`${method} ${path}`);
       return json(route, { success: true, data: [] });
     },
@@ -1916,6 +1952,41 @@ for (const size of SIZES) {
         await page.getByTestId("access-filter-all").click();
         await expect(sw).toHaveAttribute("aria-checked", "true");
         expect(mock.calls.some((c) => c.method === "PUT" && c.path === "/report-cards/students-off" && c.body?.on_card === true)).toBe(true);
+      });
+    }
+  });
+}
+
+for (const size of SIZES) {
+  test.describe(`quiz results, ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height }, hasTouch: size.name === "phone" });
+    for (const theme of THEMES) {
+      test(`quiz results: the class in one list, filtered by state and grade (${size.name}, ${theme})`, async ({ page }) => {
+        await setup(page, { size, theme });
+        await page.goto("/taskmentor/quizzes/901/submissions");
+        await expect(page.getByTestId("results-list")).toBeVisible({ timeout: 20_000 });
+        // 6 marked of a class of 10; two never started, one waits for a mark, one is in progress.
+        await expect(page.getByTestId("results-headline")).toContainText("6 of 10 students marked");
+        await expect(page.getByTestId("filter-no_mark")).toContainText("2");
+        await expect(page.getByTestId("filter-to_grade")).toContainText("1");
+        await expect(page.getByTestId("figure-best")).toContainText("100%");
+        await shot(page, "quiz-results", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectFlatAndBlue(page, '[data-testid="quiz-results"]');
+        await expectRoundButtons(page, '[data-testid="quiz-results"]');
+
+        // Students with no mark, each with a button to record one.
+        await page.getByTestId("results-show-missing").click();
+        await expect(page.locator('[data-testid^="row-"]')).toHaveCount(2);
+        await expect(page.getByTestId("record-309")).toBeVisible();
+        await shot(page, "quiz-results-no-mark", size, theme, false);
+
+        // A grade bar filters the list to that grade.
+        await page.getByTestId("band-A").click();
+        await expect(page.locator('[data-testid^="row-"]')).toHaveCount(2);
+        await page.getByTestId("band-clear").click();
+        await page.getByTestId("results-search").fill("fenna");
+        await expect(page.locator('[data-testid^="row-"]')).toHaveCount(1);
       });
     }
   });
