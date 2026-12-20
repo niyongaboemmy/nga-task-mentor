@@ -10,6 +10,7 @@ import * as tenantSettings from "../services/tenantSettings";
 import { clearMisBearerCache } from "../middleware/misBearerAuth";
 import { integrationLimiter, marksIntegrationLimiter } from "../middleware/rateLimiter.middleware";
 import { clearInstructorOverviewCache, clearMarksAttentionCache } from "../controllers/instructorOverview.controller";
+import { forgetSubjectTerms, setSubjectsForTerm } from "../services/reportCardSubjectTerms";
 import { clearMarksEntryCache } from "../integration/marksEntry";
 import { flushShadowWork } from "../access/policy";
 
@@ -230,6 +231,51 @@ describe("record marks from the MIS", () => {
     expect(s.rate).toBe(50);
     const other = await request(app).get("/api/integration/marks/completion").set(as("other"));
     expect(other.body.data.subjects).toEqual([]);
+  });
+
+  describe("a subject switched off for the term (Report card settings)", () => {
+    const flip = async (enabled: boolean) => {
+      await setSubjectsForTerm([MINE], TERM, YEAR, enabled, null);
+      forgetSubjectTerms();
+      clearInstructorOverviewCache();
+      clearMarksAttentionCache();
+    };
+    afterAll(async () => {
+      await flip(true);
+    });
+
+    it("leaves the marks summary, the completion dashboard and the reminders, and takes no new assessment", async () => {
+      await flip(false);
+      const summary = await request(app).get("/api/integration/marks/summary?fresh=1").set(as("teacher"));
+      expect(summary.status).toBe(200);
+      expect(summary.body.data.subjects).toEqual([]);
+      expect(summary.body.data.totals).toEqual(expect.objectContaining({ subjects: 0, assessments: 0, missing_marks: 0, unmapped: 0, gaps: 0 }));
+
+      const completion = await request(app).get("/api/integration/marks/completion?fresh=1").set(as("teacher"));
+      expect(completion.status).toBe(200);
+      expect(completion.body.data.subjects).toEqual([]);
+      expect(completion.body.data.totals.subjects).toBe(0);
+
+      const attention = await request(app).get("/api/dashboard/instructor/marks-attention?fresh=1").set(as("teacher"));
+      if (attention.status === 200) expect((attention.body.data?.items ?? []).filter((i: any) => i.subject_id === MINE)).toEqual([]);
+
+      const before = await ManualAssessment.count({ where: { course_id: MINE, academic_year: YEAR } });
+      const created = await request(app)
+        .post("/api/integration/marks/assessments")
+        .set(as("teacher"))
+        .send({ course_id: MINE, title: "Quiz while off", assessment_type: "class_work", max_score: 20 });
+      expect([created.status, created.body.code]).toEqual([409, "SUBJECT_OFF"]);
+      expect(await ManualAssessment.count({ where: { course_id: MINE, academic_year: YEAR } })).toBe(before);
+    });
+
+    it("comes back with its marks when it is switched on again", async () => {
+      await flip(true);
+      const summary = await request(app).get("/api/integration/marks/summary?fresh=1").set(as("teacher"));
+      expect(summary.body.data.subjects.map((x: any) => x.subject_id)).toEqual([MINE]);
+      expect(summary.body.data.subjects[0].assessments).toBeGreaterThan(0);
+      const completion = await request(app).get("/api/integration/marks/completion?fresh=1").set(as("teacher"));
+      expect(completion.body.data.subjects.map((x: any) => x.subject_id)).toEqual([MINE]);
+    });
   });
 
   describe("marks details (students x every assessment)", () => {

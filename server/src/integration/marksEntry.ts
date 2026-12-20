@@ -24,6 +24,7 @@ import { QuizSubmission } from "../models/QuizSubmission.model";
 import { User } from "../models/User.model";
 import { gradeUnsubmittedStudent } from "../controllers/assignment.controller";
 import { getScopedSubjects } from "../utils/scopedSubjects";
+import { subjectsOffFor } from "../services/reportCardSubjectTerms";
 
 /**
  * /api/integration/marks/* -- record marks from the MIS ("Record marks"
@@ -188,7 +189,9 @@ router.get("/summary", ready, async (req: Request, res: Response) => {
     const result = await computeOverview(req, { fresh });
     const overviewBy = new Map(result.overview.subjects.map((s) => [s.subject_id, s]));
     const attention = await marksAttentionFor(req, { result, fresh }).catch(() => null);
-    const ids = [...assigned.keys()];
+    // A subject switched off for the term (Report card settings) is in no marks list of that term.
+    const off = await subjectsOffFor(term, academic_year);
+    const ids = [...assigned.keys()].filter((id) => !off.has(id));
     const { assessments } = await loadTermAssessments(ids, result.term_id, term, academic_year);
     const coverage: MarksCoverage | undefined = attention?.coverage;
     const coverageBy = new Map((coverage?.subjects ?? []).map((s) => [s.subject_id, s]));
@@ -241,7 +244,7 @@ router.get("/summary", ready, async (req: Request, res: Response) => {
           completion: expected ? Math.round((recorded / expected) * 100) : null,
           average: averages.length ? Math.round((averages.reduce((n, s) => n + (s.average as number), 0) / averages.length) * 10) / 10 : null,
           unmapped: subjects.reduce((n, s) => n + s.unmapped, 0),
-          missing_marks: (attention?.items ?? []).filter((i) => assigned.has(i.subject_id)).reduce((n, i) => n + i.missing, 0),
+          missing_marks: (attention?.items ?? []).filter((i) => assigned.has(i.subject_id) && !off.has(i.subject_id)).reduce((n, i) => n + i.missing, 0),
           gaps: subjects.reduce((n, s) => n + s.gaps, 0),
         },
       },
