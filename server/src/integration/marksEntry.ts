@@ -1,4 +1,5 @@
 import { canCleanUpMarks } from "../routes/marksCleanup";
+import { countEmptyAssessments } from "../services/emptyAssessments";
 import { NextFunction, Request, Response, Router } from "express";
 import { Op } from "sequelize";
 import { ManualAssessment } from "../models/ManualAssessment.model";
@@ -299,8 +300,8 @@ router.get("/completion", ready, async (req: Request, res: Response) => {
       assessments,
       categoryOf,
     });
-    // Super admins: how many finished assessments have no mark at all (Task Mentor > Empty assessments).
-    const cleanup = canCleanUpMarks(req) ? { empty: assessments.filter((a) => a.closed && a.recorded === 0).length, url: "/marks-cleanup" } : null;
+        // The clean-up page's own count (drafts and removed ones still on the cards included); a failed count hides the shortcut's number, never the dashboard.
+    const cleanup = canCleanUpMarks(req) ? { empty: await countEmptyAssessments(req, fresh).catch(() => 0), url: "/marks-cleanup" } : null;
     res.status(200).json({ success: true, data: { ...data, cleanup } });
   } catch (error) {
     console.error("marks completion error:", error);

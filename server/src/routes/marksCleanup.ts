@@ -3,7 +3,7 @@ import { z } from "zod";
 import { protect } from "../middleware/auth";
 import { validateBody } from "../middleware/validation.middleware";
 import { sendControllerError } from "../utils/controllerErrors";
-import { listEmptyAssessments, removeEmptyAssessments, restoreAssessments } from "../services/emptyAssessments";
+import { clearEmptyAssessmentsCount, listEmptyAssessments, removeEmptyAssessments, restoreAssessments } from "../services/emptyAssessments";
 import { clearInstructorOverviewCache, clearMarksAttentionCache } from "../controllers/instructorOverview.controller";
 import { clearReportAnalyticsCache } from "../controllers/reportAnalytics.controller";
 import { clearAdminReportsCache } from "../controllers/adminReports.controller";
@@ -34,6 +34,7 @@ const pickSchema = z.object({
 });
 
 const clearCaches = () => {
+  clearEmptyAssessmentsCount();
   clearInstructorOverviewCache();
   clearMarksAttentionCache();
   clearReportAnalyticsCache();

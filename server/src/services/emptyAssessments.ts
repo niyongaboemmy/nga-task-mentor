@@ -16,6 +16,7 @@ import { computeOverview } from "../controllers/instructorOverview.controller";
 import { resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import { loadTermAssessments, type MarkKind } from "./marksAttention";
 import { cancelAssignment, cancelQuiz } from "./reminderSync";
+import { tk } from "../tenancy/keys";
 
 /**
  * Assessments nobody has a mark on (created by mistake, or never used), and
@@ -105,6 +106,30 @@ async function readLog(): Promise<RemovedAssessment[]> {
 
 async function writeLog(list: RemovedAssessment[], by: number | null): Promise<void> {
   await AppSetting.upsert({ key: CLEANUP_LOG_KEY, value: JSON.stringify(list.slice(0, MAX_LOG)), updated_by: by, updated_at: new Date() } as any);
+}
+
+const COUNT_TTL_MS = 60_000;
+const countCache = new Map<string, { at: number; n: number }>();
+
+/** Forget the cached counts (after a removal or a restore, and in tests). */
+export function clearEmptyAssessmentsCount() {
+  countCache.clear();
+}
+
+/**
+ * How many empty assessments the selected term has: the same list the
+ * clean-up page shows, so a shortcut that carries the number never disagrees
+ * with it. Kept for a minute per school and term (the MIS completion page
+ * polls); `fresh` recounts.
+ */
+export async function countEmptyAssessments(req: Request, fresh = false): Promise<number> {
+  const period = await resolveSelectedAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }) as { term: string | null; academicYear: string | null });
+  const key = tk(`empty-assessments:${period.academicYear ?? ""}|${period.term ?? ""}`);
+  const hit = countCache.get(key);
+  if (!fresh && hit && Date.now() - hit.at < COUNT_TTL_MS) return hit.n;
+  const n = (await listEmptyAssessments(req)).totals.empty;
+  countCache.set(key, { at: Date.now(), n });
+  return n;
 }
 
 /** The empty assessments of the selected term across every subject the caller sees, and what was removed in that term. */
