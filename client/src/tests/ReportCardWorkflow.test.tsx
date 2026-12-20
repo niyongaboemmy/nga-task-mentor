@@ -284,8 +284,14 @@ describe("report cards classes page", () => {
         academic_year: "2025-2026",
         can: { review: true, approve: true, publish: true, edit_settings: true },
         classes: [
-          { class_group_id: 5, name: "Grade 10 A", grade_name: "Grade 10", program_name: "SPES", students: 30, counts: { draft: 10, reviewed: 5, approved: 0, published: 15, not_started: 0 }, subjects_total: 12, subjects_submitted: 9, i_teach: true, cycle: null },
+          { class_group_id: 5, name: "Grade 10 A", grade_name: "Grade 10", program_name: "SPES", students: 30, counts: { draft: 10, reviewed: 5, approved: 0, published: 15, not_started: 0 }, subjects_total: 12, subjects_submitted: 9, i_teach: true, cycle: { id: 3, marks_due_at: "2020-01-05T08:00:00.000Z", review_due_at: null, publish_at: null, next_term_begins_on: null },
+            waiting_subjects: [
+              { subject_id: 1, name: "Applied Mathematics", teachers: ["Teacher One"], mine: true },
+              { subject_id: 2, name: "Entrepreneurship", teachers: [], mine: false },
+              { subject_id: 3, name: "Web Design", teachers: ["Teacher Two", "Teacher Three"], mine: false },
+            ] },
         ],
+        subjects_off: 2,
       },
     });
     render(
@@ -306,8 +312,29 @@ describe("report cards classes page", () => {
     expect(cta).toHaveTextContent("3 subjects to submit");
     expect(cta).toHaveAttribute("href", "/report-cards/5?term=Term%202&year=2025-2026&focus=subjects");
     expect(screen.getByTestId("next-step")).toHaveTextContent("Next: 1 class collecting marks");
+    // The school at a glance: the ring, the figures, the deadline that passed.
+    expect(screen.getByRole("img", { name: "50% of cards published" })).toBeInTheDocument();
+    expect(screen.getByTestId("tile-subjects")).toHaveTextContent("9/12");
+    expect(screen.getByTestId("tile-deadlines")).toHaveTextContent("1 overdue");
+    expect(screen.getByTestId("tile-subjects-off")).toHaveTextContent("2");
+    expect(screen.getByTestId("tile-subjects-off")).toHaveAttribute("href", "/report-cards/settings?tab=subjects");
+    expect(screen.getByTestId("filter-attention")).toHaveTextContent("1");
+    expect(card).toHaveTextContent("Marks due");
+    // Who is still to submit opens on demand, the caller's own subject marked.
+    expect(within(card).queryByText("Applied Mathematics")).toBeNull();
+    const details = within(card).getByTestId("details-5");
+    expect(details).toHaveTextContent("3 subjects waiting");
+    fireEvent.click(details);
+    expect(details).toHaveAttribute("aria-expanded", "true");
+    expect(within(card).getByText("Applied Mathematics")).toBeInTheDocument();
+    expect(within(card).getByText("Yours")).toBeInTheDocument();
+    expect(within(card).getByText("No teacher assigned")).toBeInTheDocument();
+    expect(within(card).getByText("Teacher Two, Teacher Three")).toBeInTheDocument();
+    // A stage in the pipeline filters the classes; the chip clears it.
     fireEvent.click(screen.getByRole("button", { name: /Ready to review/ }));
     expect(screen.queryByTestId("class-5")).toBeNull();
+    fireEvent.click(screen.getByTestId("clear-stage"));
+    expect(screen.getByTestId("class-5")).toBeInTheDocument();
   });
 });
 

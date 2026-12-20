@@ -656,32 +656,45 @@ const weightSubjects = () => ({
   })),
 });
 
-const cycles = () => ({
+/** The first class is still collecting marks (deadline passed), the last one is fully published. */
+const cycles = () => {
+  const list = overview().classes;
+  return {
   ...PERIOD,
-  classes: overview().classes.map((c) => ({
+  subjects_off: 2,
+  classes: list.map((c, i) => {
+    const collecting = i === 0;
+    const done = list.length > 1 && i === list.length - 1;
+    return {
     class_group_id: c.class_group_id,
     name: c.name,
     grade_name: c.grade_name,
     program_name: c.program_name,
     students: 8,
-    counts: {
-      draft: 1,
-      reviewed: 2,
-      approved: 4,
-      published: 1,
-      not_started: 0,
-    },
+    counts: done
+      ? { draft: 0, reviewed: 0, approved: 0, published: 8, not_started: 0 }
+      : collecting
+        ? { draft: 6, reviewed: 0, approved: 0, published: 0, not_started: 2 }
+        : { draft: 1, reviewed: 2, approved: 4, published: 1, not_started: 0 },
     subjects_total: 4,
-    subjects_submitted: 4,
-    i_teach: false,
+    subjects_submitted: collecting ? 1 : 4,
+    waiting_subjects: collecting
+      ? [
+          { subject_id: 21, name: "Applied Mathematics", teachers: ["Ines Karlsen"], mine: true },
+          { subject_id: 22, name: "Entrepreneurship and Small Business Management for Technicians", teachers: ["Bo Lindahl", "Mara Okello Vance"], mine: false },
+          { subject_id: 23, name: "Web Design", teachers: [], mine: false },
+        ]
+      : [],
+    i_teach: collecting,
     cycle: {
       id: c.class_group_id,
-      marks_due_at: null,
-      review_due_at: null,
+      marks_due_at: collecting ? "2020-03-02T08:00:00.000Z" : null,
+      review_due_at: collecting ? "2020-03-09T08:00:00.000Z" : null,
       publish_at: null,
-      next_term_begins_on: null,
+      next_term_begins_on: collecting ? "2020-04-20" : null,
     },
-  })),
+    };
+  }),
   can: {
     review: true,
     approve: true,
@@ -692,7 +705,8 @@ const cycles = () => ({
     leave_out: true,
     export_pdf: true,
   },
-});
+  };
+};
 
 // ─── Setup ───────────────────────────────────────────────────────────────────
 
@@ -1727,6 +1741,52 @@ for (const size of SIZES) {
         await page.keyboard.press("ArrowLeft");
         await expect(pager).toContainText("12 of 12");
         await shot(page, "redesign-preview", size, theme, false);
+      });
+    }
+  });
+}
+
+// ─── Report cards home ───────────────────────────────────────────────────────
+
+for (const size of SIZES) {
+  test.describe(`report cards home, ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height }, hasTouch: size.name === "phone" });
+    for (const theme of THEMES) {
+      test(`home: the school ring, the stage pipeline, class details on demand, and back from settings (${size.name}, ${theme})`, async ({ page }) => {
+        await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards");
+        const hero = page.getByTestId("school-pipeline");
+        await expect(hero.getByTestId("stage-pipeline")).toBeVisible({ timeout: 20_000 });
+        await expect(hero.getByTestId("tile-subjects-off")).toContainText("2");
+        await expect(hero.getByTestId("tile-deadlines")).toContainText("1 overdue");
+        await shot(page, "home", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+
+        // Who is still to submit opens inside the card, however long a subject's name is.
+        const card = page.getByTestId("class-1");
+        await card.getByTestId("details-1").click();
+        await expect(card.getByText("Applied Mathematics")).toBeVisible();
+        await expect(card.getByText("No teacher assigned")).toBeVisible();
+        await shot(page, "home-details", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectRoundButtons(page, '[data-testid="class-1"]');
+        await expectFlatAndBlue(page, '[data-testid="school-pipeline"]');
+
+        // A stage filters the classes; the chip brings them all back.
+        await hero.getByTestId("stage-4").click();
+        await expect(page.getByTestId("class-1")).toHaveCount(0);
+        await shot(page, "home-stage", size, theme, false);
+        await page.getByTestId("clear-stage").click();
+        await expect(page.getByTestId("class-1")).toBeVisible();
+
+        // Settings and back again.
+        await hero.getByTestId("tile-subjects-off").click();
+        await expect(page).toHaveURL(/report-cards\/settings\?tab=subjects/);
+        const back = page.getByTestId("page-back");
+        await expect(back).toBeVisible({ timeout: 20_000 });
+        await shot(page, "home-settings-back", size, theme, false);
+        await back.click();
+        await expect(page.getByTestId("school-pipeline")).toBeVisible();
       });
     }
   });

@@ -278,6 +278,7 @@ function LegacyTemplatesPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-4 md:p-6">
       <PageHeader
+        back={{ to: "/report-cards", label: "Back to report cards" }}
         breadcrumb={[{ label: "Report cards", to: "/report-cards" }, { label: "Builders and templates" }]}
         icon={<LayoutTemplate className="h-6 w-6 text-blue-600 dark:text-blue-400" aria-hidden />}
         title="Report card builders and templates"

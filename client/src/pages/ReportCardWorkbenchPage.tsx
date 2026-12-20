@@ -614,6 +614,7 @@ export default function ReportCardWorkbenchPage() {
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 p-4 pb-28 sm:p-6 sm:pb-28">
       <PageHeader
+        back={{ to: "/report-cards", label: "Back to report cards" }}
         breadcrumb={[{ label: "Report cards", to: `/report-cards` }, { label: data?.class_group.name ?? "Class" }]}
         title={data?.class_group.name ?? (loading ? "Loading…" : "Class")}
         icon={<ClipboardCheck className="h-6 w-6 text-blue-600" />}

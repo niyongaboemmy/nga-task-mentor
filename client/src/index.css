@@ -309,3 +309,23 @@ html[data-focus-mode] [data-hide-in-focus] {
     border-color: #3b82f6;
   }
 }
+
+/* Report cards home: cards rise in one after another. */
+@keyframes rc-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.rc-rise {
+  animation: rc-rise 0.35s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rc-rise {
+    animation: none;
+  }
+}

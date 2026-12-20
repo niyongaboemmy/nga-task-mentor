@@ -143,6 +143,7 @@ export default function MyReportCardCommentsPage() {
     <div className="mx-auto flex h-[calc(100vh-4rem)] max-w-[1400px] flex-col gap-4 p-4 sm:p-6">
       <DataEntryToaster />
       <PageHeader
+        back={{ to: "/report-cards", label: "Back to report cards" }}
         breadcrumb={[{ label: S.breadcrumb, to: "/report-cards" }, { label: S.title }]}
         title={S.title}
         icon={<MessageSquareText className="h-6 w-6 text-blue-600" />}

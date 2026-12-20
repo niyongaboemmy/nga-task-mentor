@@ -1121,6 +1121,11 @@ export const listCycles = async (req: Request, res: Response) => {
       ? await ReportCycleSubjectSignoff.findAll({ where: { cycle_id: { [Op.in]: cycles.map((c) => c.id) }, status: "submitted" } })
       : [];
     const myId = (req as any).user?.mis_user_id != null ? Number((req as any).user.mis_user_id) : null;
+    const submittedKeys = new Set(signoffs.map((s) => `${s.cycle_id}:${s.subject_id}`));
+    // Names for the subjects a class is still waiting for (a failed lookup leaves "Subject <id>").
+    const allSubjectIds = [...new Set([...directory.class_group_subjects.values()].flat())];
+    const subjectInfo = await resolveSubjectInfo(req, allSubjectIds).catch(() => ({}) as Awaited<ReturnType<typeof resolveSubjectInfo>>);
+    const subjectsOff = (await subjectsOffFor(term, year)).size;
 
     const rows = directory.class_groups
       .map((g) => {
@@ -1134,6 +1139,15 @@ export const listCycles = async (req: Request, res: Response) => {
         const cycle = cycleBy.get(g.id);
         const subjects = directory.class_group_subjects.get(g.id) ?? [];
         const submitted = cycle ? signoffs.filter((s) => s.cycle_id === cycle.id && subjects.includes(s.subject_id)).length : 0;
+        const waiting = subjects
+          .filter((sid) => !cycle || !submittedKeys.has(`${cycle.id}:${sid}`))
+          .map((sid) => ({
+            subject_id: sid,
+            name: subjectInfo[sid]?.name ?? `Subject ${sid}`,
+            teachers: (directory.class_subject_teachers.get(`${g.id}:${sid}`) ?? []).map((t) => t.name),
+            mine: myId != null && (directory.class_subject_teachers.get(`${g.id}:${sid}`) ?? []).some((t) => t.mis_user_id === myId),
+          }))
+          .sort((x, y) => Number(y.mine) - Number(x.mine) || x.name.localeCompare(y.name));
         const teachesHere =
           myId != null && subjects.some((sid) => (directory.class_subject_teachers.get(`${g.id}:${sid}`) ?? []).some((t) => t.mis_user_id === myId));
         return {
@@ -1145,6 +1159,7 @@ export const listCycles = async (req: Request, res: Response) => {
           counts,
           subjects_total: subjects.length,
           subjects_submitted: submitted,
+          waiting_subjects: waiting,
           i_teach: teachesHere,
           cycle: cycle
             ? { id: cycle.id, marks_due_at: cycle.marks_due_at, review_due_at: cycle.review_due_at, publish_at: cycle.publish_at, next_term_begins_on: cycle.next_term_begins_on }
@@ -1152,7 +1167,7 @@ export const listCycles = async (req: Request, res: Response) => {
         };
       })
       .filter((r) => r.students > 0);
-    res.status(200).json({ success: true, data: { term, academic_year: year, classes: rows, can: callerActions(req) } });
+    res.status(200).json({ success: true, data: { term, academic_year: year, classes: rows, subjects_off: subjectsOff, can: callerActions(req) } });
   } catch (error) {
     sendControllerError(res, error, "listCycles");
   }
