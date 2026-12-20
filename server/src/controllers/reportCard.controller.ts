@@ -82,7 +82,20 @@ import { loadSchoolDirectory } from "../services/schoolDirectory";
 import { loadTermAssessments, pickUnmapped, type UnmappedMark } from "../services/marksAttention";
 import { sendControllerError } from "../utils/controllerErrors";
 import { audienceFor, decideCardAccess, releaseResolver, type AccessDecision, type Audience } from "../services/reportCardRelease";
-import { setSchemeMapEntry, MAX_SUBJECT_WEIGHT } from "../services/tenantSettings";
+import { setSchemeMapEntry, MAX_SUBJECT_WEIGHT, type ReleaseSettings } from "../services/tenantSettings";
+import type { AccessAction, CardAccessFacts } from "../services/reportCardRelease";
+import {
+  decideParentTerm,
+  decideParentYear,
+  fetchParentAccess,
+  linkTo,
+  ParentAccessUnavailable,
+  type ParentAccess,
+  type ParentCode,
+  type ParentDecision,
+  type ParentLink,
+  type YearTerm,
+} from "../services/parentCardAccess";
 
 // ─── Access control v2: report-card scoping ──────────────────────────────────
 // Report-card chain (docs/REPORTS_AND_REPORT_CARD_REVIEW.md §6): marks =
@@ -1368,5 +1381,291 @@ export const putSubjectWeight = async (req: Request, res: Response) => {
   } catch (error: any) {
     if (error?.status) return res.status(error.status).json({ success: false, message: error.message });
     sendControllerError(res, error, "putSubjectWeight");
+  }
+};
+
+// ─── Parents (MIS family pages, relayed: /api/integration/family/report-cards) ──
+// A parent has no Task Mentor account. The MIS backend relays with the parent's
+// own MIS token (misBearerAuth -> req.misUserId); which children, and whether
+// term cards and/or the year card, is asked from MIS on every request
+// (services/parentCardAccess.ts), then each card follows its own term's release
+// rules as the parent audience. Cards are matched on the child's MIS id only.
+
+type ParentState = { state: "open" | "waiting" | "blocked"; code: ParentCode | null; message: string | null };
+const WAITING = new Set<ParentCode>(["NOT_PUBLISHED", "YEAR_NOT_READY"]);
+const stateOf = (d: ParentDecision): ParentState =>
+  d.allowed ? { state: "open", code: null, message: null } : { state: WAITING.has(d.code) ? "waiting" : "blocked", code: d.code, message: d.message };
+const facts = (c: ReportCard): CardAccessFacts => ({ status: c.status, view_hold: c.view_hold, download_hold: c.download_hold, print_hold: c.print_hold });
+
+interface ParentContext {
+  link: ParentLink | null;
+  year: ParentAccess["years"][number];
+  years: ParentAccess["years"];
+  studentId: number;
+  /** The child's cards of the year, by term name. */
+  cards: Map<string, ReportCard>;
+  settingsOf: (c: ReportCard) => ReleaseSettings;
+  now: Date;
+}
+
+const refuse = (res: Response, status: number, code: string, message: string) => res.status(status).json({ success: false, code, message });
+
+/** Who is asking, about which child and year; answers the refusal itself and returns null. */
+async function parentContext(req: Request, res: Response): Promise<ParentContext | null> {
+  // A child's marks, and whether a card exists at all: never kept by a browser or a proxy.
+  res.set("Cache-Control", "private, no-store");
+  const parentId = Number((req as any).misUserId);
+  if (!Number.isInteger(parentId) || parentId <= 0) {
+    refuse(res, 401, "MIS_TOKEN_INVALID", "MIS session token missing or invalid");
+    return null;
+  }
+  const studentId = Number(req.query.student_id);
+  if (!Number.isInteger(studentId) || studentId <= 0) {
+    refuse(res, 400, "VALIDATION", "Choose a learner.");
+    return null;
+  }
+  let access: ParentAccess;
+  try {
+    access = await fetchParentAccess(parentId);
+  } catch (e) {
+    if (e instanceof ParentAccessUnavailable) {
+      console.error("parent report cards: MIS access check failed:", e.message);
+      refuse(res, 503, "ACCESS_UNAVAILABLE", "We could not check your access right now. Please try again shortly.");
+      return null;
+    }
+    throw e;
+  }
+  const link = linkTo(access, studentId);
+  // No link at all answers the same whether or not the learner exists.
+  if (!link) {
+    refuse(res, 403, "NO_LINK", "You are not approved to see this learner's report cards.");
+    return null;
+  }
+  const wanted = String(req.query.academic_year ?? "").trim();
+  const year = wanted ? access.years.find((y) => y.name === wanted) : (access.years.find((y) => y.current) ?? access.years[0]);
+  if (!year) {
+    refuse(res, 404, "UNKNOWN_YEAR", "That school year was not found.");
+    return null;
+  }
+  const rows = await ReportCard.findAll({ where: { student_id: studentId, academic_year: year.name }, order: [["updatedAt", "DESC"]] });
+  const cards = new Map<string, ReportCard>();
+  for (const c of rows) if (!cards.has(c.term)) cards.set(c.term, c);
+  const release = await releaseResolver(rows);
+  return { link, year, years: access.years, studentId, cards, settingsOf: (c) => release(c).settings, now: new Date() };
+}
+
+const termDecision = (ctx: ParentContext, term: string, action: AccessAction) => {
+  const card = ctx.cards.get(term) ?? null;
+  return decideParentTerm(action, ctx.link, card ? facts(card) : null, card ? ctx.settingsOf(card) : null, ctx.now);
+};
+const yearTerms = (ctx: ParentContext): YearTerm[] =>
+  ctx.year.terms.map((term) => {
+    const card = ctx.cards.get(term) ?? null;
+    return { term, card: card ? facts(card) : null, settings: card ? ctx.settingsOf(card) : null };
+  });
+
+/** GET .../family/report-cards?student_id&academic_year: what the parent may open in that year. */
+export const parentCardsOverview = async (req: Request, res: Response) => {
+  try {
+    const ctx = await parentContext(req, res);
+    if (!ctx) return;
+    const terms = ctx.year.terms.map((term) => {
+      const view = termDecision(ctx, term, "view");
+      const download = view.allowed ? termDecision(ctx, term, "download") : view;
+      const card = ctx.cards.get(term);
+      return {
+        term,
+        ...stateOf(view),
+        can_download: download.allowed,
+        download_code: download.allowed ? null : download.code,
+        published_at: view.allowed ? (card?.published_at ?? null) : null,
+      };
+    });
+    const yt = yearTerms(ctx);
+    const yView = decideParentYear("view", ctx.link, yt, ctx.now);
+    const yDownload = yView.allowed ? decideParentYear("download", ctx.link, yt, ctx.now) : yView;
+    res.status(200).json({
+      success: true,
+      data: {
+        student_id: ctx.studentId,
+        academic_year: ctx.year.name,
+        years: ctx.years.map((y) => ({ name: y.name, current: y.current })),
+        scope: { term_cards: ctx.link!.term_cards, year_card: ctx.link!.year_card, valid_until: ctx.link!.valid_until },
+        terms,
+        year_card: { ...stateOf(yView), can_download: yDownload.allowed, download_code: yDownload.allowed ? null : yDownload.code },
+      },
+    });
+  } catch (error) {
+    sendControllerError(res, error, "parentCardsOverview");
+  }
+};
+
+/** The parts of a card a parent reads on screen (the PDF is the official copy). */
+function parentCardShape(card: ReportCard, doc: ReportCardDocument) {
+  const showPosition = doc.scheme.show_position !== false && doc.completeness?.counted !== false;
+  return {
+    term: card.term,
+    academic_year: card.academic_year,
+    published_at: card.published_at,
+    student: { name: doc.student.name, class_name: doc.student.class_name, grade_name: doc.student.grade_name, program_name: doc.student.program_name, registration_number: doc.student.registration_number },
+    school: { name: (doc.school as any)?.school_name ?? (doc.school as any)?.name ?? null },
+    pass_mark: doc.scheme.pass_mark,
+    summary: {
+      average: doc.summary.average,
+      grade: doc.summary.grade,
+      remark: doc.summary.remark,
+      subjects_counted: doc.summary.subjects_counted,
+      subjects_passed: doc.summary.subjects_passed,
+      position: showPosition ? doc.summary.position : null,
+      position_of: showPosition ? doc.summary.position_of : null,
+    },
+    groups: doc.groups.map((g) => ({
+      name: g.name,
+      subjects: g.subjects.map((s) => ({ subject_id: s.subject_id, name: s.name, teacher: doc.scheme.show_subject_teacher ? s.teacher : null, total: s.total, grade: s.grade, remark: s.remark, passed: s.passed })),
+    })),
+    attendance: { present: doc.attendance.present, absent: doc.attendance.absent, late: doc.attendance.late, total: doc.attendance.total },
+    attributes: doc.attributes,
+    comments: doc.comments,
+    next_term_begins_on: doc.next_term_begins_on,
+  };
+}
+
+const termOf = (req: Request, res: Response, ctx: ParentContext): string | null => {
+  const term = String(req.query.term ?? "").trim();
+  if (!term || !ctx.year.terms.includes(term)) {
+    refuse(res, 404, "UNKNOWN_TERM", "That term was not found in this school year.");
+    return null;
+  }
+  return term;
+};
+const refuseDecision = (res: Response, d: Exclude<ParentDecision, { allowed: true }>) => refuse(res, WAITING.has(d.code) ? 404 : 403, d.code, d.message);
+
+/** GET .../family/report-cards/term?student_id&academic_year&term */
+export const parentTermCard = async (req: Request, res: Response) => {
+  try {
+    const ctx = await parentContext(req, res);
+    if (!ctx) return;
+    const term = termOf(req, res, ctx);
+    if (!term) return;
+    const view = termDecision(ctx, term, "view");
+    if (!view.allowed) return refuseDecision(res, view);
+    const card = ctx.cards.get(term)!;
+    const download = termDecision(ctx, term, "download");
+    const doc = await documentFor(req, card, { staff: false });
+    res.status(200).json({ success: true, data: { card: parentCardShape(card, doc), can_download: download.allowed, download_code: download.allowed ? null : download.code, download_message: download.allowed ? null : download.message } });
+  } catch (error) {
+    sendControllerError(res, error, "parentTermCard");
+  }
+};
+
+/** GET .../family/report-cards/term/pdf?student_id&academic_year&term */
+export const parentTermPdf = async (req: Request, res: Response) => {
+  try {
+    const ctx = await parentContext(req, res);
+    if (!ctx) return;
+    const term = termOf(req, res, ctx);
+    if (!term) return;
+    const allowed = termDecision(ctx, term, "download");
+    if (!allowed.allowed) return refuseDecision(res, allowed);
+    const card = ctx.cards.get(term)!;
+    const doc = await documentFor(req, card, { staff: false });
+    const snap = await activeSnapshot(card.id!);
+    const pdf = await cardPdf(doc, snap, req);
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="ReportCard-${safeName(doc.student.name)}-${safeName(card.term)}-${safeName(card.academic_year)}.pdf"`,
+      "Content-Length": pdf.length,
+      "Cache-Control": "private, no-store",
+    });
+    res.status(200).send(pdf);
+  } catch (error) {
+    sendControllerError(res, error, "parentTermPdf");
+  }
+};
+
+/** The year's figures from every term card (decideParentYear already said all are open). */
+async function parentYearData(req: Request, ctx: ParentContext) {
+  const perTerm: Array<{ term: string; doc: ReportCardDocument }> = [];
+  for (const term of ctx.year.terms) perTerm.push({ term, doc: await documentFor(req, ctx.cards.get(term)!, { staff: false }) });
+  const names: Record<number, string> = {};
+  const ids = new Set<number>();
+  for (const t of perTerm) {
+    for (const g of t.doc.groups) for (const s of g.subjects) names[s.subject_id] = s.name;
+    for (const g of t.doc.grades) ids.add(g.subject_id);
+  }
+  const annual = [...ids].map((id) =>
+    combineAnnualSubjectGrades(
+      id,
+      perTerm.filter((t) => t.doc.grades.some((g) => g.subject_id === id)).map((t) => ({ term: t.term, total_score: t.doc.grades.find((g) => g.subject_id === id)!.total_score })),
+    ),
+  );
+  const unnamed = [...ids].filter((id) => !names[id]);
+  if (unnamed.length) Object.assign(names, await resolveSubjectNames(req, unnamed).catch(() => ({})));
+  return { perTerm, annual, names };
+}
+
+/** GET .../family/report-cards/year?student_id&academic_year */
+export const parentYearCard = async (req: Request, res: Response) => {
+  try {
+    const ctx = await parentContext(req, res);
+    if (!ctx) return;
+    const yt = yearTerms(ctx);
+    const view = decideParentYear("view", ctx.link, yt, ctx.now);
+    if (!view.allowed) return refuseDecision(res, view);
+    const download = decideParentYear("download", ctx.link, yt, ctx.now);
+    const d = await parentYearData(req, ctx);
+    const first = d.perTerm[d.perTerm.length - 1].doc;
+    const scores = d.annual.map((a) => a.annual_score);
+    res.status(200).json({
+      success: true,
+      data: {
+        academic_year: ctx.year.name,
+        student: { name: first.student.name, class_name: first.student.class_name, grade_name: first.student.grade_name, program_name: first.student.program_name },
+        pass_mark: first.scheme.pass_mark,
+        terms: d.perTerm.map((t) => ({ term: t.term, average: t.doc.summary.average })),
+        average: scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 100) / 100 : null,
+        subjects: d.annual.map((a) => ({ subject_id: a.subject_id, name: d.names[a.subject_id] ?? `Subject ${a.subject_id}`, annual_score: a.annual_score, terms: a.contributing_terms })),
+        can_download: download.allowed,
+        download_code: download.allowed ? null : download.code,
+        download_message: download.allowed ? null : download.message,
+      },
+    });
+  } catch (error) {
+    sendControllerError(res, error, "parentYearCard");
+  }
+};
+
+/** GET .../family/report-cards/year/pdf?student_id&academic_year */
+export const parentYearPdf = async (req: Request, res: Response) => {
+  try {
+    const ctx = await parentContext(req, res);
+    if (!ctx) return;
+    const allowed = decideParentYear("download", ctx.link, yearTerms(ctx), ctx.now);
+    if (!allowed.allowed) return refuseDecision(res, allowed);
+    const d = await parentYearData(req, ctx);
+    const name = d.perTerm[d.perTerm.length - 1].doc.student.name;
+    const pdf = await generateAnnualReportCardPdf({
+      student_name: name,
+      student_id: ctx.studentId,
+      academic_year: ctx.year.name,
+      annual_grades: d.annual,
+      subject_names: d.names,
+      per_term: d.perTerm.map((t) => ({
+        term: t.term,
+        attendance: { present: t.doc.attendance.present, absent: t.doc.attendance.absent, late: t.doc.attendance.late, excused: t.doc.attendance.excused, sick: t.doc.attendance.sick },
+        attributes: t.doc.attributes,
+      })),
+      missing_terms: [],
+      letterhead: await loadLetterhead(req, { header: false }),
+    });
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="AnnualReport-${safeName(name)}-${safeName(ctx.year.name)}.pdf"`,
+      "Content-Length": pdf.length,
+      "Cache-Control": "private, no-store",
+    });
+    res.status(200).send(pdf);
+  } catch (error) {
+    sendControllerError(res, error, "parentYearPdf");
   }
 };
