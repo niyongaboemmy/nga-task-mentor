@@ -34,9 +34,12 @@ export default function ClassPdfPreview({ isOpen, onClose, classGroupId, classNa
   const [error, setError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<string | null>(null);
   const [cards, setCards] = useState<number | null>(null);
+  // Drafts with marks missing, left out by a class that prints complete cards only: offered as a provisional copy.
+  const [drafts, setDrafts] = useState(false);
+  const [incomplete, setIncomplete] = useState(0);
   const idsKey = cardIds?.length ? cardIds.join(",") : "";
   const frame = useRef<HTMLIFrameElement>(null);
-  const fileName = `ReportCards-${safe(className)}-${safe(term)}-${safe(academicYear)}.pdf`;
+  const fileName = `ReportCards-${safe(className)}-${safe(term)}-${safe(academicYear)}${drafts ? "-DRAFT" : ""}.pdf`;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -44,7 +47,8 @@ export default function ClassPdfPreview({ isOpen, onClose, classGroupId, classNa
     setSkipped(null);
     try {
       const ids = idsKey ? idsKey.split(",").map(Number) : undefined;
-      const res = await ReportCardWorkflowApi.classPdfWithInfo({ class_group_id: classGroupId, term, academic_year: academicYear, ...(ids ? { card_ids: ids } : {}) });
+      const res = await ReportCardWorkflowApi.classPdfWithInfo({ class_group_id: classGroupId, term, academic_year: academicYear, ...(ids ? { card_ids: ids } : {}), ...(drafts ? { include_incomplete: true } : {}) });
+      setIncomplete(res.skipped.incomplete);
       setUrl((old) => {
         if (old) URL.revokeObjectURL(old);
         return URL.createObjectURL(new Blob([res.blob], { type: "application/pdf" }));
@@ -61,16 +65,22 @@ export default function ClassPdfPreview({ isOpen, onClose, classGroupId, classNa
         if (old) URL.revokeObjectURL(old);
         return null;
       });
+      setIncomplete(Number((e as { skipped?: { incomplete?: number } })?.skipped?.incomplete) || 0);
       setError(msg);
       toast.error(msg);
     } finally {
       setLoading(false);
     }
-  }, [classGroupId, term, academicYear, idsKey]);
+  }, [classGroupId, term, academicYear, idsKey, drafts]);
 
   useEffect(() => {
     if (isOpen) void load();
   }, [isOpen, load]);
+
+  // Each opening starts from the official copy.
+  useEffect(() => {
+    if (!isOpen) setDrafts(false);
+  }, [isOpen]);
 
   // Free the PDF when the preview closes.
   useEffect(() => {
@@ -135,10 +145,25 @@ export default function ClassPdfPreview({ isOpen, onClose, classGroupId, classNa
         </div>
       </div>
 
+      {drafts && !loading && !error ? (
+        <p role="status" data-testid="class-pdf-drafts" className="flex flex-wrap items-center gap-2 border-b border-blue-200 bg-blue-50 px-4 py-2 text-xs text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-100">
+          <FileText className="h-3.5 w-3.5 flex-none text-blue-600" />
+          <span className="min-w-0 flex-1">Draft copy: cards with marks missing are included and marked PROVISIONAL. It is not the official print.</span>
+          <button type="button" onClick={() => setDrafts(false)} className="rounded-full px-2 py-0.5 font-semibold hover:bg-blue-100 dark:hover:bg-blue-500/20">
+            Official copy only
+          </button>
+        </p>
+      ) : null}
+
       {skipped && !loading && !error ? (
-        <p role="status" data-testid="class-pdf-skipped" className="flex items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
+        <p role="status" data-testid="class-pdf-skipped" className="flex flex-wrap items-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
           <AlertTriangle className="h-3.5 w-3.5 flex-none text-amber-600" />
-          {skipped}.
+          <span className="min-w-0 flex-1">{skipped}.</span>
+          {incomplete > 0 && !drafts ? (
+            <button type="button" onClick={() => setDrafts(true)} data-testid="class-pdf-include-drafts" className="rounded-full bg-amber-600 px-3 py-1 font-semibold text-white hover:bg-amber-700">
+              Preview them as drafts
+            </button>
+          ) : null}
         </p>
       ) : null}
 
@@ -168,9 +193,20 @@ export default function ClassPdfPreview({ isOpen, onClose, classGroupId, classNa
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center" role="alert">
             <AlertTriangle className="h-8 w-8 text-amber-500" />
             <p className="max-w-md text-sm text-text-primary-light dark:text-text-primary-dark">{error}</p>
-            <Button size="sm" variant="secondary" onClick={() => void load()}>
-              <RefreshCw className="h-4 w-4" /> Try again
-            </Button>
+            {incomplete > 0 && !drafts ? (
+              <>
+                <Button size="sm" onClick={() => setDrafts(true)} data-testid="class-pdf-include-drafts">
+                  <FileText className="h-4 w-4" /> Preview the drafts
+                </Button>
+                <p className="max-w-md text-xs text-text-secondary-light dark:text-text-secondary-dark">
+                  Shows every card as it stands, marked PROVISIONAL. The official print still waits for the missing marks.
+                </p>
+              </>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={() => void load()}>
+                <RefreshCw className="h-4 w-4" /> Try again
+              </Button>
+            )}
           </div>
         )}
         {!loading && !error && url && (

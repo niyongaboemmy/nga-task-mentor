@@ -259,3 +259,20 @@ If you are setting up a new environment (e.g., cPanel shared hosting), run **all
 | General Attributes | `/courses/:courseId/report-card-attributes?term=&year=` | Instructor, Admin |
 | Student Dashboard | `/dashboard` | Student |
 | Admin Dashboard | `/dashboard` (admin role) | Admin |
+
+## The class page at a glance
+
+Open a class from **Report cards**. The page leads with one **next step** and five step cards: Marks, Comments, Review, Approve, Publish. Pick a step to see its detail.
+
+- **Marks** shows who still owes marks, **By subject**, **By teacher** or **By student**. Open a row to see the assessments behind the number, with one dot per student (hollow = still missing).
+- **Remind** sends the subject's teacher a notice in their bell. It names their subjects and how many marks are missing. A teacher gets one notice per class per day, however often it is sent. Only people who can review or approve can remind.
+- **Comments** shows how many cards have a comment, behaviour ratings and attendance.
+- **All students** opens the full table of marks, with the filters and the bulk actions (review, approve, publish, leave out).
+
+A subject teacher lands on **My subjects**: how much of their marks are in, where to start, each assessment with the students still missing, and the students who owe them most. **Whole class** shows the same page a reviewer sees, without the actions they may not take.
+
+### Previewing report cards
+
+- **Preview report cards** opens each student's card as it stands today. Use the arrows (or the left and right keys) to go from one student to the next.
+- **Preview PDF** builds the class PDF. When the class counts complete cards only, cards with marks missing are left out of the official copy. **Preview them as drafts** adds them, each marked PROVISIONAL. The draft copy is for checking; it is not the official print.
+- A card on a print hold stays out of both copies.

@@ -5,7 +5,7 @@ import ngaLogo from "../../assets/branding/nga-logo-horizontal.png";
 import { statusMeta } from "../../services/reportCardApi";
 import { useSchoolInfo } from "../../tenancy/useSchool";
 import { QRCodeSVG } from "qrcode.react";
-import { X, Download, Printer, Loader2, AlertCircle, RefreshCw, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
+import { X, ChevronLeft, ChevronRight, Download, Printer, Loader2, AlertCircle, RefreshCw, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "react-toastify";
 import Tooltip from "../ui/Tooltip";
@@ -68,6 +68,8 @@ export interface ReportCardPreviewProps {
    * page). Only used for the wording of a refusal; the server's answer wins.
    */
   audience?: ReportCardAudience;
+  /** Step through a list of students without closing (the class page): position and neighbours. */
+  pager?: { index: number; total: number; onPrev: () => void; onNext: () => void };
 }
 
 // ─── Small helpers ────────────────────────────────────────────────────────────
@@ -983,6 +985,7 @@ export default function ReportCardPreview({
   verificationBaseUrl = window.location.origin,
   mode = "official",
   audience: viewer,
+  pager,
 }: ReportCardPreviewProps) {
   const provisional = mode === "provisional";
   const inRouter = useInRouterContext();
@@ -1051,6 +1054,18 @@ export default function ReportCardPreview({
     fetchData();
   }, [fetchData]);
 
+  // Arrow keys step through the list (not while typing in a field).
+  useEffect(() => {
+    if (!pager || pager.total < 2) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable=true]")) return;
+      if (e.key === "ArrowLeft") pager.onPrev();
+      else if (e.key === "ArrowRight") pager.onNext();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pager]);
+
   // What the reader may do: the server's answer, or what a refused PDF call taught us.
   const access: ReportCardAccess | null = provisional ? null : learnt ?? data?.access ?? null;
   const audience: ReportCardAudience | undefined = access?.audience ?? viewer;
@@ -1117,6 +1132,22 @@ export default function ReportCardPreview({
           >
             {/* Left: title */}
             <div className="flex items-center gap-2 min-w-0">
+              {pager && pager.total > 1 && (
+                <span className="flex items-center gap-1" data-testid="preview-pager">
+                  <button type="button" onClick={pager.onPrev} aria-label="Previous student" className="p-1.5 rounded-full bg-slate-700 hover:bg-slate-600 text-white transition-colors">
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-[11px] font-semibold text-slate-300 tabular-nums min-w-[52px] text-center">
+                    {pager.index + 1} of {pager.total}
+                  </span>
+                  <button type="button" onClick={pager.onNext} aria-label="Next student" className="p-1.5 rounded-full bg-slate-700 hover:bg-slate-600 text-white transition-colors">
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                  <span className="ml-1 max-w-[150px] truncate text-xs font-semibold text-white sm:max-w-[240px]" data-testid="preview-pager-name">
+                    {studentName}
+                  </span>
+                </span>
+              )}
               <span className="text-white font-semibold text-sm hidden xs:inline">{provisional ? "Provisional Report Card" : "Report Card"}</span>
               {provisional && (
                 <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 text-[11px] font-semibold">Not final</span>
@@ -1133,7 +1164,7 @@ export default function ReportCardPreview({
               )}
               {data && (
                 <span className="text-xs text-slate-400 truncate max-w-[160px] sm:max-w-none">
-                  <span className="hidden sm:inline">{studentName} · </span>
+                  {pager ? null : <span className="hidden sm:inline">{studentName} · </span>}
                   {data.report_card.term} · {data.report_card.academic_year}
                 </span>
               )}

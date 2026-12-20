@@ -104,12 +104,13 @@ export async function hasNotification(userId: number, n: Pick<NotifyInput, "kind
 }
 
 /** Unread, deliverable notifications of the last 14 days, newest first. */
-export async function listNotifications(userId: number, opts: { includeRead?: boolean; limit?: number } = {}) {
+export async function listNotifications(userId: number, opts: { includeRead?: boolean; limit?: number; kinds?: string[] } = {}) {
   const since = new Date(Date.now() - KEEP_DAYS * 86_400_000);
   return ReportCardNotification.findAll({
     where: {
       user_id: userId,
       created_at: { [Op.gte]: since },
+      ...(opts.kinds ? { kind: { [Op.in]: opts.kinds } } : {}),
       ...(opts.includeRead ? {} : { read_at: { [Op.is]: null } as any }),
       [Op.or]: [{ deliver_after: { [Op.is]: null } as any }, { deliver_after: { [Op.lte]: new Date() } }],
     },
@@ -129,10 +130,10 @@ export async function markRead(userId: number, ids: number[] | "all"): Promise<n
  * Studio notifications as bell alerts. Wire into staffReportCardAlerts
  * (services/reportCardAlerts.ts) so the existing NotificationBell shows them.
  */
-export async function studioBellAlerts(userId: number | null | undefined): Promise<DashboardAlert[]> {
+export async function studioBellAlerts(userId: number | null | undefined, kinds?: string[]): Promise<DashboardAlert[]> {
   if (!userId) return [];
   try {
-    const rows = await listNotifications(userId, { limit: MAX_BELL });
+    const rows = await listNotifications(userId, { limit: MAX_BELL, kinds });
     return rows.map((r) => ({
       id: `rcs-${r.id}-${new Date(r.updated_at).getTime()}`,
       severity: r.severity === "critical" ? "critical" : r.severity === "warning" ? "warning" : "info",
