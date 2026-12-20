@@ -289,15 +289,15 @@ describe("report card controls", () => {
       expect((await staffCard(misId)).body.data.document.summary.position_of).toBe(2);
     });
 
-    it("the class PDF leaves the incomplete card out and says so", async () => {
+    it("the class PDF prints the card with marks missing like any other", async () => {
       const res = await auth(request(app).get(`/api/report-cycles/class-pdf?class_group_id=${CG}&${q}`)).buffer(true).parse((r, cb) => {
         const chunks: Buffer[] = [];
         r.on("data", (c: Buffer) => chunks.push(c));
         r.on("end", () => cb(null, Buffer.concat(chunks)));
       });
       expect(res.status).toBe(200);
-      expect(res.headers["x-card-count"]).toBe("2");
-      expect(res.headers["x-cards-incomplete"]).toBe("1");
+      expect(res.headers["x-card-count"]).toBe("3");
+      expect(res.headers["x-cards-incomplete"]).toBe("0");
     });
 
     it("a draft copy of the class PDF brings the incomplete card too", async () => {
@@ -425,14 +425,13 @@ describe("report card controls", () => {
       expect(resultFor(round, cardOf[STUDENT_C])).toMatchObject({ ok: false, code: "LEFT_OUT", status: "draft", message: "Left out: Fees query with the bursar" });
     });
 
-    it("approval checks the marks again: one that went missing after review stops it", async () => {
+    it("a mark that went missing after review does not stop the approval", async () => {
       const extra = await ManualAssessment.create({ course_id: SUBJ, title: `RC late quiz ${RUN}`, assessment_type: "class_work", max_score: 10, ...period, created_by: null } as any);
       const row = await ReportCardAssessment.create({ report_card_id: cardOf[STUDENT_B], subject_id: SUBJ, assessment_type: "manual", assessment_id: extra.id, category: "CW" } as any);
       try {
         const res = await transition("approve", [cardOf[STUDENT_B]]);
-        expect(res.status).toBe(409);
-        expect(resultFor(res, cardOf[STUDENT_B])).toMatchObject({ ok: false, code: "NOT_READY", status: "reviewed" });
-        expect(resultFor(res, cardOf[STUDENT_B]).blockers[0].code).toBe("MISSING_MARKS");
+        expect(res.status).toBe(200);
+        expect(resultFor(res, cardOf[STUDENT_B])).toMatchObject({ ok: true, status: "approved" });
       } finally {
         await row.destroy();
         await extra.destroy();
@@ -440,9 +439,10 @@ describe("report card controls", () => {
     });
 
     it("approves the two reviewed cards and leaves the third where it is", async () => {
-      const res = await transition("approve", [cardOf[misId], cardOf[STUDENT_B]]);
+      // Bosco's card was approved just above, marks missing or not.
+      const res = await transition("approve", [cardOf[misId]]);
       expect(res.status).toBe(200);
-      expect(res.body.data).toMatchObject({ ok: 2, failed: 0 });
+      expect(res.body.data).toMatchObject({ ok: 1, failed: 0 });
       const d = await workbench();
       expect(d.counts).toMatchObject({ approved: 2, draft: 1 });
     });

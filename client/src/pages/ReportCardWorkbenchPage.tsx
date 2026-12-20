@@ -1014,7 +1014,7 @@ export default function ReportCardWorkbenchPage() {
                                   data-testid={`blocker-${bl.code}`}
                                   className="group flex w-full items-start gap-2 rounded-2xl px-2 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-panel-raised"
                                 >
-                                  <AlertTriangle className={`mt-0.5 h-4 w-4 flex-shrink-0 ${["SUBJECT_EMPTY", "NO_ATTENDANCE"].includes(bl.code) ? "text-gray-400" : "text-amber-600"}`} />
+                                  <AlertTriangle className={`mt-0.5 h-4 w-4 flex-shrink-0 ${["SUBJECT_EMPTY", "NO_ATTENDANCE", "MISSING_MARKS"].includes(bl.code) ? "text-gray-400" : "text-amber-600"}`} />
                                   <span className={`min-w-0 ${TEXT}`}>
                                     <span className="font-semibold">{pl(bl.students, "student")}</span> — {bl.example}
                                   </span>

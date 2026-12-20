@@ -181,7 +181,7 @@ export const RELEASE_COPY: Record<ReleaseField, { label: string; hint: string; t
   complete_marks_only: {
     label: "Count only students with all marks",
     hint: "A student with a mark still missing is left out of the class average and positions.",
-    tip: "On: only students whose every mapped mark is recorded (or marked absent or exempt) count in the class average, the positions and \"out of N\". A student with a mark missing keeps their own results, gets no position and is not printed in the class PDF. Off: every student with at least one mark counts.",
+    tip: "On: only students whose every mapped mark is recorded (or marked absent or exempt) count in the class average, the positions and \"out of N\". A student with a mark missing still gets their report card like everyone else (reviewed, published, printed), only without a position. Off: every student with at least one mark counts and gets a position.",
   },
   audience_student: {
     label: "Students can see their card",

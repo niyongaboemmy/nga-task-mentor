@@ -85,7 +85,9 @@ export function ResultLine({ result }: { result: Pick<TransitionResult, "code" |
 export function RoundChips({ student, completeOnly }: { student: WorkbenchStudent; completeOnly: boolean }) {
   const h = holdsOf(student);
   const notCounted = completeOnly && student.counted === false;
-  if (!h.approval && !notCounted) return null;
+  // Marks still missing: said on the row, never a reason to hold the card back.
+  const missing = student.missing_marks ?? 0;
+  if (!h.approval && !notCounted && !missing) return null;
   return (
     <span className="mt-1 flex flex-wrap items-center gap-1">
       {h.approval ? (
@@ -96,10 +98,19 @@ export function RoundChips({ student, completeOnly }: { student: WorkbenchStuden
           </span>
         </Tooltip>
       ) : null}
+      {missing ? (
+        <Tooltip label={`${missing} mark${missing === 1 ? "" : "s"} missing. The card can still be reviewed, published and printed.`}>
+          <span tabIndex={0} className="inline-flex rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" data-testid={`marks-missing-${student.card.id}`}>
+            <Chip tone="amber">
+              {missing} mark{missing === 1 ? "" : "s"} missing
+            </Chip>
+          </span>
+        </Tooltip>
+      ) : null}
       {notCounted ? (
         <Tooltip label={NOT_COUNTED_TIP}>
-          <span tabIndex={0} className="inline-flex rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" data-testid={`not-counted-${student.card.id}`} aria-label={`Not counted. ${NOT_COUNTED_TIP}`}>
-            <Chip tone="gray">Not counted</Chip>
+          <span tabIndex={0} className="inline-flex rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500" data-testid={`not-counted-${student.card.id}`} aria-label={`No position. ${NOT_COUNTED_TIP}`}>
+            <Chip tone="gray">No position</Chip>
           </span>
         </Tooltip>
       ) : null}
