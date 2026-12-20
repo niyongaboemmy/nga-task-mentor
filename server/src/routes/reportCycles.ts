@@ -9,6 +9,7 @@ import {
   previewSignoff,
   signoffSubject,
   importAttendance,
+  remindMarks,
 } from "../controllers/reportCardWorkflow.controller";
 import { getReleaseSettings, putReleaseSettings, getClassAccess, getControlEvents } from "../controllers/reportCardRelease.controller";
 import { releaseSettingsSchema } from "../validations/reportCardRelease.validation";
@@ -16,6 +17,7 @@ import {
   cycleSettingsSchema,
   signoffSchema,
   attendanceImportSchema,
+  remindMarksSchema,
 } from "../validations/reportCardWorkflow.validation";
 
 /**
@@ -65,5 +67,8 @@ router.post(
   validateBody(attendanceImportSchema),
   importAttendance,
 );
+
+// Nudge the teachers of the subjects that still hold the class back (bell notice).
+router.post("/remind-marks", authorizePermission("REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE"), validateBody(remindMarksSchema), remindMarks);
 
 export default router;

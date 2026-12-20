@@ -24,6 +24,8 @@ import { clearSubjectNameCache } from "../services/reportCardDocument";
 import { clearReportAnalyticsCache } from "../controllers/reportAnalytics.controller";
 import { NGA_ATTRIBUTES, REPORT_CARD_SCHEME_KEY, clearTenantSettingsCache } from "../services/tenantSettings";
 import { setStudioEnabled } from "../services/reportCardTemplates/flags";
+import { ReportCardNotification } from "../models/ReportCardTemplate.models";
+import { staffReportCardAlerts } from "../services/reportCardAlerts";
 
 /**
  * Report card controls end to end (REPORT_CARD_CONTROLS_PLAN.md), MIS mocked:
@@ -75,6 +77,9 @@ let schemeBefore: string | null = null;
 let studioBefore: string | null = null;
 const STUDIO_FLAG_KEY = "studio.enabled";
 const cardOf: Record<number, number> = {};
+// The subject's teacher in MIS: nobody Task Mentor knows, until a test points it at the admin.
+let teacherMis = 434343;
+let adminUser: User;
 
 const auth = (r: request.Test, token = adminToken) => r.set("Authorization", `Bearer ${token}`).set(MIS_HEADER);
 const q = `term=${encodeURIComponent(TERM)}&academic_year=${encodeURIComponent(YEAR)}`;
@@ -108,6 +113,7 @@ beforeAll(async () => {
   await ensureModelsRegistered();
   app = buildTestApp();
   const admin = await findSeededUserByRole("admin");
+  adminUser = admin;
   student = await findSeededUserByRole("student");
   if (!student.mis_user_id) throw new Error("The seeded student needs a mis_user_id for this spec");
   misId = Number(student.mis_user_id);
@@ -136,7 +142,7 @@ beforeAll(async () => {
       return ok([{ class_group_id: CG, name: `RC Class ${RUN}`, grade_id: GRADE, grade_name: `RC Grade ${RUN}`, program_name: "SPES" }]);
     }
     if (u.endsWith("/academics/teacher-assignments")) {
-      return ok([{ subject_id: SUBJ, class_group_id: CG, user_id: 434343, teacher_name: "Teacher Mutesi", academic_year_id: 78 }]);
+      return ok([{ subject_id: SUBJ, class_group_id: CG, user_id: teacherMis, teacher_name: "Teacher Mutesi", academic_year_id: 78 }]);
     }
     if (u.endsWith(`/academics/class-groups/${CG}/students`)) {
       return ok([
@@ -191,6 +197,7 @@ afterAll(async () => {
   await ReportCycle.destroy({ where: period });
   await ReportCardScopeSetting.destroy({ where: period });
   await ReportCardControlEvent.destroy({ where: period });
+  await ReportCardNotification.destroy({ where: { kind: "marks_reminder", user_id: adminUser.id } });
   await SubjectAssessmentMapping.destroy({ where: period });
   await ManualAssessmentScore.destroy({ where: { manual_assessment_id: [examId, testId] } });
   await ManualAssessment.destroy({ where: { id: [examId, testId] } });
@@ -291,6 +298,65 @@ describe("report card controls", () => {
       expect(res.status).toBe(200);
       expect(res.headers["x-card-count"]).toBe("2");
       expect(res.headers["x-cards-incomplete"]).toBe("1");
+    });
+
+    it("a draft copy of the class PDF brings the incomplete card too", async () => {
+      const res = await auth(request(app).get(`/api/report-cycles/class-pdf?class_group_id=${CG}&include_incomplete=1&${q}`)).buffer(true).parse((r, cb) => {
+        const chunks: Buffer[] = [];
+        r.on("data", (c: Buffer) => chunks.push(c));
+        r.on("end", () => cb(null, Buffer.concat(chunks)));
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers["x-card-count"]).toBe("3");
+      expect(res.headers["x-cards-incomplete"]).toBe("0");
+      expect((res.body as Buffer).subarray(0, 4).toString()).toBe("%PDF");
+    });
+  });
+
+  describe("reminding teachers about marks", () => {
+    const remind = (body: Record<string, unknown>, token = adminToken) => auth(request(app).post("/api/report-cycles/remind-marks").send(body), token);
+
+    it("is refused to a student, and validates the request", async () => {
+      expect((await remind({ class_group_id: CG, ...period }, studentToken)).status).toBe(403);
+      expect((await remind({ class_group_id: "x", ...period })).status).toBe(400);
+      expect((await remind({ class_group_id: CG, ...period, subject_ids: ["a"] })).status).toBe(400);
+    });
+
+    it("says so when the teacher has no Task Mentor account", async () => {
+      const res = await remind({ class_group_id: CG, ...period });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ teachers: 0, unreachable: 1, subjects: 1 });
+      expect(res.body.message).toMatch(/no Task Mentor account yet/);
+    });
+
+    it("sends the teacher one notice naming the subject and what is missing, once a day, and it reaches the bell", async () => {
+      // Make the seeded admin the subject's teacher: a MIS id of their own for the length of the test.
+      const linkBefore = adminUser.mis_user_id ?? null;
+      const link = linkBefore ?? 66100000 + Math.floor(Math.random() * 99999);
+      if (linkBefore == null) await User.update({ mis_user_id: link } as any, { where: { id: adminUser.id } });
+      teacherMis = Number(link);
+      clearSchoolDirectoryCache();
+      try {
+        const first = await remind({ class_group_id: CG, ...period });
+        expect(first.body.data).toMatchObject({ teachers: 1, unreachable: 0 });
+        expect(first.body.message).toBe("Reminder sent to 1 teacher.");
+        await remind({ class_group_id: CG, ...period, subject_ids: [SUBJ] });
+        const rows = await ReportCardNotification.findAll({ where: { kind: "marks_reminder", user_id: adminUser.id } });
+        expect(rows).toHaveLength(1);
+        expect(rows[0].title).toBe(`RC Class ${RUN}: your marks are needed for the report cards`);
+        expect(rows[0].message).toContain(`RC Maths ${RUN} (1 missing)`);
+        expect(rows[0].link).toBe(`/report-cards/${CG}?term=${encodeURIComponent(TERM)}&year=${encodeURIComponent(YEAR)}`);
+        // The Studio is off here: the reminder still shows in the bell.
+        const alerts = await staffReportCardAlerts({ user: { id: adminUser.id, permissions: new Set<string>() }, headers: {} } as any);
+        expect(alerts.some((a) => a.title === rows[0].title)).toBe(true);
+        // A subject that isn't the teacher's own is not theirs to be reminded of.
+        const none = await remind({ class_group_id: CG, ...period, subject_ids: [SUBJ + 5000] });
+        expect(none.body.data.teachers).toBe(0);
+      } finally {
+        teacherMis = 434343;
+        if (linkBefore == null) await User.update({ mis_user_id: null } as any, { where: { id: adminUser.id } });
+        clearSchoolDirectoryCache();
+      }
     });
   });
 

@@ -479,18 +479,19 @@ export const ReportCardWorkflowApi = {
     return (await axios.get("/report-cycles/workbench", { params })).data;
   },
   /** Every card of the class in one PDF, ranking order: ranking cover + one card per page. */
-  async classPdf(params: { class_group_id: number; term: string; academic_year: string; card_ids?: number[] }): Promise<Blob> {
+  async classPdf(params: { class_group_id: number; term: string; academic_year: string; card_ids?: number[]; include_incomplete?: boolean }): Promise<Blob> {
     return (await this.classPdfWithInfo(params)).blob;
   },
   /** The class PDF plus what the server left out of it (print holds, incomplete cards, cards not open to teachers). */
-  async classPdfWithInfo(params: { class_group_id: number; term: string; academic_year: string; card_ids?: number[] }): Promise<{
+  /** include_incomplete: a look at the cards as they stand, drafts with marks missing included (watermarked PROVISIONAL). */
+  async classPdfWithInfo(params: { class_group_id: number; term: string; academic_year: string; card_ids?: number[]; include_incomplete?: boolean }): Promise<{
     blob: Blob;
     cards: number | null;
     skipped: { print_held: number; incomplete: number; not_released: number };
   }> {
-    const { card_ids, ...rest } = params;
+    const { card_ids, include_incomplete, ...rest } = params;
     try {
-      const res = await axios.get("/report-cycles/class-pdf", { params: { ...rest, ...(card_ids?.length ? { card_ids: card_ids.join(",") } : {}) }, responseType: "blob" });
+      const res = await axios.get("/report-cycles/class-pdf", { params: { ...rest, ...(card_ids?.length ? { card_ids: card_ids.join(",") } : {}), ...(include_incomplete ? { include_incomplete: 1 } : {}) }, responseType: "blob" });
       const n = (h: string) => {
         const v = Number((res.headers as Record<string, string | undefined>)?.[h]);
         return Number.isFinite(v) ? v : 0;
@@ -506,8 +507,9 @@ export const ReportCardWorkflowApi = {
       const data = (e as { response?: { data?: unknown } })?.response?.data;
       if (data instanceof Blob) {
         try {
-          const body = JSON.parse(await data.text()) as { message?: string };
-          if (body?.message) throw new Error(body.message);
+          const body = JSON.parse(await data.text()) as { message?: string; code?: string; data?: { skipped?: { incomplete?: number } } };
+          // The code and what was skipped ride along, so the preview can offer the draft copy.
+          if (body?.message) throw Object.assign(new Error(body.message), { code: body.code, skipped: body.data?.skipped });
         } catch (inner) {
           if (inner instanceof Error && inner.message && !(inner instanceof SyntaxError)) throw inner;
         }
@@ -535,6 +537,14 @@ export const ReportCardWorkflowApi = {
     resolutions?: Array<{ report_card_id: number; assessment_type: string; assessment_id: number; status: "absent" | "exempt" }>;
   }) {
     return (await axios.post("/report-cycles/signoff", body)).data as { success: boolean; message: string };
+  },
+/** Nudge the teachers of the subjects still open (all of them, or only `subject_ids`). */
+  async remindMarks(body: { class_group_id: number; term: string; academic_year: string; subject_ids?: number[] }) {
+    return (await axios.post("/report-cycles/remind-marks", body)).data as {
+      success: boolean;
+      message: string;
+      data: { teachers: number; unreachable: number; subjects: number };
+    };
   },
   async importAttendance(body: { class_group_id: number; term: string; academic_year: string }) {
     return (await axios.post("/report-cycles/attendance/import", body)).data as {

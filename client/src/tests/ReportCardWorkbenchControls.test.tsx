@@ -87,7 +87,7 @@ const workbench = (students: WorkbenchStudent[], over: Partial<WorkbenchData> = 
 
 const renderWorkbench = () =>
   render(
-    <MemoryRouter initialEntries={["/report-cards/5?term=Term%202&year=2025-2026"]}>
+    <MemoryRouter initialEntries={["/report-cards/5?term=Term%202&year=2025-2026&table=1"]}>
       <Routes>
         <Route path="/report-cards/:classGroupId" element={<ReportCardWorkbenchPage />} />
       </Routes>

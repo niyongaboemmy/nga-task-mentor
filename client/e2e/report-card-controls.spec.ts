@@ -1314,7 +1314,7 @@ for (const size of SIZES) {
       }) => {
         const mock = await setup(page, { size, theme });
         await page.goto(
-          `/taskmentor/report-cards/1?term=${encodeURIComponent(TERM)}&year=${YEAR}`,
+          `/taskmentor/report-cards/1?term=${encodeURIComponent(TERM)}&year=${YEAR}&table=1`,
         );
         await expect(page.getByText("Avo Lindqvist").first()).toBeVisible({
           timeout: 20_000,
@@ -1372,7 +1372,7 @@ for (const size of SIZES) {
       }) => {
         await setup(page, { size, theme });
         await page.goto(
-          `/taskmentor/report-cards/1?term=${encodeURIComponent(TERM)}&year=${YEAR}`,
+          `/taskmentor/report-cards/1?term=${encodeURIComponent(TERM)}&year=${YEAR}&table=1`,
         );
         await expect(page.getByText("Avo Lindqvist").first()).toBeVisible({
           timeout: 20_000,
@@ -1465,6 +1465,177 @@ for (const size of SIZES) {
           await expectRoundButtons(page, '[data-testid="report-card-panel"]');
           if (size.name === "phone") await expectNoSidewaysScroll(page);
         }
+      });
+    }
+  });
+}
+
+// ─── The class page redesign: next step, step cards, marks three ways, the teacher's lens, previews ───
+
+const RD_NAMES = ["Nia Okoro", "Ben Achterberg", "Lea Marchetti", "Kofi Darko", "Ines Calder", "Omar Fadel", "Tessa Lindqvist", "Paulo Rivas", "Zuri Mwangi", "Hugo Brandt", "Selma Aksoy", "Dario Conti"];
+const RD_SUBJECTS: Array<[number, string, string, string, number[], boolean]> = [
+  // id, name, code, teacher, missing per assessment (0 length = not mapped), mine
+  [21, "Development of Web User Interface", "WUI", "Mira Okafor", [7, 5, 2], true],
+  [22, "Embedded Systems Hardware Designs", "ESH", "Jonas Bekele", [9, 6], false],
+  [23, "Applied Mathematics I", "MAT", "Ruth Adeyemi", [4], false],
+  [24, "Web Application Development Using JavaScript", "JS", "Mira Okafor", [3, 1], true],
+  [25, "Maintain Professional Conversation (English)", "ENG", "Clara Vasquez", [2], false],
+  [26, "Graphic User Interface Design", "GUI", "Mira Okafor", [], true],
+  [27, "Programming Fundamentals Using C", "C", "Amina Sow", [0], false],
+];
+const RD_TITLES = ["Quiz 2: responsive page layouts with flexbox and CSS grid", "Practical: landing page", "End of term assessment"];
+
+const redesignWorkbench = (teacher: boolean) => {
+  const base = workbench();
+  const students = RD_NAMES.map((name, i) => {
+    const subjects: Record<number, unknown> = {};
+    let missing = 0;
+    RD_SUBJECTS.forEach(([sid, , , , gaps], c) => {
+      if (!gaps.length) return;
+      const items = gaps
+        .map((m, k) => ({ m, k }))
+        .filter(({ m, k }) => (i + k * 3 + c) % RD_NAMES.length < m)
+        .map(({ k }) => ({ assessment_type: "quiz", assessment_id: sid * 10 + k, category: "FA", title: RD_TITLES[k], href: `/quizzes/${sid * 10 + k}/grades` }));
+      missing += items.length;
+      subjects[sid] = { total: 52 + ((i * 7 + c * 11) % 41), missing: items.length, covered: 60, missing_items: items };
+    });
+    return {
+      ...wbStudent(i + 1, name, "draft"),
+      subjects,
+      missing_marks: missing,
+      counted: missing === 0,
+      has_comment: i > 1,
+      attendance_days: i % 3 ? 40 : 0,
+      blockers: missing ? [{ code: "MISSING_MARKS", message: `${missing} marks are missing` }] : [],
+    };
+  });
+  return {
+    ...base,
+    class_group: { ...base.class_group, name: "Year 1 A" },
+    subjects: RD_SUBJECTS.map(([subject_id, name, code, t, gaps, mine]) => ({
+      subject_id,
+      name,
+      code,
+      teachers: [t],
+      i_teach: teacher && mine,
+      mapped_cards: gaps.length ? students.length : 0,
+      total_cards: students.length,
+      missing_marks: students.reduce((a, st) => a + (((st.subjects as any)[subject_id]?.missing as number) ?? 0), 0),
+      signoff: { status: subject_id === 27 ? "submitted" : "open", submitted_by: subject_id === 27 ? t : null, submitted_at: null, returned_reason: null },
+    })),
+    students,
+    counts: { draft: students.length, reviewed: 0, approved: 0, published: 0, scheduled: 0, ready: students.filter((x) => !x.missing_marks).length, incomplete: students.filter((x) => x.missing_marks).length },
+    blockers: [
+      { code: "MISSING_MARKS", students: students.filter((x) => x.missing_marks).length, example: "Marks are missing" },
+      { code: "NO_COMMENT", students: 2, example: "Class teacher's comment is empty" },
+    ],
+    can: teacher
+      ? { review: false, approve: false, publish: false, edit_settings: false, comment: false, manage_release: false, leave_out: false, export_pdf: false }
+      : { review: true, approve: true, publish: true, edit_settings: true, comment: true, manage_release: true, leave_out: true, export_pdf: true },
+  };
+};
+
+const openRedesign = async (page: Page, size: Size, theme: Theme, teacher: boolean, query = "") => {
+  const mock = await setup(page, { size, theme });
+  const reminders: unknown[] = [];
+  // Registered after setup's catch-all, so these win.
+  await page.route(
+    (url) => url.pathname.endsWith("/api/report-cycles/workbench"),
+    (route) => json(route, { success: true, data: redesignWorkbench(teacher) }),
+  );
+  await page.route(
+    (url) => url.pathname.endsWith("/api/report-cycles/remind-marks"),
+    (route) => {
+      reminders.push(route.request().postDataJSON());
+      return json(route, { success: true, message: "Reminder sent to 4 teachers.", data: { teachers: 4, unreachable: 0, subjects: 6 } });
+    },
+  );
+  await page.goto(`/taskmentor/report-cards/1?term=${encodeURIComponent(TERM)}&year=${YEAR}${query}`);
+  return { mock, reminders };
+};
+
+for (const size of SIZES) {
+  test.describe(`class page redesign, ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+    for (const theme of THEMES) {
+      const tag = `${size.name}, ${theme}`;
+
+      test(`reviewer: next step, steps, marks three ways, reminders, table on demand (${tag})`, async ({ page }) => {
+        const { reminders } = await openRedesign(page, size, theme, false);
+        const hero = page.getByTestId("next-step");
+        await expect(hero).toContainText("Collect the missing marks", { timeout: 20_000 });
+        await expect(page.getByTestId("workbench-matrix")).toHaveCount(0);
+        await shot(page, "redesign-class", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        for (const root of ['[data-testid="next-step"]', '[data-testid="approval-flow"]', '[data-testid="students-section"]']) {
+          await expectRoundButtons(page, root);
+          await expectFlatAndBlue(page, root);
+        }
+
+        await page.getByTestId("subject-22").getByRole("button").first().click();
+        await expect(page.getByTestId("subject-22").getByText(RD_TITLES[0])).toBeVisible();
+        await shot(page, "redesign-subject-open", size, theme);
+
+        await page.getByTestId("marks-by-teacher").click();
+        await expect(page.getByTestId("marks-by-teacher-list")).toContainText("Jonas Bekele");
+        await shot(page, "redesign-by-teacher", size, theme);
+        await page.getByTestId("marks-by-student").click();
+        await expect(page.getByTestId("marks-by-student-grid")).toContainText("Nia Okoro");
+        await shot(page, "redesign-by-student", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectRoundButtons(page, '[data-testid="approval-flow"]');
+
+        await page.getByTestId("next-step-action").click();
+        await expect(page.locator(".Toastify__toast").first()).toContainText("Reminder sent to 4 teachers.");
+        expect(reminders.length).toBe(1);
+        await expect(page.getByTestId("next-step-action")).toContainText("reminded");
+
+        await page.getByTestId("flow-step-comments").getByRole("tab").click();
+        await expect(page.getByTestId("class-teacher-rings")).toContainText("10 of 12 written");
+        await shot(page, "redesign-comments", size, theme);
+        await page.getByTestId("flow-step-publish").getByRole("tab").click();
+        await expect(page.getByTestId("publish-audience-summary")).toBeVisible();
+        await shot(page, "redesign-publish", size, theme);
+
+        await page.getByTestId("students-toggle").click();
+        await expect(page.getByTestId("workbench-matrix")).toBeVisible();
+        await shot(page, "redesign-table-open", size, theme);
+      });
+
+      test(`teacher: own marks, where to start, who is missing (${tag})`, async ({ page }) => {
+        await openRedesign(page, size, theme, true);
+        const next = page.getByTestId("teacher-next");
+        await expect(next).toContainText(/Enter \d+ marks/, { timeout: 20_000 });
+        await expect(page.getByTestId("teacher-start")).toContainText("Start here");
+        await shot(page, "redesign-teacher", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        for (const root of ['[data-testid="teacher-view"]']) {
+          await expectRoundButtons(page, root);
+          await expectFlatAndBlue(page, root);
+        }
+        // The start row stays inside its card however long the assessment's name is.
+        const card = (await next.boundingBox())!;
+        const start = (await page.getByTestId("teacher-start").boundingBox())!;
+        expect(start.x).toBeGreaterThanOrEqual(card.x);
+        expect(start.x + start.width).toBeLessThanOrEqual(card.x + card.width + 1);
+
+        await page.getByTestId("my-subject-21").getByRole("button", { name: /Quiz 2.*missing/ }).click();
+        await expect(page.getByTestId("gap-names-quiz:210")).toBeVisible();
+        await shot(page, "redesign-teacher-names", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+      });
+
+      test(`preview: every card from the header, one student after another (${tag})`, async ({ page }) => {
+        await openRedesign(page, size, theme, false, "&lens=class");
+        await page.getByTestId("preview-cards").click({ timeout: 20_000 });
+        const pager = page.getByTestId("preview-pager");
+        await expect(pager).toContainText("1 of 12");
+        await pager.getByRole("button", { name: "Next student" }).click();
+        await expect(pager).toContainText("2 of 12");
+        await page.keyboard.press("ArrowLeft");
+        await page.keyboard.press("ArrowLeft");
+        await expect(pager).toContainText("12 of 12");
+        await shot(page, "redesign-preview", size, theme, false);
       });
     }
   });

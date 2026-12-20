@@ -1,13 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import {
   AlertTriangle,
+  ArrowRight,
+  BellRing,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Download,
   Eye,
+  PencilLine,
   FileClock,
   FileText,
   History,
@@ -30,7 +34,11 @@ import ReportCardPreview from "../components/ReportCard/ReportCardPreview";
 import SubmitMarksDialog from "../components/ReportCard/SubmitMarksDialog";
 import MarkCell from "../components/ReportCard/MarkCell";
 import ClassPdfPreview from "../components/ReportCard/ClassPdfPreview";
-import ApprovalFlow, { type FlowStep } from "../components/ReportCard/ApprovalFlow";
+import type { FlowAction, FlowStep } from "../components/ReportCard/ApprovalFlow";
+import MarksPanel from "../components/ReportCard/workbench/MarksPanel";
+import TeacherView from "../components/ReportCard/workbench/TeacherView";
+import { CARD, MUTED, PILL_PRIMARY, PILL_QUIET, Ring, Segmented, StepCards, TEXT } from "../components/ReportCard/workbench/parts";
+import { myShare, plural as pl, stepDone, subjectRows } from "../components/ReportCard/workbench/model";
 import ConfirmDialog from "../components/ui/ConfirmDialog";
 import {
   CountedSummary,
@@ -50,7 +58,7 @@ import {
   type PublishAudience,
 } from "../components/ReportCard/controls/WorkbenchControls";
 import { HOLD_COPY } from "../services/reportCardControlsApi";
-import { CycleDatesModal, ProgressBar } from "./ReportCardsPage";
+import { CycleDatesModal } from "./ReportCardsPage";
 import { statusMeta, ReportCardApiService } from "../services/reportCardApi";
 import {
   ACTION_FROM,
@@ -87,12 +95,50 @@ import { useDelayedFlag } from "../features/reportCardStudio/hooks/useDelayedFla
 import { ClassTemplateChip, useClassTemplates } from "../features/reportCardStudio/cycle";
 
 /**
- * One class's report cards for one term (docs/REPORTS_AND_REPORT_CARD_REVIEW.md §6.6):
- * what blocks the class, each subject's sign-off, a students x subjects
- * matrix, and bulk actions — review, return, approve, publish (now or at a
- * time), unpublish, reopen. Each card is checked by the server on its own;
- * a partial result says which cards were refused and why.
+ * One class's report cards for one term (docs/REPORTS_AND_REPORT_CARD_REVIEW.md §6.6).
+ *
+ * The page leads with one next step, then the five steps as cards; picking
+ * a step shows its detail (who still owes marks by subject, teacher or
+ * student; comments, ratings and attendance; what waits for review,
+ * approval, publishing). A subject teacher gets their own lens: their marks,
+ * where to start, and who is missing. The full students x subjects table
+ * with its bulk actions (review, return, approve, publish, unpublish,
+ * reopen) opens on demand. Every card can be previewed at any time; each
+ * card is checked by the server on its own.
  */
+
+/** Blockers the class teacher clears (the rest sit under Review; missing marks are the Marks step itself). */
+const COMMENT_BLOCKERS = ["NO_COMMENT", "ATTRIBUTES_INCOMPLETE", "NO_ATTENDANCE"];
+
+const STEP_ICON: Record<string, React.ReactNode> = {
+  marks: <PencilLine className="h-5 w-5" />,
+  comments: <MessageSquareText className="h-5 w-5" />,
+  review: <Eye className="h-5 w-5" />,
+  approve: <UserCheck className="h-5 w-5" />,
+  publish: <Send className="h-5 w-5" />,
+};
+const STEP_GOAL: Record<string, string> = {
+  marks: "Collect the missing marks",
+  comments: "Finish comments and ratings",
+  review: "Review the ready cards",
+  approve: "Approve the reviewed cards",
+  publish: "Publish the approved cards",
+};
+
+function StepAction({ action, testId }: { action: FlowAction; testId?: string }) {
+  // A long subject name wraps inside the button instead of pushing it off a phone's screen.
+  const cls = `${action.primary ? PILL_PRIMARY : PILL_QUIET} max-w-full !whitespace-normal py-2 text-center`;
+  return action.to ? (
+    <Link to={action.to} className={cls} data-testid={testId}>
+      {action.label} <ArrowRight className="h-4 w-4" />
+    </Link>
+  ) : (
+    <button type="button" onClick={action.onClick} disabled={action.busy} className={cls} data-testid={testId}>
+      {/^Remind /.test(action.label) ? <BellRing className="h-4 w-4 flex-none" /> : null}
+      {action.label}
+    </button>
+  );
+}
 
 type View = "all" | "draft" | "ready" | "blocked" | "reviewed" | "approved" | "published" | "changed" | "left_out";
 
@@ -244,6 +290,24 @@ export default function ReportCardWorkbenchPage() {
     else next.set("view", v);
     setParams(next, { replace: true });
   };
+  /** Filter the students table and bring it into view (a step's "Show students"). */
+  const showStudents = (v: View) => {
+    const next = new URLSearchParams(params);
+    if (v === "all") next.delete("view");
+    else next.set("view", v);
+    next.set("table", "1");
+    setParams(next, { replace: true });
+    window.setTimeout(() => studentsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }), 60);
+  };
+  const tableOpen = params.get("table") === "1" || view !== "all";
+  const toggleTable = () => {
+    const next = new URLSearchParams(params);
+    if (tableOpen) {
+      next.delete("table");
+      next.delete("view");
+    } else next.set("table", "1");
+    setParams(next, { replace: true });
+  };
   const toggle = (id: number) =>
     setPicked((p) => {
       const n = new Set(p);
@@ -344,11 +408,46 @@ export default function ReportCardWorkbenchPage() {
   // ── Approval flow: steps, their progress and one-click next actions ──────
   const navigate = useNavigate();
   const subjectsRef = useRef<HTMLElement>(null);
+  const studentsRef = useRef<HTMLDivElement>(null);
   const [flashSubjects, setFlashSubjects] = useState(false);
+  const [pickedStep, setPickedStep] = useState<number | null>(null);
+
+  // Subjects as rows (state, missing marks, the assessments behind them) and the signed-in teacher's share.
+  const subjectList = useMemo(() => (data ? subjectRows(data) : []), [data]);
+  const share = useMemo(() => (data ? myShare(data, subjectList) : null), [data, subjectList]);
+  const isManager = !!data && (data.can.review || data.can.approve || data.can.publish);
+  const hasMine = !!share?.rows.length;
+  const lens: "class" | "mine" = hasMine && (params.get("lens") === "mine" || (!isManager && params.get("lens") !== "class")) ? "mine" : "class";
+  const setLens = (l: "class" | "mine") => {
+    const next = new URLSearchParams(params);
+    next.set("lens", l);
+    setParams(next, { replace: true });
+  };
+
+  // Reminders to the teachers of open subjects (bell notice, once per teacher per day).
+  const canRemind = !!data && (data.can.review || data.can.approve);
+  const [reminded, setReminded] = useState<Set<number>>(new Set());
+  const [reminding, setReminding] = useState(false);
+  const remind = async (subjectIds: number[]) => {
+    if (!subjectIds.length) return;
+    setReminding(true);
+    try {
+      const res = await ReportCardWorkflowApi.remindMarks({ class_group_id: classGroupId, term, academic_year: year, subject_ids: subjectIds });
+      if (res.data.teachers > 0) {
+        toast.success(res.message);
+        setReminded((p) => new Set([...p, ...subjectIds]));
+      } else toast.info(res.message);
+    } catch (e) {
+      toast.error(apiMessage(e, "Couldn't send the reminder."));
+    } finally {
+      setReminding(false);
+    }
+  };
   const [confirmFlow, setConfirmFlow] = useState<{ action: "review" | "approve"; cards: WorkbenchStudent[] } | null>(null);
   const commentsUrl = `/report-cards/${classGroupId}/comments?term=${encodeURIComponent(term)}&year=${encodeURIComponent(year)}`;
   const goToSubjects = () => {
-    subjectsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setPickedStep(0);
+    subjectsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
     setFlashSubjects(true);
     window.setTimeout(() => setFlashSubjects(false), 1600);
   };
@@ -376,6 +475,11 @@ export default function ReportCardWorkbenchPage() {
     const open = mapped.filter((s) => s.signoff.status !== "submitted");
     const mine = open.filter((s) => s.i_teach);
     const missing = open.reduce((a, s) => a + s.missing_marks, 0);
+    // Whom a reviewer can nudge: the teachers of every subject not submitted (unmapped ones too) that isn't their own.
+    const toRemind = data.subjects.filter((s) => s.signoff.status !== "submitted" && !s.i_teach && s.teachers.length);
+    const remindNames = new Set(toRemind.flatMap((s) => s.teachers));
+    const remindIds = toRemind.map((s) => s.subject_id);
+    const allReminded = remindIds.length > 0 && remindIds.every((id) => reminded.has(id));
     const attrs = data.scheme.attributes.length;
     const commented = students.filter((s) => s.has_comment && s.attributes_rated >= attrs).length;
     const readyCards = students.filter((s) => s.card.status === "draft" && s.blockers.length === 0 && !isLeftOut(s));
@@ -386,7 +490,7 @@ export default function ReportCardWorkbenchPage() {
     return [
       {
         key: "marks",
-        title: "Marks submitted",
+        title: "Marks",
         done: mapped.length - open.length,
         total: mapped.length,
         detail: !mapped.length
@@ -396,23 +500,26 @@ export default function ReportCardWorkbenchPage() {
             : "Every subject teacher has submitted.",
         action: mine.length
           ? { label: `Submit ${mine[0].name}${mine.length > 1 ? ` (+${mine.length - 1})` : ""}`, onClick: () => setSignoff(mine[0]), primary: true }
-          : open.length
-            ? { label: "See open subjects", onClick: goToSubjects }
+          : canRemind && remindIds.length
+            ? {
+                label: allReminded ? `${pl(remindNames.size, "teacher")} reminded` : `Remind ${pl(remindNames.size, "teacher")}`,
+                onClick: () => void remind(remindIds),
+                busy: reminding || allReminded,
+                primary: true,
+              }
             : null,
-        onSelect: goToSubjects,
       },
       {
         key: "comments",
-        title: "Comments & attributes",
+        title: "Comments",
         done: commented,
         total,
         detail: commented < total ? `${plural(total - commented, "card")} without a full comment and ${attrs} attributes.` : "Every card has its comment and attributes.",
         action: data.can.comment && commented < total ? { label: "Write comments", to: commentsUrl, primary: true } : null,
-        onSelect: commented < total ? () => setView("blocked") : undefined,
       },
       {
         key: "review",
-        title: "Reviewed",
+        title: "Review",
         done: total - c.draft,
         total,
         detail: readyCards.length
@@ -426,13 +533,12 @@ export default function ReportCardWorkbenchPage() {
           readyCards.length && (data.can.review || data.can.approve)
             ? { label: `Review ${readyCards.length} ready`, onClick: () => setConfirmFlow({ action: "review", cards: readyCards }), busy: busyAction === "review", primary: true }
             : blocked
-              ? { label: "Show blocked cards", onClick: () => setView("blocked") }
+              ? { label: "Show blocked cards", onClick: () => showStudents("blocked") }
               : null,
-        onSelect: () => setView(readyCards.length ? "ready" : "draft"),
       },
       {
         key: "approve",
-        title: "Approved",
+        title: "Approve",
         done: c.approved + c.published,
         total,
         detail: reviewedCards.length
@@ -444,11 +550,10 @@ export default function ReportCardWorkbenchPage() {
           reviewedCards.length && data.can.approve
             ? { label: `Approve ${reviewedCards.length}`, onClick: () => setConfirmFlow({ action: "approve", cards: reviewedCards }), busy: busyAction === "approve", primary: true }
             : null,
-        onSelect: () => setView("reviewed"),
       },
       {
         key: "publish",
-        title: "Published",
+        title: "Publish",
         done: c.published,
         total,
         detail: approvedCards.length
@@ -470,11 +575,24 @@ export default function ReportCardWorkbenchPage() {
                 primary: true,
               }
             : null,
-        onSelect: () => setView(approvedCards.length ? "approved" : "published"),
       },
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, students, busyAction, total, commentsUrl]);
+  }, [data, students, busyAction, total, commentsUrl, reminded, reminding, canRemind]);
+
+  const currentStep = flowSteps.findIndex((s) => !stepDone(s));
+  const homeStep = currentStep === -1 ? Math.max(0, flowSteps.length - 1) : currentStep;
+  // Follow the flow: when the class moves on to another step, show that one.
+  useEffect(() => setPickedStep(null), [homeStep]);
+  const selStep = flowSteps[Math.min(pickedStep ?? homeStep, Math.max(0, flowSteps.length - 1))];
+  const nextStep = currentStep === -1 ? null : flowSteps[currentStep];
+
+  // Stepping through the class in the card preview.
+  const previewAt = preview ? students.findIndex((s) => s.card.id === preview.card.id) : -1;
+  const stepPreview = (d: number) => {
+    if (!students.length || previewAt < 0) return;
+    setPreview(students[(previewAt + d + students.length) % students.length]);
+  };
 
   /** Where each kind of blocker gets fixed. */
   const fixBlocker = (code: string): { label: string; go: () => void } => {
@@ -489,7 +607,7 @@ export default function ReportCardWorkbenchPage() {
       case "NO_ATTENDANCE":
         return { label: "Import attendance", go: () => void importAttendance() };
       default:
-        return { label: "Show students", go: () => setView("blocked") };
+        return { label: "Show students", go: () => showStudents("blocked") };
     }
   };
 
@@ -508,6 +626,10 @@ export default function ReportCardWorkbenchPage() {
           <>
             <Button variant="secondary" size="sm" onClick={() => void load()} loading={loading} aria-label="Refresh">
               <RefreshCw className="h-4 w-4" />
+            </Button>
+            <Button size="sm" onClick={() => setPreview(students[0] ?? null)} disabled={!students.length} data-testid="preview-cards" title="See each student's card as it stands today">
+              <Eye className="h-4 w-4" /> Preview report cards
+              {students.length ? <span className="rounded-full bg-white/20 px-2 text-[11px] font-bold tabular-nums">{students.length}</span> : null}
             </Button>
             {canPdf && (
               <Button
@@ -628,191 +750,269 @@ export default function ReportCardWorkbenchPage() {
         </div>
       ) : (
         <>
-          {/* Progress + blockers */}
-          <ApprovalFlow steps={flowSteps} />
+          {hasMine ? (
+            <Segmented<"class" | "mine">
+              label="What to show"
+              testId="lens"
+              value={lens}
+              onChange={setLens}
+              options={[
+                ["class", "Whole class"],
+                ["mine", "My subjects"],
+              ]}
+            />
+          ) : null}
 
-          <section className="grid items-start gap-3 lg:grid-cols-[1fr_1.2fr]">
-            <div className="rounded-3xl border border-gray-200 bg-white p-4 dark:border-panel-line dark:bg-panel-dark">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">
-                  {data.counts.published}/{total} published
-                  <CountedSummary data={data} />
-                </p>
-                <p className="text-xs text-text-secondary-light dark:text-text-secondary-dark">
-                  {data.counts.ready} ready to review · {data.counts.reviewed} to approve · {data.counts.approved} to publish
-                  {data.counts.scheduled ? ` (${data.counts.scheduled} scheduled)` : ""}
-                </p>
-              </div>
-              <ProgressBar counts={data.counts} total={total} className="mt-3 h-2.5" />
-              <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {(["draft", "reviewed", "approved", "published"] as const).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setView(k)}
-                    className="rounded-2xl border border-gray-200 px-3 py-2 text-left hover:bg-gray-50 dark:border-panel-line dark:hover:bg-panel-raised"
-                  >
-                    <dt className="flex items-center gap-1.5 text-[11px] text-text-secondary-light dark:text-text-secondary-dark">
-                      <span className={`h-1.5 w-1.5 rounded-full ${statusMeta(k).dot}`} /> {statusMeta(k).label}
-                    </dt>
-                    <dd className="text-lg font-semibold tabular-nums text-text-primary-light dark:text-text-primary-dark">{data.counts[k]}</dd>
-                  </button>
-                ))}
-              </dl>
-              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-secondary-light dark:text-text-secondary-dark">
-                {data.cycle.marks_due_at && <span>Marks due {new Date(data.cycle.marks_due_at).toLocaleString()}</span>}
-                {data.cycle.review_due_at && <span>Review due {new Date(data.cycle.review_due_at).toLocaleString()}</span>}
-                {data.cycle.next_term_begins_on && <span>Next term {new Date(data.cycle.next_term_begins_on).toLocaleDateString()}</span>}
-                {!data.roster_complete && <span className="text-amber-700 dark:text-amber-300">Roster may be incomplete (MIS)</span>}
-              </div>
-            </div>
-            <div className="rounded-3xl border border-gray-200 bg-white p-4 dark:border-panel-line dark:bg-panel-dark">
-              <p className="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">What still needs doing</p>
-              {studio.enabled && dataMissing ? (
-                <button
-                  type="button"
-                  onClick={() => setTab("data", { view: "grid", filter: { requirement: null, missingOnly: true, nonce: Date.now() } })}
-                  data-testid="blocker-DATA_TO_COMPLETE"
-                  className="group mt-2 flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-sm hover:bg-gray-50 dark:hover:bg-panel-raised"
-                >
-                  <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-600" />
-                  <span className="min-w-0 text-text-primary-light dark:text-text-primary-dark">{DE_STRINGS.tab.data}</span>
-                  <MissingChip missing={dataMissing} severity={completeness.data?.cycle.severity} />
-                  <span className="ml-auto flex-shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold text-blue-700 opacity-70 transition-opacity group-hover:bg-blue-50 group-hover:opacity-100 dark:text-blue-300 dark:group-hover:bg-blue-500/10">
-                    {DE_STRINGS.banner.filter} →
-                  </span>
-                </button>
-              ) : null}
-              {data.blockers.length === 0 ? (
-                <p className="mt-2 flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4" /> Nothing is blocking this class.
-                </p>
-              ) : (
-                <ul className="mt-2 space-y-1.5">
-                  {data.blockers.map((b) => {
-                    const fix = fixBlocker(b.code);
-                    return (
-                    <li key={b.code}>
-                      <button
-                        onClick={fix.go}
-                        data-testid={`blocker-${b.code}`}
-                        className="group flex w-full items-start gap-2 rounded-xl px-2 py-1 text-left text-sm hover:bg-gray-50 dark:hover:bg-panel-raised"
-                      >
-                        <AlertTriangle
-                          className={`mt-0.5 h-4 w-4 flex-shrink-0 ${["SUBJECT_EMPTY", "NO_ATTENDANCE"].includes(b.code) ? "text-gray-400" : "text-amber-600"}`}
-                        />
-                        <span className="min-w-0 text-text-primary-light dark:text-text-primary-dark">
-                          <span className="font-semibold">{b.students} student{b.students === 1 ? "" : "s"}</span> — {b.example}
+          {lens === "mine" && share ? (
+            <TeacherView data={data} share={share} onOpenSubject={setSignoff} onPreview={setPreview} />
+          ) : (
+            <>
+              {/* The one next step */}
+              <section
+                data-testid="next-step"
+                aria-label="Next step"
+                className="flex flex-wrap items-center gap-x-6 gap-y-4 rounded-3xl border border-blue-200 bg-blue-50 p-4 dark:border-blue-500/30 dark:bg-blue-500/10 sm:p-6"
+              >
+                {(() => {
+                  const st = nextStep ?? flowSteps[flowSteps.length - 1];
+                  const pct = st?.total ? Math.round((st.done / st.total) * 100) : 0;
+                  return (
+                    <Ring pct={nextStep ? pct : 100} size={104} stroke={8} tone={nextStep ? "blue" : "green"} label={st ? `${st.title}: ${st.done} of ${st.total}` : undefined}>
+                      <span className="block text-center leading-tight">
+                        <span className={`block text-2xl font-bold tabular-nums ${TEXT}`}>
+                          {st?.done ?? 0}
+                          <span className={`text-sm font-semibold ${MUTED}`}>/{st?.total ?? 0}</span>
                         </span>
-                        <span className="ml-auto flex-shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold text-blue-700 opacity-70 transition-opacity group-hover:bg-blue-50 group-hover:opacity-100 dark:text-blue-300 dark:group-hover:bg-blue-500/10">
-                          {fix.label} →
-                        </span>
-                      </button>
-                    </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </section>
-
-          {/* Subjects and their sign-off */}
-          <section
-            ref={subjectsRef}
-            data-testid="subjects-section"
-            className={`scroll-mt-4 rounded-3xl border bg-white p-4 transition-colors duration-500 dark:bg-panel-dark ${
-              flashSubjects ? "border-blue-500 ring-2 ring-blue-500/30" : "border-gray-200 dark:border-panel-line"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">Subjects</p>
-              <p className="text-xs text-text-secondary-light dark:text-text-secondary-dark">
-                {data.subjects.filter((s) => s.signoff.status === "submitted").length}/{data.subjects.length} submitted
-              </p>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {data.subjects.map((s) => {
-                const submitted = s.signoff.status === "submitted";
-                const total = s.total_cards ?? students.length;
-                const unmapped = s.mapped_cards === 0;
-                const partial = !unmapped && s.mapped_cards < total;
-                const canOpen = s.i_teach || data.can.review || data.can.approve;
-                const tone = submitted
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-700/40 dark:bg-emerald-900/20 dark:text-emerald-200"
-                  : s.signoff.returned_reason
-                    ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700/40 dark:bg-amber-900/20 dark:text-amber-200"
-                    : unmapped
-                      ? "border-dashed border-gray-300 text-text-secondary-light dark:border-white/15 dark:text-text-secondary-dark"
-                      : "border-gray-200 text-text-primary-light dark:border-panel-line dark:text-text-primary-dark";
-                const status = submitted
-                  ? `Submitted${s.signoff.submitted_by ? ` by ${s.signoff.submitted_by}` : ""}`
-                  : unmapped
-                    ? "No assessments mapped"
-                    : partial
-                      ? `Mapped for ${s.mapped_cards} of ${total}`
-                      : s.missing_marks
-                        ? `${s.missing_marks} mark${s.missing_marks === 1 ? "" : "s"} missing`
-                        : "Ready to submit";
-                const body = (
-                  <>
-                    {submitted ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 flex-shrink-0" />
-                    ) : unmapped ? (
-                      <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
-                    ) : (
-                      <Send className="h-3.5 w-3.5 flex-shrink-0 opacity-60" />
-                    )}
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold">{s.name}</span>
-                      <span className="block truncate opacity-80">
-                        {status}
-                        {s.i_teach ? " · you teach" : s.teachers.length ? ` · ${s.teachers[0]}` : ""}
+                        <span className={`block text-[11px] ${MUTED}`}>{st?.title.toLowerCase()}</span>
                       </span>
-                    </span>
-                  </>
-                );
-                const cls = `flex max-w-full items-center gap-2 rounded-2xl border px-3 py-2 text-left text-xs transition-colors ${tone}`;
-                const title = s.signoff.returned_reason ? `Returned: ${s.signoff.returned_reason}` : s.teachers.join(", ") || undefined;
-                if (unmapped) {
-                  return s.i_teach ? (
-                    <Link
-                      key={s.subject_id}
-                      to={`/grades/subjects/${s.subject_id}`}
-                      data-testid={`subject-${s.subject_id}`}
-                      title="Map this subject's assessments to CW / HW / MD / EOT"
-                      className={`${cls} hover:bg-gray-50 dark:hover:bg-panel-raised`}
-                    >
-                      {body}
-                    </Link>
-                  ) : (
-                    <div key={s.subject_id} data-testid={`subject-${s.subject_id}`} title={title} className={cls}>
-                      {body}
-                    </div>
+                    </Ring>
                   );
-                }
-                return canOpen ? (
-                  <button
-                    key={s.subject_id}
-                    type="button"
-                    onClick={() => setSignoff(s)}
-                    data-testid={`subject-${s.subject_id}`}
-                    title={title}
-                    className={`${cls} hover:brightness-[0.98] hover:bg-gray-50 dark:hover:bg-panel-raised`}
-                  >
-                    {body}
-                  </button>
-                ) : (
-                  <div key={s.subject_id} data-testid={`subject-${s.subject_id}`} title={title} className={cls}>
-                    {body}
-                  </div>
-                );
-              })}
-              {data.subjects.length === 0 && (
-                <p className="text-sm text-text-secondary-light dark:text-text-secondary-dark">No subjects are assigned to this class in MIS.</p>
-              )}
-            </div>
-          </section>
+                })()}
+                <div className="min-w-0 flex-[3_1_260px] space-y-1">
+                  <p className="text-xs font-bold text-blue-700 dark:text-blue-300">{nextStep ? "Next step" : "All done"}</p>
+                  <p className={`text-2xl font-bold tracking-tight ${TEXT}`}>{nextStep ? STEP_GOAL[nextStep.key] : "Every card is published"}</p>
+                  <p className={`text-sm ${MUTED}`}>{(nextStep ?? flowSteps[flowSteps.length - 1])?.detail}</p>
+                  <p className={`flex flex-wrap gap-x-4 gap-y-0.5 pt-1 text-xs ${MUTED}`}>
+                    {data.cycle.marks_due_at && <span>Marks due {new Date(data.cycle.marks_due_at).toLocaleDateString()}</span>}
+                    {data.cycle.review_due_at && <span>Review due {new Date(data.cycle.review_due_at).toLocaleDateString()}</span>}
+                    {data.cycle.next_term_begins_on && <span>Next term {new Date(data.cycle.next_term_begins_on).toLocaleDateString()}</span>}
+                    {!data.roster_complete && <span className="text-amber-700 dark:text-amber-300">Roster may be incomplete (MIS)</span>}
+                  </p>
+                </div>
+                {nextStep?.action ? (
+                  <span className="flex min-w-0 max-w-full flex-[0_1_auto] items-center">
+                    <StepAction action={nextStep.action} testId="next-step-action" />
+                  </span>
+                ) : null}
+              </section>
 
+              {/* Steps, and the picked step's detail */}
+              <section ref={subjectsRef} data-testid="approval-flow" aria-label="Report card approval flow" className="scroll-mt-4 space-y-3">
+                <StepCards steps={flowSteps} icons={STEP_ICON} picked={flowSteps.indexOf(selStep)} current={currentStep} onPick={setPickedStep} />
+                {selStep ? (
+                  <div
+                    id={`flow-panel-${selStep.key}`}
+                    role="tabpanel"
+                    data-testid={`flow-panel-${selStep.key}`}
+                    className={`${CARD} space-y-4 p-4 transition-colors duration-500 sm:p-6 ${flashSubjects && selStep.key === "marks" ? "border-blue-500 ring-2 ring-blue-500/30" : ""}`}
+                  >
+                    {selStep.key === "marks" ? (
+                      <div data-testid="subjects-section">
+                        <MarksPanel
+                          data={data}
+                          rows={subjectList}
+                          canOpen={(sub) => sub.i_teach || data.can.review || data.can.approve}
+                          onOpenSubject={setSignoff}
+                          canRemind={canRemind}
+                          reminded={reminded}
+                          reminding={reminding}
+                          onRemind={(ids) => void remind(ids)}
+                          onPreview={setPreview}
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h2 className={`text-base font-semibold ${TEXT}`}>{STEP_GOAL[selStep.key]}</h2>
+                          <p className={`text-sm ${MUTED}`}>{selStep.detail}</p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {selStep.action ? <StepAction action={selStep.action} /> : null}
+                          {selStep.key === "review" || (selStep.key === "approve" && data.counts.reviewed > 0) || (selStep.key === "publish" && data.counts.approved + data.counts.published > 0) ? (
+                            <button
+                              type="button"
+                              className={PILL_QUIET}
+                              onClick={() =>
+                                showStudents(
+                                  selStep.key === "review"
+                                    ? data.counts.ready
+                                      ? "ready"
+                                      : "draft"
+                                    : selStep.key === "approve"
+                                      ? "reviewed"
+                                      : data.counts.approved
+                                        ? "approved"
+                                        : "published",
+                                )
+                              }
+                            >
+                              Show these students
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    )}
+
+                    {selStep.key === "comments" ? (
+                      <div className="grid gap-3 sm:grid-cols-3" data-testid="class-teacher-rings">
+                        {(
+                          [
+                            ["Comments", students.filter((x) => x.has_comment).length, "written"],
+                            ...(data.scheme.attributes.length
+                              ? ([["Behaviour ratings", students.filter((x) => x.attributes_rated >= data.scheme.attributes.length).length, "rated"]] as Array<[string, number, string]>)
+                              : []),
+                            ["Attendance", students.filter((x) => x.attendance_days > 0).length, "recorded"],
+                          ] as Array<[string, number, string]>
+                        ).map(([label, n, word]) => (
+                          <div key={label} className="flex items-center gap-3 rounded-2xl border border-gray-200 p-3 dark:border-panel-line">
+                            <Ring pct={total ? (n / total) * 100 : 0} size={56} stroke={5} tone={n >= total && total > 0 ? "green" : "blue"}>
+                              <span className={`text-xs font-bold tabular-nums ${TEXT}`}>{total ? Math.round((n / total) * 100) : 0}%</span>
+                            </Ring>
+                            <span className="min-w-0 flex-1">
+                              <span className={`block truncate text-sm font-semibold ${TEXT}`}>{label}</span>
+                              <span className={`block text-xs tabular-nums ${MUTED}`}>
+                                {n} of {total} {word}
+                              </span>
+                            </span>
+                            {label === "Attendance" && n < total ? (
+                              <button type="button" onClick={() => void importAttendance()} disabled={importing} className={`${PILL_QUIET} min-h-[36px] px-3 text-[13px]`}>
+                                Import
+                              </button>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {selStep.key === "publish" ? (
+                      <div className={`flex flex-wrap items-center gap-2 text-xs ${MUTED}`} data-testid="publish-audience-summary">
+                        <span>Once published, open to:</span>
+                        {(
+                          [
+                            ["Students", data.release?.settings.audience_student],
+                            ["Parents", data.release?.settings.audience_parent],
+                            ["Teachers", data.release?.settings.audience_teacher],
+                          ] as Array<[string, boolean | undefined]>
+                        ).map(([who, on]) => (
+                          <span
+                            key={who}
+                            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold ${
+                              on === false ? "border-gray-200 dark:border-panel-line" : "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
+                            }`}
+                          >
+                            {on === false ? <Lock className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}
+                            {who}
+                          </span>
+                        ))}
+                        {data.counts.scheduled ? <span>{data.counts.scheduled} scheduled</span> : null}
+                      </div>
+                    ) : null}
+
+                    {/* What holds this step back, each with where to fix it */}
+                    {(() => {
+                      const key = selStep.key;
+                      const list = data.blockers.filter((bl) =>
+                        key === "marks" ? false : key === "comments" ? COMMENT_BLOCKERS.includes(bl.code) : key === "review" ? !COMMENT_BLOCKERS.includes(bl.code) : false,
+                      );
+                      const showData = studio.enabled && !!dataMissing && key === "review";
+                      if (!list.length && !showData) {
+                        return key === "review" && data.blockers.length === 0 ? (
+                          <p className="flex items-center gap-2 text-sm text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 className="h-4 w-4" /> Nothing is blocking this class.
+                          </p>
+                        ) : null;
+                      }
+                      return (
+                        <ul className="space-y-1" data-testid="step-blockers">
+                          {showData ? (
+                            <li>
+                              <button
+                                type="button"
+                                onClick={() => setTab("data", { view: "grid", filter: { requirement: null, missingOnly: true, nonce: Date.now() } })}
+                                data-testid="blocker-DATA_TO_COMPLETE"
+                                className="group flex w-full items-center gap-2 rounded-2xl px-2 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-panel-raised"
+                              >
+                                <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-600" />
+                                <span className={`min-w-0 ${TEXT}`}>{DE_STRINGS.tab.data}</span>
+                                <MissingChip missing={dataMissing ?? 0} severity={completeness.data?.cycle.severity} />
+                                <span className="ml-auto flex-shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300">{DE_STRINGS.banner.filter} →</span>
+                              </button>
+                            </li>
+                          ) : null}
+                          {list.map((bl) => {
+                            const fix = fixBlocker(bl.code);
+                            return (
+                              <li key={bl.code}>
+                                <button
+                                  type="button"
+                                  onClick={fix.go}
+                                  data-testid={`blocker-${bl.code}`}
+                                  className="group flex w-full items-start gap-2 rounded-2xl px-2 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-panel-raised"
+                                >
+                                  <AlertTriangle className={`mt-0.5 h-4 w-4 flex-shrink-0 ${["SUBJECT_EMPTY", "NO_ATTENDANCE"].includes(bl.code) ? "text-gray-400" : "text-amber-600"}`} />
+                                  <span className={`min-w-0 ${TEXT}`}>
+                                    <span className="font-semibold">{pl(bl.students, "student")}</span> — {bl.example}
+                                  </span>
+                                  <span className="ml-auto flex-shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold text-blue-700 opacity-70 transition-opacity group-hover:bg-blue-50 group-hover:opacity-100 dark:text-blue-300 dark:group-hover:bg-blue-500/10">
+                                    {fix.label} →
+                                  </span>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      );
+                    })()}
+                  </div>
+                ) : null}
+              </section>
+            </>
+          )}
+
+          {/* Every student: status, marks and bulk actions, opened on demand */}
+          <div ref={studentsRef} className="scroll-mt-4 space-y-3" data-testid="students-section">
+            <div className={`${CARD} flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3`}>
+              <button
+                type="button"
+                aria-expanded={tableOpen}
+                onClick={toggleTable}
+                data-testid="students-toggle"
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-full pr-2 text-sm font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${TEXT}`}
+              >
+                <ChevronDown className={`h-4 w-4 transition-transform ${tableOpen ? "rotate-180" : ""}`} />
+                All students
+                <span className={`rounded-full bg-gray-100 px-2 text-xs font-bold tabular-nums dark:bg-white/10 ${MUTED}`}>{total}</span>
+              </button>
+              {(["draft", "reviewed", "approved", "published"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => showStudents(k)}
+                  title={`Show the ${statusMeta(k).label.toLowerCase()} cards`}
+                  className={`inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-2.5 py-1 text-xs hover:bg-gray-50 dark:border-panel-line dark:hover:bg-panel-raised ${MUTED}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${statusMeta(k).dot}`} /> {statusMeta(k).label}
+                  <b className={`tabular-nums ${TEXT}`}>{data.counts[k]}</b>
+                </button>
+              ))}
+              <CountedSummary data={data} />
+              {!tableOpen ? <span className={`ml-auto hidden text-xs sm:inline ${MUTED}`}>Marks, status and bulk actions</span> : null}
+            </div>
+            <HoldsSummary data={data} classGroupId={classGroupId} />
+          </div>
+
+          {tableOpen ? (
+            <>
           {/* Views */}
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter students">
             {VIEWS.map(([v, label]) => {
@@ -838,8 +1038,6 @@ export default function ReportCardWorkbenchPage() {
               );
             })}
           </div>
-
-          <HoldsSummary data={data} classGroupId={classGroupId} />
 
           {/* How to read the marks */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gray-200 bg-white px-4 py-3 text-xs text-text-secondary-light dark:border-panel-line dark:bg-panel-dark dark:text-text-secondary-dark">
@@ -1049,6 +1247,8 @@ export default function ReportCardWorkbenchPage() {
             </Link>
             . Only draft cards can be changed.
           </p>
+            </>
+          ) : null}
         </>
       )}
 
@@ -1248,6 +1448,7 @@ export default function ReportCardWorkbenchPage() {
           term={term}
           academicYear={year}
           onClose={() => setPreview(null)}
+          pager={previewAt >= 0 ? { index: previewAt, total: students.length, onPrev: () => stepPreview(-1), onNext: () => stepPreview(1) } : undefined}
         />
       )}
 

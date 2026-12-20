@@ -109,7 +109,7 @@ const workbench = (students: WorkbenchStudent[]): WorkbenchData => ({
 
 const renderWorkbench = () =>
   render(
-    <MemoryRouter initialEntries={["/report-cards/5?term=Term%202&year=2025-2026"]}>
+    <MemoryRouter initialEntries={["/report-cards/5?term=Term%202&year=2025-2026&table=1"]}>
       <Routes>
         <Route path="/report-cards/:classGroupId" element={<ReportCardWorkbenchPage />} />
       </Routes>
@@ -135,7 +135,10 @@ describe("report card workbench", () => {
     renderWorkbench();
     expect(await screen.findByRole("heading", { name: /Grade 10 A/ })).toBeInTheDocument();
     expect(api.workbench).toHaveBeenCalledWith({ class_group_id: 5, term: "Term 2", academic_year: "2025-2026" });
+    // Each step keeps its own blockers: the comment one sits under Comments.
+    fireEvent.click(within(screen.getByTestId("flow-step-comments")).getByRole("tab"));
     expect(screen.getByText(/Class teacher's comment is empty/)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByTestId("flow-step-marks")).getByRole("tab"));
     expect(screen.getByTestId("subject-9")).toHaveTextContent("Ready to submit");
     const matrix = screen.getByTestId("workbench-matrix");
     for (const r of rows) expect(within(matrix).getByText(r.name)).toBeInTheDocument();

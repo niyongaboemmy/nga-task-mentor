@@ -106,7 +106,8 @@ export async function staffReportCardAlerts(req: Request): Promise<DashboardAler
       }
     }
     // Report Card Studio notices (published, restored, binding moved, missing data...), only while it is on.
-    if (userId && (await studioEnabled())) out.push(...(await studioBellAlerts(userId)));
+    // A reviewer's "your marks are needed" reminder reaches the bell whether or not the Studio is on.
+    if (userId) out.push(...(await studioBellAlerts(userId, (await studioEnabled()) ? undefined : ["marks_reminder"])));
     return out;
   } catch (e: any) {
     console.warn("staffReportCardAlerts:", e?.message ?? e);

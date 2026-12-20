@@ -64,6 +64,15 @@ export const attendanceImportSchema = z.object({
   academic_year: year,
 });
 
+export const remindMarksSchema = z.object({
+  class_group_id: id,
+  term,
+  academic_year: year,
+  /** Only these subjects (default: every subject not yet submitted). */
+  subject_ids: z.array(id).max(100).optional(),
+});
+
+export type RemindMarksPayload = z.infer<typeof remindMarksSchema>;
 export type TransitionPayload = z.infer<typeof transitionSchema>;
 export type CycleSettingsPayload = z.infer<typeof cycleSettingsSchema>;
 export type SignoffPayload = z.infer<typeof signoffSchema>;

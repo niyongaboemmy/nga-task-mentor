@@ -63,6 +63,8 @@ import {
   userPermissions,
 } from "../utils/reportCardAccess";
 import { sendControllerError } from "../utils/controllerErrors";
+import { notify } from "../services/reportCardTemplates/notifications";
+import { localIdsForMis } from "../services/reportCardTemplates/people";
 import { countsInClass, decideCardAccess, isCardManager, missingMarksOf, recordControlEvents, releaseResolver, scopeValuesOf } from "../services/reportCardRelease";
 import { RELEASE_FIELDS } from "../services/tenantSettings";
 import type {
@@ -70,6 +72,7 @@ import type {
   SignoffPayload,
   TransitionPayload,
   AttendanceImportPayload,
+  RemindMarksPayload,
 } from "../validations/reportCardWorkflow.validation";
 
 /**
@@ -1464,6 +1467,8 @@ export const getClassPdf = async (req: Request, res: Response) => {
       .map((x) => Number(x))
       .filter((n) => Number.isInteger(n) && n > 0);
     if (only.length > 500) return res.status(400).json({ success: false, message: "Pick at most 500 cards to print." });
+    // A look at the cards as they stand: drafts with marks missing come too (each is watermarked PROVISIONAL).
+    const includeIncomplete = ["1", "true"].includes(String(req.query.include_incomplete ?? "").toLowerCase());
     const directory = await directoryFor(req);
     const group = directory.class_groups.find((g) => g.id === classGroupId);
     const roster = directory.rosters.get(classGroupId) ?? [];
@@ -1492,7 +1497,7 @@ export const getClassPdf = async (req: Request, res: Response) => {
         else skipped.not_released += 1;
         continue;
       }
-      if (release.settings.complete_marks_only && !isFrozen(c.status)) {
+      if (release.settings.complete_marks_only && !isFrozen(c.status) && !includeIncomplete) {
         const g = await computeCardGrades(c, gradingOf(scheme));
         computed.set(c.id!, g);
         if (!countsInClass(release.settings, g)) {
@@ -1534,5 +1539,85 @@ export const getClassPdf = async (req: Request, res: Response) => {
     res.status(200).send(pdf);
   } catch (error) {
     sendControllerError(res, error, "getClassPdf");
+  }
+};
+
+/**
+ * POST /report-cycles/remind-marks: nudge the teachers whose subjects still
+ * hold the class back (marks missing, nothing mapped, or not submitted). One
+ * bell notice per teacher per school day, naming their own subjects; sending
+ * it again the same day updates that notice instead of adding another.
+ */
+export const remindMarks = async (req: Request, res: Response) => {
+  try {
+    const body = req.body as RemindMarksPayload;
+    const directory = await directoryFor(req);
+    const group = directory.class_groups.find((g) => g.id === body.class_group_id);
+    const roster = directory.rosters.get(body.class_group_id) ?? [];
+    const visible = roster.length
+      ? await filterCardStudents(req, roster, ["REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE"], { minDepth: "detail" })
+      : [];
+    if (!visible.length) return res.status(404).json({ success: false, message: "No report cards for this class and term yet. Open the class to create them." });
+    const cards = await ReportCard.findAll({ where: { student_id: { [Op.in]: visible }, term: body.term, academic_year: body.academic_year } });
+    if (!cards.length) return res.status(404).json({ success: false, message: "No report cards for this class and term yet. Open the class to create them." });
+    const cycle = await findOrCreateCycle(body.class_group_id, body.term, body.academic_year, group?.name ?? null);
+    const scheme = await getReportCardScheme();
+    const missing = new Map<number, number>();
+    const mapped = new Set<number>();
+    for (const c of cards) {
+      const g = await computeCardGrades(c, gradingOf(scheme));
+      g.mappedSubjects.forEach((id) => mapped.add(id));
+      for (const [sid, n] of g.missingBySubject) missing.set(sid, (missing.get(sid) ?? 0) + n);
+    }
+    const submitted = new Set(
+      (await ReportCycleSubjectSignoff.findAll({ where: { cycle_id: cycle.id, status: "submitted" } })).map((s) => s.subject_id),
+    );
+    const wanted = body.subject_ids?.length ? new Set(body.subject_ids) : null;
+    const subjectIds = [...new Set<number>([...(directory.class_group_subjects.get(body.class_group_id) ?? []), ...mapped])].filter(
+      (sid) => !submitted.has(sid) && (!wanted || wanted.has(sid)),
+    );
+    const info = await resolveSubjectInfo(req, subjectIds);
+    // Teacher (MIS id) -> what they still owe in this class.
+    const owed = new Map<number, Array<{ name: string; missing: number; unmapped: boolean }>>();
+    for (const sid of subjectIds) {
+      const row = { name: info[sid]?.name ?? `Subject #${sid}`, missing: missing.get(sid) ?? 0, unmapped: !mapped.has(sid) };
+      for (const t of directory.class_subject_teachers.get(`${body.class_group_id}:${sid}`) ?? []) {
+        if (!owed.has(t.mis_user_id)) owed.set(t.mis_user_id, []);
+        owed.get(t.mis_user_id)!.push(row);
+      }
+    }
+    const local = await localIdsForMis([...owed.keys()]);
+    const cls = group?.name ?? cards.find((c) => c.class_name)?.class_name ?? `Class #${body.class_group_id}`;
+    const link = `/report-cards/${body.class_group_id}?term=${encodeURIComponent(body.term)}&year=${encodeURIComponent(body.academic_year)}`;
+    const sender = [(req as any).user?.first_name, (req as any).user?.last_name].filter(Boolean).join(" ").trim();
+    let teachers = 0;
+    for (const [misId, rows] of owed) {
+      const userId = local.get(misId);
+      if (!userId) continue;
+      const marks = rows.reduce((a, r) => a + r.missing, 0);
+      const parts = rows.map((r) => (r.unmapped ? `${r.name} (assessments not mapped)` : r.missing ? `${r.name} (${r.missing} missing)` : `${r.name} (ready to submit)`));
+      const sent = await notify([userId], {
+        kind: "marks_reminder",
+        scope: `cycle:${cycle.id}`,
+        title: `${cls}: your marks are needed for the report cards`,
+        message: `${marks ? `${marks} mark${marks === 1 ? "" : "s"} still to enter. ` : ""}${parts.join(", ")}.${sender ? ` Asked by ${sender}.` : ""}`,
+        link,
+        severity: "warning",
+        data: { cycle_id: cycle.id, missing: marks, subjects: rows.length },
+      });
+      if (sent) teachers += 1;
+    }
+    const unreachable = owed.size - teachers;
+    res.json({
+      success: true,
+      message: teachers
+        ? `Reminder sent to ${teachers} teacher${teachers === 1 ? "" : "s"}.${unreachable > 0 ? ` ${unreachable} could not be reached (no Task Mentor account yet).` : ""}`
+        : owed.size
+          ? "No reminder was sent: these teachers have no Task Mentor account yet."
+          : "No reminder was sent: no teacher is assigned to the open subjects in MIS.",
+      data: { teachers, unreachable: Math.max(0, unreachable), subjects: subjectIds.length },
+    });
+  } catch (error) {
+    sendControllerError(res, error, "remindMarks");
   }
 };
