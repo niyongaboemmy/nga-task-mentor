@@ -7,6 +7,7 @@ import { resolveCurrentAcademicPeriodNames } from "../utils/misUtils";
 import type { DashboardAlert } from "./instructorOverview.service";
 import type { StudentReminder } from "./studentOverview.service";
 import { decideCardAccess, releaseResolver } from "./reportCardRelease";
+import { ownCardStudentIds } from "../utils/reportCardAccess";
 import { studioEnabled } from "./reportCardTemplates/flags";
 import { studioBellAlerts } from "./reportCardTemplates/notifications";
 
@@ -24,7 +25,9 @@ export const REPORT_CARD_PAGE = "/report-cards";
 
 export async function studentReportCardReminders(userId: number, misUserId: number | null): Promise<StudentReminder[]> {
   try {
-    const ids = [userId, ...(misUserId != null ? [misUserId] : [])];
+    // Only ids that name this student (a local id can be another learner's MIS id).
+    const ids = await ownCardStudentIds({ id: userId, mis_user_id: misUserId });
+    if (!ids.length) return [];
     const since = new Date(Date.now() - FRESH_DAYS * 86_400_000);
     const found = await ReportCard.findAll({
       where: { student_id: { [Op.in]: ids }, status: "published", published_at: { [Op.gte]: since } },

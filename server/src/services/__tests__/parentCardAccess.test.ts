@@ -63,6 +63,7 @@ describe("decideParentTerm: every combination", () => {
     for (const termCards of BOOLS)
       for (const status of STATUSES)
         for (const audience of BOOLS)
+         for (const students of BOOLS)
           for (const download of BOOLS)
             for (const viewHold of BOOLS)
               for (const downloadHold of BOOLS)
@@ -70,22 +71,22 @@ describe("decideParentTerm: every combination", () => {
                   for (const action of ACTIONS) {
                     const theLink = l.link ? { ...l.link, term_cards: termCards } : null;
                     const c = card({ status, view_hold: viewHold, download_hold: downloadHold, print_hold: printHold });
-                    const s: ReleaseSettings = { ...on, audience_parent: audience, student_download: download };
+                    const s: ReleaseSettings = { ...on, audience_parent: audience, audience_student: students, student_download: download };
                     const want =
-                      l.live && termCards && status === "published" && audience && !viewHold && (action === "view" || (download && !downloadHold && !printHold));
+                      l.live && termCards && status === "published" && audience && students && !viewHold && (action === "view" || (download && !downloadHold && !printHold));
                     const got = decideParentTerm(action, theLink, c, s, NOW);
                     if (got.allowed !== want) {
-                      throw new Error(`link=${l.name} termCards=${termCards} ${status} audience=${audience} dl=${download} holds=${viewHold}/${downloadHold}/${printHold} ${action}: got ${codeOf(got)}`);
+                      throw new Error(`link=${l.name} termCards=${termCards} ${status} audience=${audience} students=${students} dl=${download} holds=${viewHold}/${downloadHold}/${printHold} ${action}: got ${codeOf(got)}`);
                     }
                     checked++;
                   }
-  it(`matches the rule in all ${checked} cases`, () => expect(checked).toBe(7 * 2 * 4 * 2 * 2 * 2 * 2 * 2 * 3));
+  it(`matches the rule in all ${checked} cases`, () => expect(checked).toBe(7 * 2 * 4 * 2 * 2 * 2 * 2 * 2 * 2 * 3));
 
   it("never opens a card the students' switch alone allows", () => {
     const s: ReleaseSettings = { ...on, audience_student: true, audience_parent: false };
     expect(codeOf(decideParentTerm("view", link(), card(), s, NOW))).toBe("AUDIENCE_OFF");
-    // ... and the students' switch being off does not close it for parents.
-    expect(codeOf(decideParentTerm("view", link(), card(), { ...on, audience_student: false }, NOW))).toBe("OK");
+    // ... and a card closed to students is closed to parents: they never see more than the learner.
+    for (const action of ACTIONS) expect(codeOf(decideParentTerm(action, link(), card(), { ...on, audience_student: false }, NOW))).toBe("AUDIENCE_OFF");
   });
 
   it("checks the link before the card, so a stranger learns nothing about the card", () => {
