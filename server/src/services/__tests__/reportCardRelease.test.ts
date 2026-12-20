@@ -37,10 +37,13 @@ describe("decideCardAccess", () => {
     }
   });
 
-  it("each audience follows its own switch", () => {
+  it("students and parents each have a switch, and closing students closes parents too", () => {
     const s = { ...on, audience_student: false };
     expect(codeOf(decideCardAccess("view", "student", card(), s))).toBe("AUDIENCE_OFF");
-    expect(codeOf(decideCardAccess("view", "parent", card(), s))).toBe("OK");
+    for (const action of ["view", "download", "print"] as const) expect(codeOf(decideCardAccess(action, "parent", card(), s))).toBe("AUDIENCE_OFF");
+    // Staff are not touched by the students' switch.
+    expect(codeOf(decideCardAccess("view", "teacher", card(), s))).toBe("OK");
+    expect(codeOf(decideCardAccess("view", "manager", card(), s))).toBe("OK");
     const p = { ...on, audience_parent: false };
     expect(codeOf(decideCardAccess("view", "parent", card(), p))).toBe("AUDIENCE_OFF");
     expect(codeOf(decideCardAccess("view", "student", card(), p))).toBe("OK");

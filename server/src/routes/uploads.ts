@@ -1,6 +1,7 @@
 import { flagNoCard } from "../services/reportCardStudentsOff";
 import crypto from "crypto";
 import { decideCardAccess, releaseResolver } from "../services/reportCardRelease";
+import { ownCardStudentIds } from "../utils/reportCardAccess";
 import fs from "fs";
 import path from "path";
 import { NextFunction, Request, Response, Router } from "express";
@@ -140,29 +141,26 @@ export async function authorizeUpload(req: Request, subpath: string): Promise<bo
   }
 
   if (kind === "report-cards") {
-    if (perms(req).has("REPORT_CARDS_VIEW_ALL") || isSchoolAdmin(req)) {
-      // Staff: only a print hold keeps a stored PDF back.
-      const held = (await sequelize.query(`SELECT id FROM report_cards WHERE pdf_path = :p AND print_hold = 1 LIMIT 1`, {
-        replacements: { p: subpath },
-        type: QueryTypes.SELECT,
-      })) as unknown[];
-      return held.length === 0;
-    }
-    // A stored PDF follows the card's release rules: published, open to students, no hold on the student.
+    // A stored PDF follows the card's release rules, the same as a fresh download
+    // (services/reportCardRelease.ts): who is asking, published, the switches, the holds.
     const rows = (await sequelize.query(
-      `SELECT student_id, status, view_hold, download_hold, print_hold, class_group_id, grade_id, term, academic_year FROM report_cards WHERE pdf_path = :p LIMIT 5`,
+      `SELECT id, student_id, status, view_hold, download_hold, print_hold, class_group_id, grade_id, term, academic_year FROM report_cards WHERE pdf_path = :p LIMIT 5`,
       { replacements: { p: subpath }, type: QueryTypes.SELECT },
-    )) as Array<{ student_id: number; status: string; view_hold: number; download_hold: number; print_hold: number; class_group_id: number | null; grade_id: number | null; term: string; academic_year: string }>;
-    const own = [Number(req.user.id), Number(req.user.mis_user_id)].filter((n) => n > 0);
-    const mine = rows.filter((r) => own.includes(Number(r.student_id)));
-    if (!mine.length) return false;
-    await flagNoCard(mine);
-    const release = await releaseResolver(mine);
-    return mine.every(
+    )) as Array<{ id: number; student_id: number; status: string; view_hold: number; download_hold: number; print_hold: number; class_group_id: number | null; grade_id: number | null; term: string; academic_year: string }>;
+    const staff = perms(req).has("REPORT_CARDS_VIEW_ALL") || isSchoolAdmin(req);
+    const manager = isSchoolAdmin(req) || ["REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_PUBLISH"].some((c) => perms(req).has(c));
+    const own = staff ? [] : await ownCardStudentIds(req.user);
+    const cards = staff ? rows : rows.filter((r) => own.includes(Number(r.student_id)));
+    // No card row: nothing vouches for the file, so only the school's managers open it.
+    if (!cards.length) return staff && manager && rows.length === 0;
+    await flagNoCard(cards);
+    const release = await releaseResolver(cards);
+    const audience = staff ? (manager ? "manager" : "teacher") : "student";
+    return cards.every(
       (r) =>
         decideCardAccess(
           "download",
-          "student",
+          audience,
           { status: r.status, view_hold: !!r.view_hold, download_hold: !!r.download_hold, print_hold: !!r.print_hold, no_card: (r as any).no_card === true },
           release(r).settings,
         ).allowed,

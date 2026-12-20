@@ -303,8 +303,25 @@ describe("the program's rules for each term", () => {
   it("is not opened by the students' switch", async () => {
     await classRule(T1, { audience_parent: false, audience_student: true });
     expect((await termCard(T1)).status).toBe(403);
+  });
+
+  it("a card closed to students is closed to the parent too: on screen, as a PDF, in the year card and in the list", async () => {
+    await classRule(T3, { audience_parent: true, audience_student: true });
+    await setCard(T3, { status: "published", published_at: new Date() });
+    expect((await yearCard()).status).toBe(200);
     await classRule(T1, { audience_parent: true, audience_student: false });
-    expect((await termCard(T1)).status).toBe(200);
+    for (const res of [await termCard(T1), await termPdf(T1), await yearCard(), await yearPdf()]) {
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe("AUDIENCE_OFF");
+      expectNoCard(res);
+    }
+    const list = await overview();
+    expect(list.status).toBe(200);
+    const row = (list.body.data.terms ?? []).find((t: any) => t.term === T1);
+    expect(row).toBeDefined();
+    expect(JSON.stringify(row)).toMatch(/AUDIENCE_OFF/);
+    // The other terms stay open: the rule is per term.
+    expect((await termCard(T2)).status).toBe(200);
   });
 
   it("with downloads off: reads on screen, gets no PDF", async () => {

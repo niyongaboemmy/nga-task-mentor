@@ -186,12 +186,12 @@ export const RELEASE_COPY: Record<ReleaseField, { label: string; hint: string; t
   audience_student: {
     label: "Students can see their card",
     hint: "Students open their published card from their dashboard.",
-    tip: "Approving and publishing make a card official. This switch decides whether students can open it. Off: the card stays published, but students see \"Not released yet\".",
+    tip: "Approving and publishing make a card official. This switch decides whether students can open it. Off: the card stays published, but students see \"Not released yet\", and so do their parents.",
   },
   audience_parent: {
     label: "Parents can see their child's card",
-    hint: "Parents and guardians open the published card of their child.",
-    tip: "Decides whether a parent or guardian linked to the student can open the published card. It does not change what the student sees.",
+    hint: "Parents and guardians open the published card of their child. Needs \"Students can see their card\" on.",
+    tip: "Decides whether a parent or guardian linked to the student can open the published card. Parents never see more than the student: when students cannot see the card, parents cannot either, whatever this switch says.",
   },
   audience_teacher: {
     label: "Teachers can see published cards",

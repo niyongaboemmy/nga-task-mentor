@@ -58,7 +58,8 @@ const AUDIENCE_FIELD: Record<"student" | "parent" | "teacher", ReleaseField> = {
  *   1. a print hold stops every PDF and print-out, for everyone;
  *   2. staff who review, approve or publish the card always see it;
  *   3. teachers work on unpublished cards; the published card follows their switch;
- *   4. students and parents: published, their switch on, no hold on the student.
+ *   4. students and parents: published, their switch on, no hold on the student;
+ *      parents also need the students' switch on (they never see more than the learner).
  */
 export function decideCardAccess(action: AccessAction, audience: Audience, card: CardAccessFacts, settings: ReleaseSettings): AccessDecision {
   if (card.no_card && (action !== "view" || audience === "student" || audience === "parent")) {
@@ -75,6 +76,10 @@ export function decideCardAccess(action: AccessAction, audience: Audience, card:
     return { allowed: true };
   }
   if (card.status !== "published") return refuse("NOT_PUBLISHED", "This report card has not been published yet");
+  // A parent never sees more than the learner: a card closed to students is closed to parents too.
+  if (audience === "parent" && !settings.audience_student) {
+    return refuse("AUDIENCE_OFF", "The report card is ready, but the school has not released it to students and parents yet.");
+  }
   if (!settings[AUDIENCE_FIELD[audience]]) {
     return refuse(
       "AUDIENCE_OFF",

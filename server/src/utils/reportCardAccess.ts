@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { Op } from "sequelize";
 import type { Target } from "../vendor/nga-access";
 import { denyResponse, once, scopedAllow, scopedFilter } from "../access/policy";
 import { allowedStudentIds, reportCardStudentMisIds, studentTarget } from "../access/targets";
@@ -57,25 +58,54 @@ export const reportCardReadAccess = async (
   return { allowed: own, canViewAll: false };
 };
 
-/** Legacy "own": the caller is this student (local id or MIS id). */
-export async function isOwnStudent(req: Request, studentId: number): Promise<boolean> {
-  const user = (req as any).user;
-  if (!user) return false;
-  if (Number(user.id) === studentId) return true;
-  if (user.mis_user_id != null && Number(user.mis_user_id) === studentId) return true;
-  return false;
+/**
+ * The ids a signed-in user's own cards may be keyed on. A card's student_id is
+ * a MIS id (the usual case) or, on old cards, a local account id, and the two
+ * number ranges overlap: local account 29 and MIS learner 29 are often two
+ * different people. A number that is somebody's MIS id always names that
+ * learner (the same rule as utils/reportCardScores.resolveCardStudent), so the
+ * caller's local id counts only when no other account carries it as a MIS id.
+ */
+export async function ownCardStudentIds(user: { id?: unknown; mis_user_id?: unknown } | null | undefined): Promise<number[]> {
+  if (!user) return [];
+  const local = Number(user.id);
+  const mis = user.mis_user_id != null ? Number(user.mis_user_id) : null;
+  const ids: number[] = [];
+  if (mis != null && Number.isInteger(mis) && mis > 0) ids.push(mis);
+  if (Number.isInteger(local) && local > 0 && local !== mis) {
+    const taken = await User.count({ where: { mis_user_id: local, id: { [Op.ne]: local } } });
+    if (taken === 0) ids.push(local);
+  }
+  return ids;
 }
 
-/** Every id a student's cards may be keyed on (MIS id + linked local ids, legacy). */
+/** Legacy "own": the caller is this student (their MIS id, or their local id when it names nobody else). */
+export async function isOwnStudent(req: Request, studentId: number): Promise<boolean> {
+  return (await ownCardStudentIds((req as any).user)).includes(studentId);
+}
+
+/**
+ * Every id a student's cards may be keyed on: the id itself, plus the linked
+ * local account ids (old cards), except a local id that is another learner's
+ * MIS id: a card under that number is the other learner's.
+ */
 export async function cardStudentIds(studentId: number): Promise<number[]> {
   const users = await User.findAll({
     where: { mis_user_id: studentId },
     attributes: ["id"],
     raw: true,
   });
+  const linked = users.map((u: any) => Number(u.id)).filter((id) => id !== studentId);
+  if (users.length > 0) {
+    const others = linked.length
+      ? await User.findAll({ where: { mis_user_id: { [Op.in]: linked } }, attributes: ["mis_user_id"], raw: true })
+      : [];
+    const taken = new Set(others.map((u: any) => Number(u.mis_user_id)));
+    return [studentId, ...linked.filter((id) => !taken.has(id))];
+  }
   const self = await User.findByPk(studentId, { attributes: ["id", "mis_user_id"], raw: true });
-  const ids = new Set<number>([studentId, ...users.map((u: any) => Number(u.id))]);
-  if (self && (self as any).mis_user_id != null && users.length === 0) ids.add(Number((self as any).mis_user_id));
+  const ids = new Set<number>([studentId]);
+  if (self && (self as any).mis_user_id != null) ids.add(Number((self as any).mis_user_id));
   return [...ids];
 }
 
