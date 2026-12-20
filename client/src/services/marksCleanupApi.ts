@@ -24,6 +24,8 @@ export interface EmptyAssessment {
   expected: number | null;
   submissions: number;
   locked: boolean;
+  /** draft / removed: not published, yet still on the report card (older servers omit it). */
+  state?: "live" | "draft" | "removed";
   url: string;
 }
 
