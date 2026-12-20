@@ -267,6 +267,19 @@ describe("subjects switched off for a term", () => {
     expect(Array.isArray(row.waiting_subjects[0].teachers)).toBe(true);
   });
 
+  it("counts the class teacher comments written so far", async () => {
+    const before = (await auth(request(app).get(`/api/report-cycles?${q}`))).body.data.classes.find((c: any) => c.class_group_id === CG);
+    expect(before.comments_written).toBe(0);
+    // A comment of spaces only is not a comment.
+    await ReportCard.update({ class_teacher_comment: "   " }, { where: { student_id: STUDENT_B, ...period } });
+    const blank = (await auth(request(app).get(`/api/report-cycles?${q}`))).body.data.classes.find((c: any) => c.class_group_id === CG);
+    expect(blank.comments_written).toBe(0);
+    await ReportCard.update({ class_teacher_comment: "Works steadily." }, { where: { student_id: STUDENT_B, ...period } });
+    const after = (await auth(request(app).get(`/api/report-cycles?${q}`))).body.data.classes.find((c: any) => c.class_group_id === CG);
+    expect(after.comments_written).toBe(1);
+    await ReportCard.update({ class_teacher_comment: null }, { where: { student_id: STUDENT_B, ...period } });
+  });
+
   it("leaves it out of the school report", async () => {
     const res = await auth(request(app).get(`/api/reports/school?${q}&include_drafts=1&fresh=1`));
     expect(res.status).toBe(200);

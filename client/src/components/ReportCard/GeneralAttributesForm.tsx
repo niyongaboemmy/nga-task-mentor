@@ -178,7 +178,15 @@ export interface GeneralAttributesFormProps {
   hideHeading?: boolean;
   /** "list": one light row per student, edited in a popup (default). "grid": every field of every student at once. */
   defaultView?: "list" | "grid";
+  /** Start on one of the "what is missing" filters (a link from the class page). */
+  initialShow?: EntryFilter;
+  /** Open this student's edit popup straight away. */
+  openStudentId?: number;
 }
+
+export type EntryFilter = "all" | "nocomment" | "norating" | "noattendance" | "unsaved";
+// eslint-disable-next-line react-refresh/only-export-components
+export const ENTRY_FILTERS: EntryFilter[] = ["all", "nocomment", "norating", "noattendance", "unsaved"];
 
 /** "Aline Uwase" -> "Aline": what replaces [NAME] in an AI draft. */
 // eslint-disable-next-line react-refresh/only-export-components
@@ -1041,6 +1049,8 @@ export default function GeneralAttributesForm({
   onImportAttendance,
   hideHeading = false,
   defaultView = "list",
+  initialShow = "all",
+  openStudentId,
 }: GeneralAttributesFormProps) {
   const [formState, setFormState] = useState<Record<number, StudentFormState>>(() =>
     buildInitialState(students, initialData),
@@ -1058,12 +1068,12 @@ export default function GeneralAttributesForm({
   const formStateRef = useRef(formState);
   formStateRef.current = formState;
   const [query, setQuery] = useState("");
-  const [show, setShow] = useState<"all" | "todo" | "nocomment" | "saved">("all");
+  const [show, setShow] = useState<EntryFilter>(initialShow);
   const [historyFor, setHistoryFor] = useState<StudentRow | null>(null);
   const [view, setView] = useState<"list" | "grid">(defaultView);
   // The bulk tools (fill days, import, AI drafts) stay out of the way until asked for.
   const [toolsOpen, setToolsOpen] = useState(defaultView === "grid");
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(() => (openStudentId && students.some((x) => x.id === openStudentId) ? openStudentId : null));
   // Full screen: the whole window for the table, Esc to leave.
   const [fullscreen, setFullscreen] = useState(false);
   useEffect(() => {
@@ -1340,7 +1350,20 @@ export default function GeneralAttributesForm({
 
   const savedCount = editableStudents.filter((s) => formState[s.id]?.saved).length;
   const allSaved = editableStudents.length > 0 && savedCount === editableStudents.length;
-  const progressPct = editableStudents.length > 0 ? Math.round((savedCount / editableStudents.length) * 100) : 0;
+  // What each card still needs, from what is on the card now (not from this visit's saves).
+  const hasComment = (id: number) => !!formState[id]?.comment.trim();
+  const hasRatings = (id: number) => attributes.every((a) => !!formState[id]?.attributes[a]);
+  const hasAttendance = (id: number) => {
+    const a = formState[id]?.attendance;
+    return !!a && a.present + a.absent + a.excused + a.late + a.sick > 0;
+  };
+  const isUnsaved = (id: number) => !!formState[id]?.dirty && !formState[id]?.saved;
+  const meters: Array<{ key: EntryFilter; label: string; done: number }> = [
+    { key: "nocomment", label: "Comments", done: students.filter((x) => hasComment(x.id)).length },
+    ...(attributes.length ? [{ key: "norating" as EntryFilter, label: "Ratings", done: students.filter((x) => hasRatings(x.id)).length }] : []),
+    { key: "noattendance", label: "Attendance", done: students.filter((x) => hasAttendance(x.id)).length },
+  ];
+  const unsavedCount = editableStudents.filter((x) => isUnsaved(x.id)).length;
   const lockedCount = students.length - editableStudents.length;
 
   const filteredStudents = useMemo(() => {
@@ -1348,12 +1371,13 @@ export default function GeneralAttributesForm({
     return students.filter((s) => {
       if (q && !s.name.toLowerCase().includes(q)) return false;
       const row = formState[s.id];
-      if (show === "todo") return !isLocked(s.id) && !row?.saved;
-      if (show === "saved") return !!row?.saved;
+      if (show === "unsaved") return !isLocked(s.id) && !!row?.dirty && !row?.saved;
       if (show === "nocomment") return !row?.comment.trim();
+      if (show === "norating") return !attributes.every((a) => !!row?.attributes[a]);
+      if (show === "noattendance") return !row || row.attendance.present + row.attendance.absent + row.attendance.excused + row.attendance.late + row.attendance.sick <= 0;
       return true;
     });
-  }, [students, query, show, formState, isLocked]);
+  }, [students, query, show, formState, isLocked, attributes]);
   const filteredEditable = filteredStudents.filter((s) => !isLocked(s.id));
 
   // Bulk actions — rating a class of 18+ students one radio at a time is the
@@ -1602,23 +1626,45 @@ export default function GeneralAttributesForm({
           </div>
         )}
 
-        {editableStudents.length > 0 && (
-          <div className="mt-5 space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-text-secondary-light dark:text-text-secondary-dark/60">
-              <span className="flex items-center gap-1.5">
-                <UserCheck className="w-3.5 h-3.5" />
-                Saved progress
-              </span>
-              <span className="font-semibold text-text-primary-light dark:text-text-secondary-dark">{progressPct}%</span>
-            </div>
-            <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/[0.08] overflow-hidden">
-              <motion.div
-                className="h-full rounded-full bg-blue-500"
-                initial={{ width: 0 }}
-                animate={{ width: `${progressPct}%` }}
-                transition={{ duration: 0.6, ease: "easeOut" }}
-              />
-            </div>
+        {students.length > 0 && (
+          <div className="mt-5 grid gap-2 sm:grid-cols-3" data-testid="entry-meters">
+            {meters.map((m) => {
+              const left = students.length - m.done;
+              const pct = Math.round((m.done / students.length) * 100);
+              const on = show === m.key;
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  onClick={() => setShow(on || left === 0 ? "all" : m.key)}
+                  aria-pressed={on}
+                  data-testid={`meter-${m.key}`}
+                  title={left ? `Show the ${left} without ${m.label.toLowerCase()}` : `${m.label}: all done`}
+                  className={`rounded-2xl border px-3 py-2 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50 ${
+                    on ? "border-blue-500 bg-blue-50 dark:bg-blue-500/10" : "border-slate-200 hover:border-blue-300 dark:border-white/10"
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 font-semibold text-text-primary-light dark:text-white/85">
+                      {left === 0 ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" aria-hidden /> : null}
+                      {m.label}
+                    </span>
+                    <span className="tabular-nums text-text-secondary-light dark:text-text-secondary-dark/70">
+                      {m.done}/{students.length}
+                      {left ? <span className="ml-1.5 font-semibold text-orange-600 dark:text-orange-300">{left} left</span> : null}
+                    </span>
+                  </span>
+                  <span className="mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/[0.08]">
+                    <motion.span
+                      className={`block h-full rounded-full ${left === 0 ? "bg-emerald-500" : "bg-blue-500"}`}
+                      initial={{ width: 0 }}
+                      animate={{ width: `${pct}%` }}
+                      transition={{ duration: 0.6, ease: "easeOut" }}
+                    />
+                  </span>
+                </button>
+              );
+            })}
           </div>
         )}
 
@@ -1627,10 +1673,11 @@ export default function GeneralAttributesForm({
             {(
               [
                 ["all", "All", students.length],
-                ["todo", "To save", editableStudents.filter((s) => !formState[s.id]?.saved).length],
-                ["nocomment", "No comment", students.filter((s) => !formState[s.id]?.comment.trim()).length],
-                ["saved", "Saved", savedCount],
-              ] as const
+                ["nocomment", "No comment", students.length - meters[0].done],
+                ...(attributes.length ? ([["norating", "No ratings", students.filter((x) => !hasRatings(x.id)).length]] as Array<[EntryFilter, string, number]>) : []),
+                ["noattendance", "No attendance", students.filter((x) => !hasAttendance(x.id)).length],
+                ...(unsavedCount ? ([["unsaved", "Not saved", unsavedCount]] as Array<[EntryFilter, string, number]>) : []),
+              ] as Array<[EntryFilter, string, number]>
             ).map(([key, label, n]) => (
               <button
                 key={key}
@@ -1641,7 +1688,7 @@ export default function GeneralAttributesForm({
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/50 ${
                   show === key
                     ? "border-blue-600 bg-blue-600 text-white"
-                    : key === "nocomment" && n > 0
+                    : (key === "nocomment" || key === "unsaved") && n > 0
                       ? "border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100 dark:border-orange-400/40 dark:bg-orange-500/10 dark:text-orange-300"
                       : "border-slate-200 bg-white text-text-secondary-light hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-text-secondary-dark"
                 }`}

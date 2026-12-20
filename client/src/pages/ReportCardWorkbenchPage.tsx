@@ -445,6 +445,9 @@ export default function ReportCardWorkbenchPage() {
   };
   const [confirmFlow, setConfirmFlow] = useState<{ action: "review" | "approve"; cards: WorkbenchStudent[] } | null>(null);
   const commentsUrl = `/report-cards/${classGroupId}/comments?term=${encodeURIComponent(term)}&year=${encodeURIComponent(year)}`;
+  /** The entry page, already filtered to what is missing or opened on one student. */
+  const commentsLink = (show?: "nocomment" | "norating" | "noattendance", studentId?: number) =>
+    `${commentsUrl}${show ? `&show=${show}` : ""}${studentId ? `&student=${studentId}` : ""}`;
   const goToSubjects = () => {
     setPickedStep(0);
     subjectsRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
@@ -482,6 +485,9 @@ export default function ReportCardWorkbenchPage() {
     const allReminded = remindIds.length > 0 && remindIds.every((id) => reminded.has(id));
     const attrs = data.scheme.attributes.length;
     const commented = students.filter((s) => s.has_comment && s.attributes_rated >= attrs).length;
+    // The step counts what its name says (comments); ratings keep it open until they are in too.
+    const written = students.filter((s) => s.has_comment).length;
+    const rated = students.filter((s) => s.attributes_rated >= attrs).length;
     const readyCards = students.filter((s) => s.card.status === "draft" && s.blockers.length === 0 && !isLeftOut(s));
     const reviewedCards = students.filter((s) => s.card.status === "reviewed" && !isLeftOut(s));
     const approvedCards = students.filter((s) => s.card.status === "approved" && !s.card.publish_at && !isLeftOut(s));
@@ -512,10 +518,23 @@ export default function ReportCardWorkbenchPage() {
       {
         key: "comments",
         title: "Comments",
-        done: commented,
+        done: written,
         total,
-        detail: commented < total ? `${plural(total - commented, "card")} without a full comment and ${attrs} attributes.` : "Every card has its comment and attributes.",
-        action: data.can.comment && commented < total ? { label: "Write comments", to: commentsUrl, primary: true } : null,
+        open: commented < total,
+        note: total > 0 && written >= total && rated < total ? "Ratings left" : undefined,
+        pct: total ? ((written + rated) / (2 * total)) * 100 : 0,
+        detail:
+          written < total
+            ? `${plural(total - written, "card")} still ${total - written === 1 ? "needs" : "need"} a comment.`
+            : rated < total
+              ? `Every comment is written. ${plural(total - rated, "card")} still ${total - rated === 1 ? "needs" : "need"} behaviour ratings.`
+              : "Every card has its comment and ratings.",
+        action:
+          data.can.comment && commented < total
+            ? written < total
+              ? { label: "Write comments", to: commentsLink("nocomment"), primary: true }
+              : { label: "Rate behaviour", to: commentsLink("norating"), primary: true }
+            : null,
       },
       {
         key: "review",
@@ -602,8 +621,9 @@ export default function ReportCardWorkbenchPage() {
       case "SUBJECT_EMPTY":
         return { label: "Go to subjects", go: goToSubjects };
       case "NO_COMMENT":
+        return { label: "Write comments", go: () => navigate(commentsLink("nocomment")) };
       case "ATTRIBUTES_INCOMPLETE":
-        return { label: "Write comments", go: () => navigate(commentsUrl) };
+        return { label: "Rate behaviour", go: () => navigate(commentsLink("norating")) };
       case "NO_ATTENDANCE":
         return { label: "Import attendance", go: () => void importAttendance() };
       default:
@@ -628,6 +648,11 @@ export default function ReportCardWorkbenchPage() {
             <Button variant="secondary" size="sm" onClick={() => void load()} loading={loading} aria-label="Refresh">
               <RefreshCw className="h-4 w-4" />
             </Button>
+            {data?.can.comment ? (
+              <Button variant="secondary" size="sm" onClick={() => navigate(commentsUrl)} data-testid="open-comments" title="Comments, behaviour ratings and attendance for this class">
+                <MessageSquareText className="h-4 w-4" /> Comments
+              </Button>
+            ) : null}
             <Button size="sm" onClick={() => setPreview(students[0] ?? null)} disabled={!students.length} data-testid="preview-cards" title="See each student's card as it stands today">
               <Eye className="h-4 w-4" /> Preview report cards
               {students.length ? <span className="rounded-full bg-white/20 px-2 text-[11px] font-bold tabular-nums">{students.length}</span> : null}
@@ -868,30 +893,59 @@ export default function ReportCardWorkbenchPage() {
                       <div className="grid gap-3 sm:grid-cols-3" data-testid="class-teacher-rings">
                         {(
                           [
-                            ["Comments", students.filter((x) => x.has_comment).length, "written"],
+                            ["Comments", students.filter((x) => x.has_comment).length, "written", "nocomment", "Write"],
                             ...(data.scheme.attributes.length
-                              ? ([["Behaviour ratings", students.filter((x) => x.attributes_rated >= data.scheme.attributes.length).length, "rated"]] as Array<[string, number, string]>)
+                              ? ([["Behaviour ratings", students.filter((x) => x.attributes_rated >= data.scheme.attributes.length).length, "rated", "norating", "Rate"]] as Array<
+                                  [string, number, string, "nocomment" | "norating" | "noattendance", string]
+                                >)
                               : []),
-                            ["Attendance", students.filter((x) => x.attendance_days > 0).length, "recorded"],
-                          ] as Array<[string, number, string]>
-                        ).map(([label, n, word]) => (
-                          <div key={label} className="flex items-center gap-3 rounded-2xl border border-gray-200 p-3 dark:border-panel-line">
-                            <Ring pct={total ? (n / total) * 100 : 0} size={56} stroke={5} tone={n >= total && total > 0 ? "green" : "blue"}>
-                              <span className={`text-xs font-bold tabular-nums ${TEXT}`}>{total ? Math.round((n / total) * 100) : 0}%</span>
-                            </Ring>
-                            <span className="min-w-0 flex-1">
-                              <span className={`block truncate text-sm font-semibold ${TEXT}`}>{label}</span>
-                              <span className={`block text-xs tabular-nums ${MUTED}`}>
-                                {n} of {total} {word}
+                            ["Attendance", students.filter((x) => x.attendance_days > 0).length, "recorded", "noattendance", "Record"],
+                          ] as Array<[string, number, string, "nocomment" | "norating" | "noattendance", string]>
+                        ).map(([label, n, word, show, verb]) => {
+                          const full = n >= total && total > 0;
+                          const body = (
+                            <>
+                              <Ring pct={total ? (n / total) * 100 : 0} size={56} stroke={5} tone={full ? "green" : "blue"}>
+                                <span className={`text-xs font-bold tabular-nums ${TEXT}`}>{total ? Math.round((n / total) * 100) : 0}%</span>
+                              </Ring>
+                              <span className="min-w-0 flex-1">
+                                <span className={`block truncate text-sm font-semibold ${TEXT}`}>{label}</span>
+                                <span className={`block text-xs tabular-nums ${MUTED}`}>
+                                  {n} of {total} {word}
+                                </span>
                               </span>
-                            </span>
-                            {label === "Attendance" && n < total ? (
-                              <button type="button" onClick={() => void importAttendance()} disabled={importing} className={`${PILL_QUIET} min-h-[36px] px-3 text-[13px]`}>
-                                Import
-                              </button>
-                            ) : null}
-                          </div>
-                        ))}
+                            </>
+                          );
+                          return (
+                            <div key={label} className="flex items-center gap-2 rounded-2xl border border-gray-200 p-1.5 transition-colors hover:border-blue-500 dark:border-panel-line" data-testid={`ring-${show}`}>
+                              {data.can.comment ? (
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(commentsLink(full ? undefined : show))}
+                                  aria-label={full ? `${label}: open` : `${verb} ${label.toLowerCase()} for ${total - n} ${total - n === 1 ? "student" : "students"}`}
+                                  className="group flex min-w-0 flex-1 items-center gap-3 rounded-full p-1.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                                >
+                                  {body}
+                                  <span
+                                    className={`flex flex-none items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-semibold ${
+                                      full ? MUTED : "bg-blue-600 text-white"
+                                    }`}
+                                  >
+                                    {full ? "Edit" : `${verb} ${total - n}`}
+                                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                                  </span>
+                                </button>
+                              ) : (
+                                <div className="flex min-w-0 flex-1 items-center gap-3 p-1.5">{body}</div>
+                              )}
+                              {label === "Attendance" && !full ? (
+                                <button type="button" onClick={() => void importAttendance()} disabled={importing} className={`${PILL_QUIET} mr-1 min-h-[36px] px-3 text-[13px]`}>
+                                  Import
+                                </button>
+                              ) : null}
+                            </div>
+                          );
+                        })}
                       </div>
                     ) : null}
 
@@ -1194,7 +1248,27 @@ export default function ReportCardWorkbenchPage() {
                         {s.average != null ? String(Number(s.average.toFixed(2))) : "—"}
                       </td>
                       <td className="px-2 py-2 text-center">
-                        {s.has_comment ? <CheckCircle2 className="mx-auto h-4 w-4 text-emerald-600" aria-label="Comment written" /> : <span className="text-text-secondary-light/60">—</span>}
+                        {data.can.comment && s.card.editable ? (
+                          <Tooltip label={s.has_comment ? "Edit comment" : "Add comment"}>
+                            <button
+                              type="button"
+                              onClick={() => navigate(commentsLink(undefined, s.student_id))}
+                              data-testid={`comment-${s.student_id}`}
+                              aria-label={`${s.has_comment ? "Edit" : "Add"} comment for ${s.name}`}
+                              className={`mx-auto inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                                s.has_comment
+                                  ? "text-emerald-600 hover:bg-gray-100 dark:hover:bg-white/10"
+                                  : "border border-orange-300 text-orange-700 hover:bg-orange-50 dark:border-orange-400/40 dark:text-orange-300 dark:hover:bg-orange-500/10"
+                              }`}
+                            >
+                              {s.has_comment ? <CheckCircle2 className="h-4 w-4" /> : "Add"}
+                            </button>
+                          </Tooltip>
+                        ) : s.has_comment ? (
+                          <CheckCircle2 className="mx-auto h-4 w-4 text-emerald-600" aria-label="Comment written" />
+                        ) : (
+                          <span className="text-text-secondary-light/60">—</span>
+                        )}
                       </td>
                       <td className="px-2 py-2 text-center tabular-nums text-text-secondary-light dark:text-text-secondary-dark">
                         {s.attributes_rated}/{data.scheme.attributes.length}

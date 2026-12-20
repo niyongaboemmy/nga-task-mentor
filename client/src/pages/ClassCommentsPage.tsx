@@ -6,7 +6,7 @@ import PageHeader from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
 import EmptyState from "../components/ui/EmptyState";
 import { Skeleton } from "../components/ui/Skeleton";
-import GeneralAttributesForm, { type StudentInitialData } from "../components/ReportCard/GeneralAttributesForm";
+import GeneralAttributesForm, { ENTRY_FILTERS, type EntryFilter, type StudentInitialData } from "../components/ReportCard/GeneralAttributesForm";
 import { ReportCardApiService, type AttributeRating } from "../services/reportCardApi";
 import { ReportCardWorkflowApi, apiMessage, type WorkbenchData } from "../services/reportCardWorkflowApi";
 import { useAuth } from "../contexts/AuthContext";
@@ -97,8 +97,8 @@ export default function ClassCommentsPage() {
         icon={<MessageSquareText className="h-6 w-6 text-blue-600" />}
         description={`${term} ${year} — only draft cards can be changed.`}
         actions={
-          <Link to={back} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
-            <ArrowLeft className="h-4 w-4" /> Back to workbench
+          <Link to={back} className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 px-3 py-1.5 text-sm font-medium hover:bg-gray-50 dark:border-white/10 dark:hover:bg-white/5">
+            <ArrowLeft className="h-4 w-4" /> Back to class
           </Link>
         }
       />
@@ -123,6 +123,8 @@ export default function ClassCommentsPage() {
           lockedStudentIds={locked}
           onImportAttendance={importAttendance}
           hideHeading
+          initialShow={ENTRY_FILTERS.includes(params.get("show") as EntryFilter) ? (params.get("show") as EntryFilter) : "all"}
+          openStudentId={Number(params.get("student")) || undefined}
         />
       )}
     </div>
