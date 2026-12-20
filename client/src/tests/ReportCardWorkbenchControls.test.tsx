@@ -233,7 +233,10 @@ describe("workbench: who is counted and what is on hold", () => {
     api.workbench.mockResolvedValue({ success: true, data: wb });
     renderWorkbench();
     const chip = await screen.findByTestId("not-counted-102");
-    expect(chip).toHaveTextContent("Not counted");
+    expect(chip).toHaveTextContent("No position");
+    // The row says marks are missing; the card itself is not held back.
+    expect(screen.getByTestId("marks-missing-102")).toHaveTextContent("1 mark missing");
+    expect(screen.queryByTestId("marks-missing-101")).toBeNull();
     expect(chip).toHaveAttribute("aria-label", expect.stringContaining("A mark is missing, so this student is left out of the class average and positions"));
     expect(screen.queryByTestId("not-counted-101")).toBeNull();
     expect(screen.getByTestId("counted-summary")).toHaveTextContent("1 of 2 counted");
@@ -245,6 +248,8 @@ describe("workbench: who is counted and what is on hold", () => {
     await screen.findByTestId("workbench-matrix");
     expect(screen.queryByTestId("not-counted-102")).toBeNull();
     expect(screen.queryByTestId("counted-summary")).toBeNull();
+    // Marks missing is still said on the row, with the switch off too.
+    expect(screen.getByTestId("marks-missing-102")).toHaveTextContent("1 mark missing");
   });
 
   it("shows why a card won't print and links to where access is managed", async () => {

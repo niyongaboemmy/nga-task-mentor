@@ -255,25 +255,7 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
         continue;
       }
       let readiness: ReadinessFacts | null = null;
-      // Marks can change between review and approval (a reviewed card is not locked the way an approved one is).
-      if (action === "approve") {
-        const g = await computeCardGrades(card, gradingOf(scheme));
-        gradesOf.set(card.id!, g);
-        const missing = missingMarksOf(g);
-        if (missing > 0) {
-          const message = `${missing} mark${missing === 1 ? " is" : "s are"} missing since the review. Return the card to draft, record ${missing === 1 ? "it" : "them"} (or mark absent / exempt), then review again.`;
-          results.push({
-            report_card_id: id,
-            student_id: card.student_id,
-            ok: false,
-            status: card.status,
-            code: "NOT_READY",
-            message,
-            blockers: [{ code: "MISSING_MARKS", message }],
-          });
-          continue;
-        }
-      }
+      // Marks still missing never stop a card: it is approved and published like any other.
       if (action === "review") {
         const g = await computeCardGrades(card, gradingOf(scheme));
         gradesOf.set(card.id!, g);
@@ -1711,14 +1693,7 @@ export const getClassPdf = async (req: Request, res: Response) => {
         else skipped.not_released += 1;
         continue;
       }
-      if (release.settings.complete_marks_only && !isFrozen(c.status) && !includeIncomplete) {
-        const g = await computeCardGrades(c, gradingOf(scheme));
-        computed.set(c.id!, g);
-        if (!countsInClass(release.settings, g)) {
-          skipped.incomplete += 1;
-          continue;
-        }
-      }
+      // A card with marks missing is printed like any other.
       cards.push(c);
     }
     if (!cards.length) {
