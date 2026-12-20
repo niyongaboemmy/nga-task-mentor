@@ -85,6 +85,63 @@ describe("score columns", () => {
   });
 });
 
+describe("summary rows", () => {
+  const centre = (i: { x: number; w: number }) => i.x + i.w / 2;
+  const heading = (page: ReturnType<typeof pdfLayout>[number], name: string) =>
+    page.items.filter((i) => !i.rot && norm(i.str) === name).sort((x, y) => x.y - y.y)[0];
+  const valuesOf = (page: ReturnType<typeof pdfLayout>[number], label: string) => {
+    const lab = page.items.find((i) => !i.rot && norm(i.str) === label)!;
+    expect(lab).toBeDefined();
+    return rowItems(page, lab, 1.5)
+      .filter((i) => i !== lab && norm(i.str) !== "")
+      .sort((x, y) => x.x - y.x);
+  };
+
+  it("TOTALS: the maximum under W, then a total under each of FA, IA, CA and TO", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    const st = c.R.students.find((x) => x.st.id === c.data.students[0].id)!;
+    const sm = st.summary[1]!;
+    const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
+    const values = valuesOf(page, "TOTALS");
+    const cols = ["W", "FA", "IA", "CA", "TO"].map((h) => heading(page, h));
+    expect(values).toHaveLength(5);
+    values.forEach((v, i) => expect(Math.abs(centre(v) - centre(cols[i]))).toBeLessThan(1.5));
+    const num = (i: number) => Number(norm(values[i].str));
+    expect(num(0)).toBeCloseTo(sm.max, 2);
+    expect(num(1)).toBeCloseTo(sm.parts.FA!, 2);
+    expect(num(3)).toBeCloseTo(sm.parts.CA!, 2);
+    expect(num(4)).toBeCloseTo(sm.total, 2);
+    // The components add up to the term total.
+    expect(num(1) + (sm.parts.IA ?? 0) + num(3)).toBeCloseTo(num(4), 1);
+  });
+
+  it("PERCENTAGE and POSITION are centred across the whole term, not under FA", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
+    const fa = heading(page, "FA");
+    const to = heading(page, "TO");
+    const half = fa.x + fa.w / 2 - (to.x + to.w / 2);
+    expect(Math.abs(half)).toBeGreaterThan(40);
+    for (const label of ["PERCENTAGE", "POSITION"]) {
+      const values = valuesOf(page, label);
+      expect(values).toHaveLength(1);
+      // The cell runs from FA's column to TO's: its middle is midway between the two outer headings' columns.
+      const mid = (centre(fa) + centre(to)) / 2;
+      expect(Math.abs(centre(values[0]) - mid)).toBeLessThan(2);
+    }
+  });
+
+  it("a layout with no weight column keeps the total with its maximum under the total column", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    c.def.layout.table.leading = [];
+    const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
+    const values = valuesOf(page, "TOTALS");
+    const last = values[values.length - 1];
+    expect(norm(last.str)).toMatch(/^[\d.]+ \/ [\d.]+$/);
+    expect(Math.abs(centre(last) - centre(heading(page, "TO")))).toBeLessThan(1.5);
+  });
+});
+
 describe("theme colours", () => {
   it("default theme: the header band and group band are the accent's tints", async () => {
     const c = computeCase("normal", { kind: "termly", term: 2 });

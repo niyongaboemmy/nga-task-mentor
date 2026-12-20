@@ -113,8 +113,16 @@ describe.each(PRESETS)("%s preset", (key) => {
       const periods: Array<number | "annual"> = [...R.periods.filter((t) => periodColumns(r.c, s, t) !== "not_enrolled"), ...(R.annual ? (["annual"] as const) : [])];
       if ((def.layout.table.summary || []).includes("totals")) {
         const row = subjectRow(r.layout[0], L.totals!);
-        const want = periods.map((k) => s.summary[k]!).map((sm) => `${Number(sm.total.toFixed(2))} / ${Number(sm.max.toFixed(2))}`);
-        expect(containsRun(row, want)).toBe(true);
+        const sums = periods.map((k) => s.summary[k]!);
+        if ((def.layout.table.leading || []).includes("weight")) {
+          // Official layout: the maximum sits under the weight column, each block's total under its total column.
+          const first = s.summary[R.annual ? "annual" : R.periods[0]];
+          if (first) expect(row).toContain(String(Number(first.max.toFixed(2))));
+          for (const sm of sums) expect(row).toContain(String(Number(sm.total.toFixed(2))));
+        } else {
+          const want = sums.map((sm) => `${Number(sm.total.toFixed(2))} / ${Number(sm.max.toFixed(2))}`);
+          expect(containsRun(row, want)).toBe(true);
+        }
       }
       if ((def.layout.table.summary || []).includes("position")) {
         const row = subjectRow(r.layout[0], L.position!);

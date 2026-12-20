@@ -190,13 +190,66 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
   }
 
   // ── summary rows ──
+  // Laid out as on the official card: TOTALS puts the maximum under the weight
+  // column and a total under each component and under the total column;
+  // percentage, position and conduct are centred across the whole term.
   const conductMax = def.structure.conduct_max || 40;
+  const wAt = lead.indexOf("weight");
   for (const key of T.summary || []) {
-    const cells: ReactNode[] = [
-      <td key="lab" className="subj" colSpan={1 + lead.length}>
-        <b data-edit={`labels.${key}`}>{L[key] || SUMMARY[key]}</b>
-      </td>,
-    ];
+    const cells: ReactNode[] = [];
+    const label = (n: number) =>
+      cells.push(
+        <td key="lab" className="subj" colSpan={n}>
+          <b data-edit={`labels.${key}`}>{L[key] || SUMMARY[key]}</b>
+        </td>,
+      );
+    if (key === "totals") {
+      const maxOf = s.summary[showAnnual ? "annual" : periods[0]];
+      if (wAt >= 0) {
+        label(1 + wAt);
+        cells.push(
+          <td key="max" className="n sm" data-sum="totals:max">
+            {maxOf ? fmt(maxOf.max, "auto2") : ""}
+          </td>,
+        );
+        if (lead.length - wAt - 1 > 0) cells.push(<td key="lead-rest" colSpan={lead.length - wAt - 1} />);
+      } else label(1 + lead.length);
+      const block = (k: PeriodKey, cols: string[]) => {
+        const sm = s.summary[k];
+        cols.forEach((col, i) => {
+          let text = "";
+          let ex = "";
+          if (sm) {
+            if (col.startsWith("comp:")) {
+              const v = sm.parts?.[col.slice(5)];
+              text = v == null ? "–" : fmt(v, f.comp || "auto2");
+            } else if (col === "total") {
+              text = wAt >= 0 ? fmt(sm.total, "auto2") : `${fmt(sm.total, "auto2")} / ${fmt(sm.max, "auto2")}`;
+              ex = S.explain.totals(sm.n);
+            } else if (col === "max") text = fmt(sm.max, "auto2");
+            else if (col === "pct") {
+              text = fmt(sm.pct, f.overall || "fixed2") + "%";
+              ex = S.explain.overall(sm.explain);
+            }
+          }
+          cells.push(
+            <td key={`v-${k}-${i}`} className="n sm" data-x={ex || undefined} data-sum={`totals:${k}:${col}`}>
+              {text}
+            </td>,
+          );
+        });
+      };
+      for (const t of periods) block(t, periodCols(t));
+      if (showAnnual) block("annual", T.annual);
+      if (trail.length) cells.push(<td key="trail" colSpan={trail.length} />);
+      rows.push(
+        <tr key={`sum-${key}`} className="sumrow">
+          {cells}
+        </tr>,
+      );
+      continue;
+    }
+    label(1 + lead.length);
     const cellsFor = (k: PeriodKey, n: number) => {
       if (key === "term_comment") {
         const txt = k === "annual" ? "" : s.st.term_comments?.[k] || "";
@@ -214,10 +267,6 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
         text = fmt(sm.pct, f.overall || "fixed2") + "%";
         ex = S.explain.overall(sm.explain);
       }
-      if (key === "totals" && sm) {
-        text = `${fmt(sm.total, "auto2")} / ${fmt(sm.max, "auto2")}`;
-        ex = S.explain.totals(sm.n);
-      }
       if (key === "position") {
         const P = R.positions[k];
         const place = P?.ranks[String(s.st.id)];
@@ -232,11 +281,10 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
         ex = v == null ? "" : k === "annual" ? S.explain.conductYear : S.explain.conductTerm(conductMax);
       }
       cells.push(
-        <td key={`v-${k}`} className="n sm" data-x={ex || undefined}>
+        <td key={`v-${k}`} className="n sm" colSpan={n} data-x={ex || undefined} data-sum={`${key}:${k}`}>
           {text}
         </td>,
       );
-      if (n > 1) cells.push(<td key={`f-${k}`} colSpan={n - 1} />);
     };
     for (const t of periods) cellsFor(t, periodCols(t).length);
     if (showAnnual) cellsFor("annual", T.annual.length);
