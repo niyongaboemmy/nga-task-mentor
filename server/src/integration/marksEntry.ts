@@ -192,7 +192,7 @@ router.get("/summary", ready, async (req: Request, res: Response) => {
     // A subject switched off for the term (Report card settings) is in no marks list of that term.
     const off = await subjectsOffFor(term, academic_year);
     const ids = [...assigned.keys()].filter((id) => !off.has(id));
-    const { assessments } = await loadTermAssessments(ids, result.term_id, term, academic_year);
+    const { assessments } = await loadTermAssessments(ids, result.term_id, term, academic_year, new Date(), result.roster_ids);
     const coverage: MarksCoverage | undefined = attention?.coverage;
     const coverageBy = new Map((coverage?.subjects ?? []).map((s) => [s.subject_id, s]));
     const attentionBy = new Map((attention?.subjects ?? []).map((s) => [s.subject_id, s]));
@@ -279,7 +279,7 @@ router.get("/completion", ready, async (req: Request, res: Response) => {
       subjects = subjects.filter((s) => assigned.has(s.subject_id));
     }
     const ids = subjects.map((s) => s.subject_id);
-    const { assessments, categories } = await loadTermAssessments(ids, result.term_id, term, academic_year);
+    const { assessments, categories } = await loadTermAssessments(ids, result.term_id, term, academic_year, new Date(), result.roster_ids);
     const categoryOf = new Map<string, string | null>([...categories].map(([k, c]) => [k, c === "IA" ? "IA" : effectiveCategory(builder, c)]));
     const data = buildCompletion({
       term,

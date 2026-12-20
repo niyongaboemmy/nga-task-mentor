@@ -119,6 +119,8 @@ export interface OverviewResult {
   directory: SchoolDirectory | null;
   term_id: number | null;
   year_id: number | null;
+  /** Subject id -> MIS ids of its enrolled students; null when the class lists couldn't be read. */
+  roster_ids: Map<number, ReadonlySet<number>> | null;
 }
 
 export class SubjectOutOfScopeError extends Error {}
@@ -333,7 +335,8 @@ export async function computeOverview(
     include_all_students: opts.includeAllStudents,
   });
 
-  const result: OverviewResult = { scope, scoped, overview, directory, term_id: termId, year_id: yearId };
+  const rosterIds = rosters ? new Map([...rosters].map(([sid, list]) => [sid, new Set(list.map((st) => st.mis_user_id)) as ReadonlySet<number>])) : null;
+  const result: OverviewResult = { scope, scoped, overview, directory, term_id: termId, year_id: yearId, roster_ids: rosterIds };
   if (overviewCache.size >= OVERVIEW_CACHE_MAX) {
     const oldest = overviewCache.keys().next().value;
     if (oldest !== undefined) overviewCache.delete(oldest);
@@ -357,7 +360,7 @@ export async function marksAttentionFor(req: Request, opts: { fresh?: boolean; r
   if (!opts.fresh && hit && Date.now() - hit.at < ATTENTION_TTL_MS) return hit.body;
   const r = opts.result ?? (await computeOverview(req, { fresh: opts.fresh }));
   const subjects = r.overview.subjects.map((s) => ({ id: s.subject_id, name: s.subject_name, code: s.subject_code, students: s.students }));
-  const body = await loadMarksAttention(req, subjects, r.term_id);
+  const body = await loadMarksAttention(req, subjects, r.term_id, new Date(), r.roster_ids);
   if (attentionCache.size > 500) attentionCache.clear();
   attentionCache.set(key, { at: Date.now(), body });
   return body;
