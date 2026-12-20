@@ -6,7 +6,7 @@ import { setStudentsForTerm } from "../services/reportCardStudentsOff";
 import { QueryTypes } from "sequelize";
 import { buildTestApp, ensureModelsRegistered } from "./testApp";
 import { sequelize } from "../config/database";
-import { Assignment, ManualAssessment, ManualAssessmentScore, Role, Submission, SubjectAssessmentMapping } from "../models";
+import { Assignment, ManualAssessment, ManualAssessmentScore, ReportCard, ReportCardAssessment, Role, Submission, SubjectAssessmentMapping } from "../models";
 import * as tenantSettings from "../services/tenantSettings";
 import { clearMisBearerCache } from "../middleware/misBearerAuth";
 import { integrationLimiter, marksIntegrationLimiter } from "../middleware/rateLimiter.middleware";
@@ -362,6 +362,41 @@ describe("record marks from the MIS", () => {
       const item = res.body.data.subjects[0].categories.flatMap((c: any) => c.items).find((i: any) => i.id === id && i.kind === "manual");
       expect(item).toEqual(expect.objectContaining({ recorded: 1, expected: 2, missing: 1 }));
     } finally {
+      await ManualAssessmentScore.destroy({ where: { manual_assessment_id: id } });
+      await ManualAssessment.destroy({ where: { id } });
+      await SubjectAssessmentMapping.destroy({ where: { assessment_type: "manual", assessment_id: id } });
+    }
+  });
+
+  it("accepts a mark settled as absent on the student's report card: completion and the details no longer ask for it", async () => {
+    const made = await request(app)
+      .post("/api/integration/marks/assessments")
+      .set(as("teacher"))
+      .send({ course_id: MINE, title: "Settled on the card", assessment_type: "class_work", max_score: 10 });
+    const id = made.body.data.id as number;
+    await ManualAssessmentScore.create({ manual_assessment_id: id, student_id: MIS.s1, score: 7 } as any);
+    const find = async () => {
+      const res = await request(app).get("/api/integration/marks/completion?fresh=1").set(as("teacher"));
+      return res.body.data.subjects[0].categories.flatMap((c: any) => c.items).find((i: any) => i.id === id && i.kind === "manual");
+    };
+    // The teacher submits the subject and resolves the second student as absent: a card row, no score.
+    const card = await ReportCard.create({ student_id: MIS.s2, term: TERM, academic_year: YEAR, status: "draft", attendance_present: 0, attendance_absent: 0, attendance_late: 0 } as any);
+    const row = await ReportCardAssessment.create({ report_card_id: card.id, subject_id: MINE, assessment_type: "manual", assessment_id: id, category: "FA", mark_status: "auto" } as any);
+    try {
+      expect(await find()).toEqual(expect.objectContaining({ recorded: 1, expected: 2, missing: 1 }));
+      await row.update({ mark_status: "absent" });
+      expect(await find()).toEqual(expect.objectContaining({ recorded: 2, expected: 2, missing: 0 }));
+      clearMarksEntryCache();
+      const m = await request(app).get(`/api/integration/marks/subjects/${MINE}/matrix`).set(as("teacher"));
+      const cell = m.body.data.students.find((st: any) => st.student_id === MIS.s2).cells[`manual:${id}`];
+      expect(cell).toEqual(expect.objectContaining({ state: "absent" }));
+      // A settled mark and a recorded one for the same student count once.
+      await ManualAssessmentScore.create({ manual_assessment_id: id, student_id: MIS.s2, score: 5 } as any);
+      const { assessments } = await loadTermAssessments([MINE], 66, TERM, YEAR, new Date(), new Map([[MINE, new Set([MIS.s1, MIS.s2])]]));
+      expect(assessments.find((a) => a.kind === "manual" && a.id === id)?.recorded).toBe(2);
+    } finally {
+      await ReportCardAssessment.destroy({ where: { report_card_id: card.id } });
+      await ReportCard.destroy({ where: { id: card.id } });
       await ManualAssessmentScore.destroy({ where: { manual_assessment_id: id } });
       await ManualAssessment.destroy({ where: { id } });
       await SubjectAssessmentMapping.destroy({ where: { assessment_type: "manual", assessment_id: id } });

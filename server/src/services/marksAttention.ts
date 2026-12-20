@@ -8,6 +8,8 @@ import { QuizSubmission } from "../models/QuizSubmission.model";
 import { ManualAssessment } from "../models/ManualAssessment.model";
 import { ManualAssessmentScore } from "../models/ManualAssessmentScore.model";
 import { SubjectAssessmentMapping } from "../models/SubjectAssessmentMapping.model";
+import { ReportCard } from "../models/ReportCard.model";
+import { ReportCardAssessment } from "../models/ReportCardAssessment.model";
 import { resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import type { DashboardAlert } from "./instructorOverview.service";
 import { builderStructure, effectiveCategory, type ReportCardBuilderKind } from "./reportCardBuilders";
@@ -315,6 +317,36 @@ const endOfToday = () => {
   return d;
 };
 
+export interface CardResolution {
+  kind: MarkKind;
+  assessment_id: number;
+  /** MIS id of the student. */
+  student_id: number;
+  status: "absent" | "exempt";
+}
+
+/**
+ * Marks settled on the report cards themselves: when a teacher submits a
+ * subject, a student without a mark can be resolved as absent or exempt on
+ * the card (no score is written). The card treats that mark as dealt with,
+ * so recording completion must too, or it keeps asking for a mark the
+ * school has already settled.
+ */
+export async function loadCardResolutions(subjectIds: number[], term: string | null, year: string | null): Promise<CardResolution[]> {
+  if (!subjectIds.length || !term || !year) return [];
+  const rows = await ReportCardAssessment.findAll({
+    where: { subject_id: { [Op.in]: subjectIds }, mark_status: { [Op.in]: ["absent", "exempt"] } } as any,
+    attributes: ["assessment_type", "assessment_id", "mark_status"],
+    include: [{ model: ReportCard, as: "reportCard", attributes: ["student_id"], where: { term, academic_year: year }, required: true }],
+  });
+  return (rows as any[]).map((r) => ({
+    kind: r.assessment_type as MarkKind,
+    assessment_id: Number(r.assessment_id),
+    student_id: Number(r.reportCard?.student_id),
+    status: r.mark_status as "absent" | "exempt",
+  }));
+}
+
 /**
  * The counted assessments of a term for these subjects, with how many
  * students have a mark on each, plus the "kind:id" of every mapped one.
@@ -366,12 +398,13 @@ export async function loadTermAssessments(
   const aIds = (assignments as any[]).map((a) => a.id);
   const qIds = (quizzes as any[]).map((q) => q.id);
   const mIds = (manuals as any[]).map((m) => m.id);
-  const [subs, qsubs, scores] = await Promise.all([
+  const [subs, qsubs, scores, resolutions] = await Promise.all([
     aIds.length ? Submission.findAll({ where: { assignment_id: { [Op.in]: aIds } }, attributes: ["assignment_id", "student_id", "grade"], raw: true }) : [],
     qIds.length
       ? QuizSubmission.findAll({ where: { quiz_id: { [Op.in]: qIds }, status: "completed" }, attributes: ["quiz_id", "student_id", "grade_status"], raw: true })
       : [],
     mIds.length ? ManualAssessmentScore.findAll({ where: { manual_assessment_id: { [Op.in]: mIds } }, attributes: ["manual_assessment_id", "student_id"], raw: true }) : [],
+    loadCardResolutions(ids, term, year),
   ]);
   // Submissions carry the local account id, recorded marks the MIS id: rosters are MIS ids.
   let misOfLocal: Map<number, number> | null = null;
@@ -385,8 +418,27 @@ export async function loadTermAssessments(
     ...(quizzes as any[]).map((q) => [`quiz_id:${q.id}`, Number(q.course_id)] as [string, number]),
     ...(manuals as any[]).map((m) => [`manual_assessment_id:${m.id}`, Number(m.course_id)] as [string, number]),
   ]);
+  // "kind:id" -> students (MIS ids) whose mark was settled as absent/exempt on their card.
+  const settled = new Map<string, number[]>();
+  for (const r of resolutions) settled.set(`${r.kind}:${r.assessment_id}`, [...(settled.get(`${r.kind}:${r.assessment_id}`) ?? []), r.student_id]);
+  const KIND: Record<string, MarkKind> = { assignment_id: "assignment", quiz_id: "quiz", manual_assessment_id: "manual" };
   const distinct = (rows: any[], key: string, ok: (r: any) => boolean = () => true, local = true) => {
     const m = new Map<number, Set<number>>();
+    // With rosters every student is an MIS id, so a settled mark and a recorded one never count twice.
+    // (Without rosters only recorded marks are keyed by MIS id, so only those take settled marks.)
+    if (rosters || !local) {
+      for (const [k, students] of settled) {
+        const [kind, rawId] = k.split(":");
+        if (kind !== KIND[key]) continue;
+        const id = Number(rawId);
+        const roster = rosters?.get(subjectOf.get(`${key}:${id}`) ?? -1);
+        for (const st of students) {
+          if (roster && !roster.has(st)) continue;
+          if (!m.has(id)) m.set(id, new Set());
+          m.get(id)!.add(st);
+        }
+      }
+    }
     for (const r of rows) {
       if (!ok(r)) continue;
       const id = Number(r[key]);

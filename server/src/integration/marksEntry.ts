@@ -12,7 +12,7 @@ import { createManualAssessmentSchema, upsertScoresSchema } from "../validations
 import { createManualAssessment, upsertScores } from "../controllers/manualAssessment.controller";
 import { guard, withStudents } from "../services/approvalLock";
 import { computeOverview, fetchAssignedSubjects, marksAttentionFor } from "../controllers/instructorOverview.controller";
-import { loadTermAssessments, type MarksCoverage } from "../services/marksAttention";
+import { loadCardResolutions, loadTermAssessments, type MarksCoverage } from "../services/marksAttention";
 import { effectiveCategory, builderStructure } from "../services/reportCardBuilders";
 import { getReportCardScheme } from "../services/tenantSettings";
 import { fetchEnrolledStudents, getCurrentTermId, getMisToken, resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
@@ -615,6 +615,13 @@ router.get("/subjects/:id/matrix", ready, authorizePermission("MANUAL_ASSESSMENT
       if (!onRoster.has(sid)) continue;
       if (s.grade_status === "pending") marks.push({ kind: "quiz", assessment_id: Number(s.quiz_id), student_id: sid, score: null, state: "to_grade" });
       else marks.push({ kind: "quiz", assessment_id: Number(s.quiz_id), student_id: sid, score: Number(s.total_score), state: "scored" });
+    }
+
+    // A mark settled as absent/exempt on the student's report card (at submit) is not missing here either.
+    const have = new Set(marks.map((m) => `${m.kind}:${m.assessment_id}:${m.student_id}`));
+    for (const r of await loadCardResolutions([subjectId], term, academic_year)) {
+      if (!onRoster.has(r.student_id) || have.has(`${r.kind}:${r.assessment_id}:${r.student_id}`)) continue;
+      marks.push({ kind: r.kind, assessment_id: r.assessment_id, student_id: r.student_id, score: null, state: r.status });
     }
 
     const can = (p: string) => !!req.user?.permissions?.has(p);
