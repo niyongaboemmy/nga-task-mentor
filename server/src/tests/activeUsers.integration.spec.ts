@@ -56,14 +56,19 @@ const rosterRows = () => [
   { user_id: MIS_NEW, first_name: "New", last_name: RUN, email: `au.new.${RUN}@local.test` },
 ];
 let rosterDown = false;
+let rosterForbidden = false;
 
 function mockMis() {
   mockedGet.mockImplementation(async (url: string) => {
     const u = String(url);
     if (u.includes(`/academics/subjects/${SUBJ}/terms/`)) {
       if (rosterDown) throw Object.assign(new Error("MIS down"), { response: { status: 502 } });
+      // A teacher may not read the subject roster: MIS answers 403.
+      if (rosterForbidden) throw Object.assign(new Error("Forbidden"), { response: { status: 403 } });
       return ok(rosterRows());
     }
+    // The teacher's own students in the subject: one of them only.
+    if (u.endsWith("/academics/my-students")) return ok({ students: rosterRows().filter((r) => r.user_id === MIS_NEW) });
     return ok([]);
   });
 }
@@ -173,16 +178,29 @@ describe("GET /api/quizzes/:quizId/students", () => {
     createdUserIds.push(created!.id);
   });
 
-  it("falls back to active local accounts only when MIS is down", async () => {
+  it("lists only the teacher's students of the subject when the subject roster is closed to them", async () => {
+    rosterForbidden = true;
+    try {
+      const res = await get();
+      expect(res.status).toBe(200);
+      expect(res.body.data.map((r: any) => r.name)).toEqual([`New ${RUN}`]);
+    } finally {
+      rosterForbidden = false;
+    }
+  });
+
+  it("lists nobody when MIS is down, never every student of the school", async () => {
     rosterDown = true;
-    const res = await request(app)
-      .get(`/api/quizzes/${quizId}/students?search=${RUN}`)
-      .set("Authorization", `Bearer ${signTokenFor(admin.id)}`)
-      .set(MIS_HEADER);
-    expect(res.status).toBe(200);
-    const ids = res.body.data.map((r: any) => r.id);
-    expect(ids).toContain(active.id);
-    expect(ids).not.toContain(localInactive.id);
+    try {
+      const res = await request(app)
+        .get(`/api/quizzes/${quizId}/students?search=${RUN}`)
+        .set("Authorization", `Bearer ${signTokenFor(admin.id)}`)
+        .set(MIS_HEADER);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual([]);
+    } finally {
+      rosterDown = false;
+    }
   });
 });
 
