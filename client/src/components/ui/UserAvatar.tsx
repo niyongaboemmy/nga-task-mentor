@@ -42,6 +42,8 @@ export interface UserAvatarProps {
   ring?: boolean;
   /** Hidden from screen readers -- for avatars beside a visible name, so it isn't read twice. */
   decorative?: boolean;
+  /** Blue initials only, for lists that keep to the one-colour palette. */
+  plain?: boolean;
 }
 
 /**
@@ -58,6 +60,7 @@ const UserAvatar: React.FC<UserAvatarProps> = ({
   shape = "circle",
   ring = false,
   decorative = false,
+  plain = false,
 }) => {
   const looked = useLookedUpAvatar(src ? null : keyFor({ userId, misUserId }));
   const url = getProfileImageUrl(src || looked || null);
@@ -90,7 +93,7 @@ const UserAvatar: React.FC<UserAvatarProps> = ({
   return (
     <span
       {...(decorative ? { "aria-hidden": true } : { role: "img", "aria-label": name })}
-      className={`${box} ${tintFor(name || "?")} font-semibold text-white`}
+      className={`${box} ${plain ? "bg-blue-600" : tintFor(name || "?")} font-semibold text-white`}
       style={{ ...style, fontSize: Math.max(9, Math.round(size * 0.4)) }}
     >
       {initialsOf(name)}
