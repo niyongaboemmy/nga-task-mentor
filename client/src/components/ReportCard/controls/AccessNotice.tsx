@@ -24,7 +24,7 @@ interface Copy {
   text: string;
 }
 
-const isStaff = (a: Reader) => a === "teacher" || a === "manager";
+const isStaff = (a: Reader) => a === "teacher" || a === "manager" || a === "admin";
 
 function copyFor(code: ReportCardAccessCode, audience: Reader): Copy {
   const mine = audience === "student";

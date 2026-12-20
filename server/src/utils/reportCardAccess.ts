@@ -36,6 +36,18 @@ export const filterCardStudents = (
 export const userPermissions = (req: Request): Set<string> => (req as any).user?.permissions ?? new Set();
 
 /**
+ * The school's admins and super admins: they view, download and print any
+ * report card, whatever its status, holds or release settings. Recognised the
+ * way the rest of the app does (the admin role, or its school-wide rights).
+ */
+export const isCardAdmin = (req: Request): boolean => {
+  const user = (req as any).user;
+  if (!user) return false;
+  const perms = userPermissions(req);
+  return user.role === "admin" || perms.has("ASSIGNMENTS_MANAGE_ANY") || perms.has("USERS_EDIT");
+};
+
+/**
  * May the caller read this student's cards at all, and at which level?
  * Legacy: REPORT_CARDS_VIEW_ALL anywhere -> every card of every student;
  * otherwise their own published cards. v2: VIEW_ALL @detail over the
@@ -45,6 +57,7 @@ export const reportCardReadAccess = async (
   req: Request,
   studentId: number,
 ): Promise<{ allowed: boolean; canViewAll: boolean }> => {
+  if (isCardAdmin(req)) return { allowed: true, canViewAll: true };
   const perms = userPermissions(req);
   const target = once(() => cardStudentTarget(req, studentId));
   const canViewAll = await scopedAllow(req, {

@@ -620,20 +620,19 @@ describe("report card controls", () => {
       expect((await pdfOf(cardOf[misId], studentToken)).status).toBe(200);
     });
 
-    it("a print hold stops the PDF for everyone, and the class PDF skips the card", async () => {
+    it("a print hold stops the student's PDF, never the admin's, alone or in the class PDF", async () => {
       expect((await holds([cardOf[misId]], { print: true }, "Fees outstanding")).status).toBe(200);
-      const staffPdf = await pdfOf(cardOf[misId]);
-      expect(staffPdf.status).toBe(403);
-      expect(staffPdf.body.code).toBe("PRINT_HELD");
       expect((await pdfOf(cardOf[misId], studentToken)).body.code).toBe("PRINT_HELD");
       // The card itself is still readable on screen.
       expect((await myCard()).status).toBe(200);
+      // The school's admin keeps full access to any card.
+      expect((await pdfOf(cardOf[misId])).status).toBe(200);
       const only = await auth(request(app).get(`/api/report-cycles/class-pdf?class_group_id=${CG}&card_ids=${cardOf[misId]}&${q}`));
-      expect(only.status).toBe(409);
-      expect(only.body).toMatchObject({ code: "NOTHING_TO_PRINT", data: { skipped: { print_held: 1 } } });
+      expect(only.status).toBe(200);
+      expect(only.headers["x-card-count"]).toBe("1");
       const all = await auth(request(app).get(`/api/report-cycles/class-pdf?class_group_id=${CG}&${q}`));
       expect(all.status).toBe(200);
-      expect(all.headers["x-cards-print-held"]).toBe("1");
+      expect(all.headers["x-cards-print-held"]).toBe("0");
       const d = await workbench();
       expect(d.counts.print_held).toBe(1);
       expect(d.students.find((s: any) => s.student_id === misId).card.holds).toMatchObject({ print: true, reason: "Fees outstanding" });

@@ -302,6 +302,57 @@ describe("a teacher", () => {
   });
 });
 
+describe("an admin or super admin", () => {
+  let admin: User;
+  let tokAdmin: string;
+  const ADMIN_PERMS = [...MANAGER_PERMS, "ASSIGNMENTS_MANAGE_ANY", "USERS_EDIT"];
+  beforeAll(async () => {
+    const r = await Role.findOne({ where: { name: "admin" } });
+    admin = await User.create({ email: `admin.${RUN}@local.test`, password: "MIS_AUTH", first_name: "Ineza", last_name: `Audit ${RUN}`, role: "admin", role_id: r!.id, mis_user_id: MIS_TEACHER + 7 } as any);
+    users.push(admin.id);
+    tokAdmin = signTokenFor(admin.id);
+  });
+  const pdf = (key: string) => postAs(tokAdmin, "/api/report-cards/generate-pdf", { report_card_id: cards[key].id });
+  const isPdf = (res: request.Response) => res.status === 200 && /pdf/.test(String(res.headers["content-type"] ?? ""));
+
+  it("reads and downloads any card whatever its status", async () => {
+    expect((await getAs(tokAdmin, `/api/report-cards/student/${MIS_A}?${q(T1)}`)).status).toBe(200); // published
+    expect((await getAs(tokAdmin, `/api/report-cards/student/${MIS_A}?${q(T2)}`)).status).toBe(200); // approved
+    expect((await getAs(tokAdmin, `/api/report-cards/student/${MIS_B}?${q(T2)}`)).status).toBe(200); // draft
+    for (const key of ["a1", "a2", "b2"]) expect([key, isPdf(await pdf(key))]).toEqual([key, true]);
+  });
+
+  it("keeps full access when every switch is off and every hold is on", async () => {
+    await classRule(T1, { audience_student: false, audience_parent: false, audience_teacher: false, student_download: false });
+    await cards.a1.update({ view_hold: true, download_hold: true, print_hold: true } as any);
+    const res = await getAs(tokAdmin, `/api/report-cards/student/${MIS_A}?${q(T1)}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.access).toMatchObject({ audience: "admin", can_download: true });
+    expect(isPdf(await pdf("a1"))).toBe(true);
+    expect(await mayOpenFile(admin, ADMIN_PERMS, await pdfPath("a1"))).toBe(true);
+    // The same card stays closed to everyone else.
+    expect((await postAs(tokTeacher, "/api/report-cards/generate-pdf", { report_card_id: cards.a1.id })).status).toBe(403);
+    expect(await mayOpenFile(teacher, MANAGER_PERMS, await pdfPath("a1"))).toBe(false);
+    expect(await mayOpenFile(a, STUDENT_PERMS, await pdfPath("a1"))).toBe(false);
+  });
+
+  it("still gets the card of a student who gets no card this term", async () => {
+    await setStudentsForTerm([MIS_B], T1, YEAR, false, null);
+    forgetStudentsOff();
+    try {
+      expect((await getAs(tokAdmin, `/api/report-cards/student/${MIS_B}?${q(T1)}`)).status).toBe(200);
+      expect(isPdf(await pdf("b1"))).toBe(true);
+      expect(await mayOpenFile(admin, ADMIN_PERMS, await pdfPath("b1"))).toBe(true);
+      // Not the student, nor a teacher.
+      expect(await mayOpenFile(b, STUDENT_PERMS, await pdfPath("b1"))).toBe(false);
+      expect((await postAs(tokTeacher, "/api/report-cards/generate-pdf", { report_card_id: cards.b1.id })).status).toBe(403);
+    } finally {
+      await setStudentsForTerm([MIS_B], T1, YEAR, true, null);
+      forgetStudentsOff();
+    }
+  });
+});
+
 describe("the student's own switches and holds on the stored file", () => {
   it("follows the students' switch, the download switch and each hold", async () => {
     await classRule(T1, { audience_student: false });

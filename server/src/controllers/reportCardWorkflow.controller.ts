@@ -61,6 +61,7 @@ import {
   cardStudentTarget,
   denyResponse,
   filterCardStudents,
+  isCardAdmin,
   scopedAllow,
   userPermissions,
 } from "../utils/reportCardAccess";
@@ -790,7 +791,9 @@ const callerActions = (req: Request) => ({
   manage_release: legacyCan(req, "REPORT_CARDS_PUBLISH") || accessV2Enforced(),
   /** Leave a student out of a round (and include them again). */
   leave_out: legacyCan(req, "REPORT_CARDS_REVIEW|REPORT_CARDS_APPROVE|REPORT_CARDS_PUBLISH") || accessV2Enforced(),
-  export_pdf: legacyCan(req, "REPORT_CARDS_EXPORT_PDF") || accessV2Enforced(),
+  export_pdf: legacyCan(req, "REPORT_CARDS_EXPORT_PDF") || accessV2Enforced() || isCardAdmin(req),
+  /** Admin or super admin: views, downloads and prints any card, holds or not. */
+  full_access: isCardAdmin(req),
 });
 const accessV2Enforced = () => (process.env.ACCESS_V2_MODE ?? "off").toLowerCase() === "enforce";
 
@@ -1700,7 +1703,8 @@ export const getClassPdf = async (req: Request, res: Response) => {
     const scheme = await getReportCardScheme();
     const computed = new Map<number, CardGrades>();
     for (const c of wanted) {
-      const audience = (await isCardManager(req, c.student_id)) ? "manager" : "teacher";
+      // Admins and super admins print any card: no hold or switch keeps one out.
+      const audience = isCardAdmin(req) ? "admin" : (await isCardManager(req, c.student_id)) ? "manager" : "teacher";
       const d = decideCardAccess("print", audience, c, release.settings);
       if (!d.allowed) {
         if (d.code === "PRINT_HELD") skipped.print_held += 1;

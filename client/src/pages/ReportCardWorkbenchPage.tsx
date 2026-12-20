@@ -1544,7 +1544,7 @@ export default function ReportCardWorkbenchPage() {
         onCancel={() => setConfirmFlow(null)}
       />
 
-      <CardHistoryDrawer student={drawer} canPdf={canPdf} onClose={() => setDrawer(null)} subjectName={(id) => nameById.get(id) ?? `Subject #${id}`} />
+      <CardHistoryDrawer student={drawer} canPdf={canPdf} fullAccess={!!data?.can.full_access} onClose={() => setDrawer(null)} subjectName={(id) => nameById.get(id) ?? `Subject #${id}`} />
 
       {data && (
         <ClassPdfPreview
@@ -1577,10 +1577,13 @@ export default function ReportCardWorkbenchPage() {
 function CardHistoryDrawer({
   student,
   canPdf,
+  fullAccess = false,
   onClose,
 }: {
   student: WorkbenchStudent | null;
   canPdf: boolean;
+  /** Admin or super admin: a print hold does not stop their PDF. */
+  fullAccess?: boolean;
   onClose: () => void;
   subjectName: (id: number) => string;
 }) {
@@ -1628,7 +1631,7 @@ function CardHistoryDrawer({
       onClose={onClose}
       title={student ? `${student.name} — card history` : ""}
       footer={
-        !canPdf ? undefined : student && holdsOf(student).print ? (
+        !canPdf ? undefined : student && holdsOf(student).print && !fullAccess ? (
           // Nobody can get the PDF of a card on print hold: say why instead of failing.
           <div className="flex flex-wrap items-center gap-2" data-testid="drawer-print-held">
             <Tooltip label={`${HOLD_COPY.print.on}${holdsOf(student).reason ? `: ${holdsOf(student).reason}` : ""}`}>
@@ -1640,7 +1643,7 @@ function CardHistoryDrawer({
             </Tooltip>
             <span className="text-xs text-amber-700 dark:text-amber-300">
               {HOLD_COPY.print.on}
-              {holdsOf(student).reason ? `: ${holdsOf(student).reason}` : ""}. Nobody can print this card or get its PDF.
+              {holdsOf(student).reason ? `: ${holdsOf(student).reason}` : ""}. Only admins can print this card or get its PDF.
             </span>
           </div>
         ) : (

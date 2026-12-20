@@ -9,7 +9,7 @@ import {
   type ReleaseSettings,
 } from "./tenantSettings";
 import { periodReleaseReader, type PeriodRelease } from "./reportCardPeriodRelease";
-import { actorName, cardStudentTarget, isOwnStudent, scopedAllow, userPermissions } from "../utils/reportCardAccess";
+import { actorName, cardStudentTarget, isCardAdmin, isOwnStudent, scopedAllow, userPermissions } from "../utils/reportCardAccess";
 
 /**
  * Report card controls (REPORT_CARD_CONTROLS_PLAN.md): the one place that
@@ -27,7 +27,7 @@ import { actorName, cardStudentTarget, isOwnStudent, scopedAllow, userPermission
  */
 
 /** Who is asking, as far as a card is concerned. */
-export type Audience = "manager" | "teacher" | "student" | "parent";
+export type Audience = "admin" | "manager" | "teacher" | "student" | "parent";
 export type AccessAction = "view" | "download" | "print";
 export type AccessCode = "NO_CARD" | "NOT_PUBLISHED" | "AUDIENCE_OFF" | "VIEW_HELD" | "DOWNLOAD_OFF" | "DOWNLOAD_HELD" | "PRINT_HELD";
 
@@ -51,7 +51,9 @@ const AUDIENCE_FIELD: Record<"student" | "parent" | "teacher", ReleaseField> = {
 };
 
 /**
- * May this audience take this action on this card? First refusal wins:
+ * May this audience take this action on this card? The school's admins and
+ * super admins always may: any card, any status, whatever the holds and
+ * switches say. For everyone else the first refusal wins:
  *
  *   0. a student who gets no card this term: no PDF or print-out for anyone,
  *      and nothing for the student or the family; staff can still look;
@@ -62,6 +64,7 @@ const AUDIENCE_FIELD: Record<"student" | "parent" | "teacher", ReleaseField> = {
  *      parents also need the students' switch on (they never see more than the learner).
  */
 export function decideCardAccess(action: AccessAction, audience: Audience, card: CardAccessFacts, settings: ReleaseSettings): AccessDecision {
+  if (audience === "admin") return { allowed: true };
   if (card.no_card && (action !== "view" || audience === "student" || audience === "parent")) {
     return refuse("NO_CARD", "No report card is issued for this student this term. Ask the school office.");
   }
@@ -202,6 +205,7 @@ export async function isCardManager(req: Request, studentId: number): Promise<bo
  * established (utils/reportCardAccess.reportCardReadAccess).
  */
 export async function audienceFor(req: Request, studentId: number, access: { canViewAll: boolean }): Promise<Audience> {
+  if (isCardAdmin(req)) return "admin";
   if (access.canViewAll) return (await isCardManager(req, studentId)) ? "manager" : "teacher";
   return (await isOwnStudent(req, studentId)) ? "student" : "parent";
 }
