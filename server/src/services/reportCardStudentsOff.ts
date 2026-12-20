@@ -157,3 +157,18 @@ export async function noCardIds(req: Request, term?: string | null, academicYear
   const accounts = (await User.findAll({ where: { mis_user_id: [...mis] }, attributes: ["id"], raw: true }).catch(() => [])) as Array<{ id: number }>;
   return { mis, local: new Set(accounts.map((u) => Number(u.id))) };
 }
+
+/**
+ * Drops, from rows keyed the way the rankings key a student ("m<MIS id>" or
+ * "l<local account id>"), those of students who get no report card this
+ * term: they hold no place in a ranking and do not shift anyone else's.
+ */
+export async function dropNoCardKeyed<T>(req: Request, rows: T[], keyOf: (row: T) => string): Promise<T[]> {
+  const off = await noCardIds(req);
+  if (!off.mis.size) return rows;
+  return rows.filter((r) => {
+    const k = keyOf(r);
+    const id = Number(k.slice(1));
+    return !(k.startsWith("m") ? off.mis.has(id) : k.startsWith("l") ? off.local.has(id) : false);
+  });
+}

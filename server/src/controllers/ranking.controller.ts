@@ -1,3 +1,4 @@
+import { dropNoCardKeyed } from "../services/reportCardStudentsOff";
 import { subjectsOffFor } from "../services/reportCardSubjectTerms";
 import { resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import { Request, Response } from "express";
@@ -164,13 +165,16 @@ export const getRanking = async (req: Request, res: Response) => {
           : Promise.resolve(null),
         loadStudentClassCohort(req, me.mis_user_id),
       ]);
+      // Students who get no report card this term hold no place (the caller included).
       const marks = sources
-        ? await dropInactiveMarks(collectMarks(sources), studentKey(me.mis_user_id, me.user_id))
+        ? await dropNoCardKeyed(req, await dropInactiveMarks(collectMarks(sources), studentKey(me.mis_user_id, me.user_id)), (m) => m.key)
         : [];
       const pending = sources
         ? collectPending(sources, me, courseIds.map(String), new Date())
         : [];
       const weighting = courseIds.length ? await loadWeightingForRequest(req, courseIds) : null;
+      // The class the student is ranked in is the class that gets report cards.
+      const cohort = classCohort ? { ...classCohort, keys: new Set(await dropNoCardKeyed(req, [...classCohort.keys], (k) => k)) } : classCohort;
       const view = buildStudentView({
         subjectMark: weighting ? rankingSubjectMark(weighting) : undefined,
         meKey: studentKey(me.mis_user_id, me.user_id),
@@ -179,7 +183,7 @@ export const getRanking = async (req: Request, res: Response) => {
         pending,
         kind: summary ? "all" : kind,
         subjectId: subjectKey,
-        classCohort,
+        classCohort: cohort,
       });
       if (summary) {
         return res.status(200).json({ success: true, data: buildStudentSummary(view) });
@@ -206,7 +210,11 @@ export const getRanking = async (req: Request, res: Response) => {
     if (sources && roster.length) {
       marks = collectMarks({ ...sources, knownMisIds: roster.map((r) => r.mis_user_id!).filter(Boolean) });
     }
-    marks = await dropInactiveMarks(marks);
+    marks = await dropNoCardKeyed(req, await dropInactiveMarks(marks), (m) => m.key);
+    // Nor are they listed as unranked classmates.
+    const listed = [...(await dropNoCardKeyed(req, roster, (r) => r.key))];
+    roster.length = 0;
+    roster.push(...listed);
 
     const rosterKeys = new Set(roster.map((r) => r.key));
     const offRoster = Array.from(new Set(marks.map((m) => m.key))).filter((k) => !rosterKeys.has(k));

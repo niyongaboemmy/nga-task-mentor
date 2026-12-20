@@ -1,3 +1,4 @@
+import { noCardIds } from "../services/reportCardStudentsOff";
 import { COUNTED_MARKS } from "../models/Assignment.model";
 import { loadWeightingForRequest, weightedSubjectMark } from "../services/marksWeighting";
 import { Request, Response } from "express";
@@ -1128,6 +1129,12 @@ export const getStudentStanding = async (req: Request, res: Response) => {
       where: { mis_user_id: targetMisId },
       attributes: ["id"],
     });
+    // A student who gets no report card this term has no standing, and holds
+    // no place in a classmate's.
+    const noCard = (await noCardIds(req)).mis;
+    if (noCard.has(targetMisId)) {
+      return res.status(200).json({ success: true, data: { me: "me", subjects: [], members: [], no_report_card: true } });
+    }
 
     let subjects: any[] = [];
     try {
@@ -1176,7 +1183,7 @@ export const getStudentStanding = async (req: Request, res: Response) => {
     const rosterIds = rosters.map((roster) =>
       roster
         .map((st: any) => Number(st.id ?? st.user_id))
-        .filter((id: number) => !isNaN(id) && id > 0),
+        .filter((id: number) => !isNaN(id) && id > 0 && !noCard.has(id)),
     );
     const allMisIds = Array.from(new Set([targetMisId, ...rosterIds.flat()]));
 
