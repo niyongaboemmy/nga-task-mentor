@@ -9,7 +9,7 @@ import { getReportCardScheme } from "../services/tenantSettings";
 import { listSubjectInfo } from "../services/reportCardDocument";
 import { recordControlEvents } from "../services/reportCardRelease";
 import { periodKey, setSubjectsForTerm, subjectsOffForYear } from "../services/reportCardSubjectTerms";
-import { clearInstructorOverviewCache } from "./instructorOverview.controller";
+import { clearInstructorOverviewCache, clearMarksAttentionCache } from "./instructorOverview.controller";
 import { clearReportAnalyticsCache } from "./reportAnalytics.controller";
 import { clearAdminReportsCache } from "./adminReports.controller";
 import type { SubjectTermsPayload } from "../validations/reportCardRelease.validation";
@@ -131,6 +131,7 @@ export const putSubjectTerms = async (req: Request, res: Response) => {
     const { changed, off } = await setSubjectsForTerm(body.subject_ids, body.term, body.academic_year, body.enabled, (req as any).user?.id ?? null);
     if (changed.length) {
       clearInstructorOverviewCache();
+      clearMarksAttentionCache();
       clearReportAnalyticsCache();
       clearAdminReportsCache();
       await recordControlEvents(

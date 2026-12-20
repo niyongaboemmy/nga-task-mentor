@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { subjectsOffFor } from "../services/reportCardSubjectTerms";
 import { autoMapNew, withinSeconds } from "../services/formativeAutoMap";
 import { Op } from "sequelize";
 import { ManualAssessment } from "../models/ManualAssessment.model";
@@ -43,6 +44,15 @@ export const createManualAssessment = async (req: Request, res: Response) => {
       legacy: true,
     });
     if (!mayCreate) return denyResponse(req, res, "Not authorized to create assessments for this subject");
+
+    // A subject switched off for the term (Report card settings) is not taught then: no new marks to record.
+    if ((await subjectsOffFor(body.term, body.academic_year)).has(Number(body.course_id))) {
+      return res.status(409).json({
+        success: false,
+        code: "SUBJECT_OFF",
+        message: "This subject is switched off for this term, so it is not on the report cards. An administrator can switch it on in Report card settings.",
+      });
+    }
 
     const assessment = await ManualAssessment.create({
       course_id:         body.course_id,
