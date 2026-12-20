@@ -1,5 +1,5 @@
 import type { ReportCardDocument } from "./reportCardDocument";
-import { C, F, drawWatermark, exact, logoSize, type CardArt } from "./reportCardPdfCommon";
+import { C, F, drawWatermark, exact, isIssued, logoSize, type CardArt } from "./reportCardPdfCommon";
 
 /**
  * The TVET report card template (PDF): the RTB / CAMIS learner's assessment
@@ -370,9 +370,10 @@ export function drawTvetCard(pdf: PDFKit.PDFDocument, doc: Doc, art: CardArt): n
     const d = new Date(`${doc.next_term_begins_on}T00:00:00Z`);
     bits.push(`Next term begins on ${d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}.`);
   }
-  if (qr) bits.push(`Verify: scan the code or open ${url} (version ${doc.card.version}).`);
-  else bits.push("Provisional: not yet approved, so this report can't be verified.");
+  const official = isIssued(doc);
+  if (official && qr) bits.push(`Verify: scan the code or open ${url} (version ${doc.card.version}).`);
+  else bits.push("Provisional: not yet approved. The code confirms this report once it is approved.");
   const lastY = Math.min(y, bottom - 8);
-  pdf.font(F.normal).fontSize(6).fillColor(qr ? C.muted : C.red).text(bits.join("  ·  "), M, lastY, { width: W, lineBreak: false, ellipsis: true });
+  pdf.font(F.normal).fontSize(6).fillColor(official && qr ? C.muted : C.red).text(bits.join("  ·  "), M, lastY, { width: W, lineBreak: false, ellipsis: true });
   return lastY + 8;
 }

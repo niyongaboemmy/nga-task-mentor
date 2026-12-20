@@ -65,6 +65,7 @@ export function verificationUrl(doc: ReportCardDocument, base: string): string {
 export interface CardArt {
   watermark: string | null;
   url: string;
+  /** Always drawn; on a card that is not approved yet it leads to "preview, not approved yet". */
   qr: Buffer | null;
   /** A built-in logo's file, or the bytes of the school's own card logo. */
   logo: string | Buffer | null;
@@ -105,7 +106,8 @@ export async function cardArt(doc: ReportCardDocument, opts: PdfOptions, loader 
   return {
     watermark: opts.watermark !== undefined ? opts.watermark : issued ? null : "PROVISIONAL",
     url,
-    qr: issued ? await QRCode.toBuffer(url, { errorCorrectionLevel: "M", width: 140, margin: 0, color: { dark: C.navy, light: C.white } }) : null,
+    // A preview carries the code too: scanning it says the card is not approved yet (verifyReportCard).
+    qr: await QRCode.toBuffer(url, { errorCorrectionLevel: "M", width: 140, margin: 0, color: { dark: C.navy, light: C.white } }),
     logo: own ?? logoPath(doc.school.logo),
     logoScale: own ? (doc.school.logo_height ?? STANDARD_LOGO.h) / STANDARD_LOGO.h : 1,
     logoMaxWidth: own ? (doc.school.logo_max_width ?? STANDARD_LOGO.w) : STANDARD_LOGO.w,

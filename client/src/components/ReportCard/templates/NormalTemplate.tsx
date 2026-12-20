@@ -704,8 +704,11 @@ export function NormalTemplate({ doc, verificationUrl, unmapped, onOpen }: Templ
             {verificationUrl && <QRCodeSVG value={verificationUrl} size={60} fgColor={C.navy} data-testid="verify-qr" />}
           </div>
         ) : (
-          <div style={{ fontSize: 10, color: C.red, fontStyle: "italic", textAlign: "right" }}>
-            Provisional — {statusMeta(doc.card.status).label.toLowerCase()}, not yet approved. This document can't be verified.
+          <div style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "flex-end" }}>
+            <div style={{ fontSize: 10, color: C.red, fontStyle: "italic", textAlign: "right" }}>
+              Provisional — {statusMeta(doc.card.status).label.toLowerCase()}, not yet approved. The code confirms this report once it is approved.
+            </div>
+            {verificationUrl && <QRCodeSVG value={verificationUrl} size={60} fgColor={C.navy} data-testid="verify-qr" />}
           </div>
         )}
       </footer>
