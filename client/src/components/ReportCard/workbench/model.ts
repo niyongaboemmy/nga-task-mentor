@@ -53,7 +53,7 @@ export interface StudentRow {
 }
 
 /** A step is done once every one of its items is. */
-export const stepDone = (s: { done: number; total: number }) => s.total > 0 && s.done >= s.total;
+export const stepDone = (s: { done: number; total: number; open?: boolean }) => !s.open && s.total > 0 && s.done >= s.total;
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

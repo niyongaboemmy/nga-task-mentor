@@ -1133,7 +1133,7 @@ export const listCycles = async (req: Request, res: Response) => {
     );
     const cards = await ReportCard.findAll({
       where: { term, academic_year: year, student_id: { [Op.in]: allStudents.length ? allStudents : [-1] } },
-      attributes: ["id", "student_id", "status", "publish_at"],
+      attributes: ["id", "student_id", "status", "publish_at", "class_teacher_comment"],
     });
     const cardBy = new Map(cards.map((c) => [c.student_id, c]));
     const cycles = await ReportCycle.findAll({ where: { term, academic_year: year } });
@@ -1157,6 +1157,8 @@ export const listCycles = async (req: Request, res: Response) => {
           if (!c) counts.not_started += 1;
           else counts[c.status as keyof typeof counts] += 1;
         }
+        // Class teacher comments written so far (a card not started has none).
+        const commentsWritten = roster.filter((sid) => !!cardBy.get(sid)?.class_teacher_comment?.trim()).length;
         const cycle = cycleBy.get(g.id);
         const subjects = directory.class_group_subjects.get(g.id) ?? [];
         const submitted = cycle ? signoffs.filter((s) => s.cycle_id === cycle.id && subjects.includes(s.subject_id)).length : 0;
@@ -1181,6 +1183,7 @@ export const listCycles = async (req: Request, res: Response) => {
           subjects_total: subjects.length,
           subjects_submitted: submitted,
           waiting_subjects: waiting,
+          comments_written: commentsWritten,
           i_teach: teachesHere,
           cycle: cycle
             ? { id: cycle.id, marks_due_at: cycle.marks_due_at, review_due_at: cycle.review_due_at, publish_at: cycle.publish_at, next_term_begins_on: cycle.next_term_begins_on }

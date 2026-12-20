@@ -29,9 +29,15 @@ export interface FlowStep {
   detail: string;
   action?: FlowAction | null;
   onSelect?: () => void;
+  /** Still open although every item is counted (comments written, ratings not yet). */
+  open?: boolean;
+  /** A short word on what keeps it open, shown beside the count. */
+  note?: string;
+  /** Ring fill when it differs from done / total. */
+  pct?: number;
 }
 
-const isDone = (s: FlowStep) => s.total > 0 && s.done >= s.total;
+const isDone = (s: FlowStep) => !s.open && s.total > 0 && s.done >= s.total;
 const pctOf = (s: FlowStep) => (s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0);
 
 export default function ApprovalFlow({ steps }: { steps: FlowStep[] }) {

@@ -149,7 +149,7 @@ export function StepCards({
         const sel = i === picked;
         // Comments can be written while marks still come in; the steps after it wait their turn.
         const later = current !== -1 && i > current && !done && s.key !== "comments";
-        const pct = s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
+        const pct = s.pct != null ? Math.min(100, Math.round(s.pct)) : s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : 0;
         return (
           <li key={s.key} className="relative flex min-w-[140px] flex-1 items-center gap-1.5" data-testid={`flow-step-${s.key}`} aria-current={now ? "step" : undefined}>
             <button
@@ -191,6 +191,11 @@ export function StepCards({
                     <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-white px-1.5 text-[11px] font-bold text-blue-700 dark:border-blue-500/40 dark:bg-transparent dark:text-blue-300">
                       <span className="h-1.5 w-1.5 rounded-full bg-blue-600 motion-safe:animate-pulse dark:bg-blue-400" />
                       Now
+                    </span>
+                  ) : null}
+                  {s.note ? (
+                    <span data-testid={`flow-step-note-${s.key}`} className="inline-flex items-center rounded-full border border-orange-300 px-1.5 text-[11px] font-bold text-orange-700 dark:border-orange-400/40 dark:text-orange-300">
+                      {s.note}
                     </span>
                   ) : null}
                 </span>

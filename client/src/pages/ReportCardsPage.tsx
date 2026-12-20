@@ -314,6 +314,7 @@ export default function ReportCardsPage() {
               selectable={!!can?.edit_settings}
               selected={picked.has(r.class_group_id)}
               onToggle={() => toggle(r.class_group_id)}
+              canComment={!!can?.comment}
               extras={
                 <>
                   <ClassCompletenessChip cycleId={cycleIdOf(r)} onOpen={() => navigate(`/report-cards/${r.class_group_id}?${query}&tab=data`)} className="mt-3" />

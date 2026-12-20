@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, CalendarClock, Check, ChevronDown, Clock, UserRound, Users } from "lucide-react";
+import { ArrowRight, CalendarClock, Check, ChevronDown, Clock, MessageSquareText, UserRound, Users } from "lucide-react";
 import type { CycleRow } from "../../../services/reportCardWorkflowApi";
 import { Ring } from "../workbench/parts";
 import { BAR, LABEL, ORDER, STAGES, STAGE_ICON, deadlineOf, plural, progressOf, shortDate, stageHint, stageOf } from "./model";
@@ -32,6 +32,7 @@ export default function ClassCard({
   selected,
   onToggle,
   extras,
+  canComment = false,
 }: {
   row: CycleRow;
   /** `term=…&year=…` for the workbench links. */
@@ -43,6 +44,8 @@ export default function ClassCard({
   onToggle: () => void;
   /** The data-to-complete bar and the template chip. */
   extras?: ReactNode;
+  /** Shows the shortcut to this class's comments, with how many are written. */
+  canComment?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const st = stageOf(r);
@@ -131,6 +134,28 @@ export default function ClassCard({
       </dl>
 
       {extras}
+
+      {canComment && r.comments_written != null && r.counts.draft + r.counts.not_started > 0 ? (
+        <Link
+          to={`/report-cards/${r.class_group_id}/comments?${query}${r.comments_written < r.students ? "&show=nocomment" : ""}`}
+          data-testid={`comments-${r.class_group_id}`}
+          title={r.comments_written < r.students ? "Write the comments still missing" : "Open comments, ratings and attendance"}
+          className={`group/c relative z-10 mt-3 flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            r.comments_written < r.students
+              ? "border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300 dark:hover:bg-blue-500/20"
+              : `border-gray-200 hover:border-blue-400 hover:text-blue-700 dark:border-panel-line dark:hover:border-blue-400/60 dark:hover:text-blue-300 ${MUTED}`
+          }`}
+        >
+          {r.comments_written >= r.students ? <Check className="h-3.5 w-3.5 flex-none text-emerald-600" aria-hidden="true" /> : <MessageSquareText className="h-3.5 w-3.5 flex-none" aria-hidden="true" />}
+          <span className="min-w-0 flex-1 truncate">
+            {r.comments_written >= r.students ? "Comments written" : r.comments_written ? "Continue comments" : "Write comments"}
+          </span>
+          <span className="tabular-nums font-semibold">
+            {r.comments_written}/{r.students}
+          </span>
+          <ArrowRight className="h-3.5 w-3.5 flex-none transition-transform group-hover/c:translate-x-0.5 motion-reduce:transition-none" aria-hidden="true" />
+        </Link>
+      ) : null}
 
       {/* Details on demand: who is still to submit, the dates, the cards by status */}
       <button

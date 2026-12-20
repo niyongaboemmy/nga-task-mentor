@@ -106,6 +106,8 @@ export interface CycleRow {
   subjects_submitted: number;
   /** Subjects whose marks are not submitted yet, the caller's own first (older servers omit it). */
   waiting_subjects?: Array<{ subject_id: number; name: string; teachers: string[]; mine: boolean }>;
+  /** Class teacher comments written, of `students` (older servers omit it). */
+  comments_written?: number;
   i_teach: boolean;
   /** `id` is the report cycle row (absent on servers before the Studio). */
   cycle: (CycleSettings & { id?: number }) | null;
