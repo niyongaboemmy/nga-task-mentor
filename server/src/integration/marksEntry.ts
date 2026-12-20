@@ -28,6 +28,8 @@ import { User } from "../models/User.model";
 import { gradeUnsubmittedStudent } from "../controllers/assignment.controller";
 import { getScopedSubjects } from "../utils/scopedSubjects";
 import { subjectsOffFor } from "../services/reportCardSubjectTerms";
+import { myMarkSubmissions, submitMyMarks } from "../controllers/reportCardWorkflow.controller";
+import { submitMyMarksSchema } from "../validations/reportCardWorkflow.validation";
 import { buildPerformance, type MarksPerformance, type PerformanceMark } from "../services/marksPerformance";
 import { loadWeightingContext } from "../services/marksWeighting";
 import { loadMarkSources } from "../utils/markSources";
@@ -691,6 +693,16 @@ router.post(
   guard("mark", withStudents("assignment", "assignmentId", (req) => ({ mis: [Number(req.body?.student_mis_id)] }))),
   gradeUnsubmittedStudent,
 );
+
+// ─── Submit marks (the step after recording them) ───────────────────────────
+
+/**
+ * GET  /marks/submissions          where the caller's own subjects stand (ready / missing / submitted)
+ * POST /marks/submissions/submit   submit the ready ones ({ items? } to pick some)
+ * The report card rules decide, the same code as Task Mentor's own shortcut.
+ */
+router.get("/submissions", ready, authorizePermission("REPORT_CARDS_EDIT", "REPORT_CARDS_CREATE"), myMarkSubmissions);
+router.post("/submissions/submit", ready, authorizePermission("REPORT_CARDS_EDIT", "REPORT_CARDS_CREATE"), validate(submitMyMarksSchema), submitMyMarks);
 
 // ─── GET /marks/performance ──────────────────────────────────────────────────
 

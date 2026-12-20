@@ -1412,6 +1412,164 @@ export const signoffSubject = async (req: Request, res: Response) => {
   }
 };
 
+// ─── My marks to submit (teacher shortcut) ──────────────────────────────────
+
+export type MySubmissionStatus = "submitted" | "ready" | "missing" | "not_ready";
+
+export interface MySubmissionRow {
+  class_group_id: number;
+  class_name: string;
+  subject_id: number;
+  subject_name: string;
+  subject_code: string | null;
+  students: number;
+  /** Marks on the class's cards for this subject still missing (0 when ready). */
+  missing: number;
+  /** submitted: done. ready: every mark is in, one press submits. missing: marks to record first. not_ready: no card or nothing on the cards yet. */
+  status: MySubmissionStatus;
+  note: string | null;
+  submitted_at: string | null;
+  returned_reason: string | null;
+  /** The class's report cards page (Task Mentor path). */
+  url: string;
+}
+
+/** The subject x class pairs the caller teaches this term, each with where its marks stand. */
+async function mySubmissionRows(req: Request, term: string, year: string): Promise<MySubmissionRow[]> {
+  const myId = (req as any).user?.mis_user_id != null ? Number((req as any).user.mis_user_id) : null;
+  if (myId == null) return [];
+  const directory = await directoryFor(req, term, year);
+  const pairs: Array<{ g: SchoolDirectory["class_groups"][number]; sid: number }> = [];
+  for (const g of directory.class_groups) {
+    for (const sid of directory.class_group_subjects.get(g.id) ?? []) {
+      if (!(directory.class_subject_teachers.get(`${g.id}:${sid}`) ?? []).some((t) => t.mis_user_id === myId)) continue;
+      if (await maySignoff(req, sid, g.id)) pairs.push({ g, sid });
+    }
+  }
+  if (!pairs.length) return [];
+  const classIds = [...new Set(pairs.map((x) => x.g.id))];
+  const students = [...new Set(classIds.flatMap((id) => directory.rosters.get(id) ?? []))];
+  const [cards, cycles, info] = await Promise.all([
+    ReportCard.findAll({ where: { term, academic_year: year, student_id: { [Op.in]: students.length ? students : [-1] } } }),
+    ReportCycle.findAll({ where: { term, academic_year: year, class_group_id: { [Op.in]: classIds } } }),
+    resolveSubjectInfo(req, [...new Set(pairs.map((x) => x.sid))]).catch(() => ({}) as Awaited<ReturnType<typeof resolveSubjectInfo>>),
+  ]);
+  const signoffs = cycles.length ? await ReportCycleSubjectSignoff.findAll({ where: { cycle_id: { [Op.in]: cycles.map((c) => c.id) } } }) : [];
+  const cycleOf = new Map(cycles.map((c) => [c.class_group_id, c]));
+  const cardOf = new Map(cards.map((c) => [c.student_id, c]));
+  // Each card is worked out once, whatever the number of subjects asked about.
+  const gradesOf = new Map<number, Awaited<ReturnType<typeof computeCardGrades>>>();
+  for (const c of cards) if (isEditable(c.status)) gradesOf.set(c.id!, await computeCardGrades(c));
+
+  const rows = pairs.map(({ g, sid }): MySubmissionRow => {
+    const roster = directory.rosters.get(g.id) ?? [];
+    const mine = roster.map((id) => cardOf.get(id)).filter((c): c is ReportCard => !!c);
+    const cycle = cycleOf.get(g.id);
+    const signoff = cycle ? signoffs.find((x) => x.cycle_id === cycle.id && x.subject_id === sid) : undefined;
+    let missing = 0;
+    let mapped = false;
+    for (const c of mine) {
+      const grades = gradesOf.get(c.id!);
+      if (!grades) continue;
+      missing += grades.missingBySubject.get(sid) ?? 0;
+      if (grades.mappedSubjects.has(sid)) mapped = true;
+    }
+    const submitted = signoff?.status === "submitted";
+    const status: MySubmissionStatus = submitted ? "submitted" : !mine.length || !mapped ? "not_ready" : missing > 0 ? "missing" : "ready";
+    return {
+      class_group_id: g.id,
+      class_name: g.name,
+      subject_id: sid,
+      subject_name: info[sid]?.name ?? `Subject ${sid}`,
+      subject_code: displayCode(info[sid]?.code),
+      students: roster.length,
+      missing: submitted ? 0 : missing,
+      status,
+      note: status !== "not_ready" ? null : !mine.length ? "The class's report cards are not prepared yet." : "None of this subject's marks are on the report cards yet.",
+      submitted_at: submitted && signoff?.submitted_at ? new Date(signoff.submitted_at).toISOString() : null,
+      returned_reason: !submitted ? (signoff?.returned_reason ?? null) : null,
+      url: `/report-cards/${g.id}?${new URLSearchParams({ term, year, lens: "mine" }).toString()}`,
+    };
+  });
+  const order: Record<MySubmissionStatus, number> = { ready: 0, missing: 1, not_ready: 2, submitted: 3 };
+  return rows.sort((a, b) => order[a.status] - order[b.status] || a.subject_name.localeCompare(b.subject_name) || a.class_name.localeCompare(b.class_name));
+}
+
+const submissionsBody = (term: string, year: string, rows: MySubmissionRow[]) => {
+  const count = (st: MySubmissionStatus) => rows.filter((r) => r.status === st).length;
+  return {
+    term,
+    academic_year: year,
+    rows,
+    totals: { all: rows.length, ready: count("ready"), submitted: count("submitted"), missing: count("missing"), not_ready: count("not_ready") },
+  };
+};
+
+async function submissionPeriod(req: Request): Promise<{ term: string; year: string } | null> {
+  const src = { ...(req.query as any), ...(req.body ?? {}) };
+  let term = String(src.term ?? "").trim();
+  let year = String(src.academic_year ?? "").trim();
+  if (!term || !year) {
+    const names = await resolveCurrentAcademicPeriodNames(req).catch(() => null);
+    term = names?.term ?? "";
+    year = names?.academicYear ?? "";
+  }
+  return term && year ? { term, year } : null;
+}
+
+/** GET /api/report-cycles/my-submissions: where the caller's own marks stand, per subject and class. */
+export const myMarkSubmissions = async (req: Request, res: Response) => {
+  try {
+    const period = await submissionPeriod(req);
+    if (!period) return res.status(409).json({ success: false, code: "NO_PERIOD", message: "No current term is set." });
+    res.set("Cache-Control", "private, no-store");
+    res.status(200).json({ success: true, data: submissionsBody(period.term, period.year, await mySubmissionRows(req, period.term, period.year)) });
+  } catch (error) {
+    sendControllerError(res, error, "myMarkSubmissions");
+  }
+};
+
+/**
+ * POST /api/report-cycles/my-submissions/submit { items?: [{ class_group_id, subject_id }] }
+ * Submits the caller's ready subjects (all of them without `items`). Each one
+ * is checked again here: only a subject the caller teaches, with every mark
+ * in, is submitted; anything else is left as it is and reported back.
+ */
+export const submitMyMarks = async (req: Request, res: Response) => {
+  try {
+    const period = await submissionPeriod(req);
+    if (!period) return res.status(409).json({ success: false, code: "NO_PERIOD", message: "No current term is set." });
+    const { term, year } = period;
+    const asked: Array<{ class_group_id: number; subject_id: number }> | null = Array.isArray(req.body?.items) ? req.body.items : null;
+    const wanted = asked ? new Set(asked.map((i) => `${Number(i.class_group_id)}:${Number(i.subject_id)}`)) : null;
+    const rows = await mySubmissionRows(req, term, year);
+    const targets = rows.filter((r) => r.status === "ready" && (!wanted || wanted.has(`${r.class_group_id}:${r.subject_id}`)));
+    const name = await actorName(req);
+    const done: Array<{ class_group_id: number; subject_id: number }> = [];
+    for (const r of targets) {
+      const cycle = await findOrCreateCycle(r.class_group_id, term, year, r.class_name);
+      const [signoff] = await ReportCycleSubjectSignoff.findOrCreate({
+        where: { cycle_id: cycle.id, subject_id: r.subject_id },
+        defaults: { cycle_id: cycle.id, subject_id: r.subject_id, status: "open" } as any,
+      });
+      await signoff.update({ status: "submitted", submitted_by: (req as any).user?.id ?? null, submitted_by_name: name, submitted_at: new Date(), returned_reason: null });
+      done.push({ class_group_id: r.class_group_id, subject_id: r.subject_id });
+    }
+    const skipped = wanted ? wanted.size - done.length : 0;
+    const after = submissionsBody(term, year, await mySubmissionRows(req, term, year));
+    if (!done.length) {
+      return res.status(409).json({ success: false, code: "NOTHING_READY", message: "Nothing could be submitted: no subject has every mark in.", data: after });
+    }
+    res.status(200).json({
+      success: true,
+      message: `Marks submitted for ${done.length} subject${done.length === 1 ? "" : "s"}.${skipped > 0 ? ` ${skipped} not submitted: marks are still missing.` : ""}`,
+      data: { ...after, submitted: done },
+    });
+  } catch (error) {
+    sendControllerError(res, error, "submitMyMarks");
+  }
+};
+
 // ─── Attendance import ───────────────────────────────────────────────────────
 
 export const attendanceAppUrl = () =>

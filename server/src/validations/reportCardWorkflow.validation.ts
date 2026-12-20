@@ -75,5 +75,11 @@ export const remindMarksSchema = z.object({
 export type RemindMarksPayload = z.infer<typeof remindMarksSchema>;
 export type TransitionPayload = z.infer<typeof transitionSchema>;
 export type CycleSettingsPayload = z.infer<typeof cycleSettingsSchema>;
+export const submitMyMarksSchema = z.object({
+  term: term.optional(),
+  academic_year: year.optional(),
+  items: z.array(z.object({ class_group_id: id, subject_id: id })).max(200).optional(),
+});
+
 export type SignoffPayload = z.infer<typeof signoffSchema>;
 export type AttendanceImportPayload = z.infer<typeof attendanceImportSchema>;

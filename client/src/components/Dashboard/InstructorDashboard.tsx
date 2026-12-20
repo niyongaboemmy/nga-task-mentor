@@ -61,6 +61,7 @@ import {
   relativeDue,
 } from "./instructor/InstructorPanels";
 import Select from "../ui/Select";
+import SubmitMarksPrompt from "../ReportCard/submit/SubmitMarksPrompt";
 
 /**
  * Instructor dashboard: one decision board across every subject the teacher is
@@ -360,6 +361,9 @@ const InstructorDashboard: React.FC<InstructorDashboardProps> = ({ variant = "te
           )}
         </div>
       </motion.div>
+
+      {/* The step after recording marks: submit them (teachers who may edit report card marks). */}
+      {!isAdmin && (can("REPORT_CARDS_EDIT") || can("REPORT_CARDS_CREATE")) && <SubmitMarksPrompt />}
 
       {staleError && (
         <motion.div
