@@ -97,11 +97,12 @@ export async function loadStudentMarks(
   const quizIds = ids("quiz").length
     ? (await Quiz.findAll({ where: { id: { [Op.in]: ids("quiz") } }, attributes: ["id"], raw: true })).map((q) => q.id)
     : [];
-  // An assignment whose marks are part of another assessment doesn't count either.
+  // An assignment whose marks are part of another assessment doesn't count either,
+  // nor does a removed one that is still mapped on a card.
   const assignmentIds = ids("assignment").length
     ? (
         await Assignment.findAll({
-          where: { id: { [Op.in]: ids("assignment") }, ...COUNTED_MARKS },
+          where: { id: { [Op.in]: ids("assignment") }, ...COUNTED_MARKS, status: { [Op.ne]: "removed" } },
           attributes: ["id"],
           raw: true,
         })

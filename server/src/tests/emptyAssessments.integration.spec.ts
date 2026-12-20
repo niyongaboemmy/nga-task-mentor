@@ -8,6 +8,8 @@ import { AppSetting } from "../models/AiSettings.model";
 import { clearSchoolDirectoryCache } from "../services/schoolDirectory";
 import { clearSubjectNameCache } from "../services/reportCardDocument";
 import { CLEANUP_LOG_KEY } from "../services/emptyAssessments";
+import { termAssessments } from "../services/formativeAutoMap";
+import { loadStudentMarks } from "../utils/reportCardScores";
 
 /**
  * Empty assessments, end to end (MIS mocked): one subject, two students, a
@@ -163,6 +165,13 @@ describe("empty assessments clean-up", () => {
     expect(await SubjectAssessmentMapping.count({ where: { assessment_type: "manual", assessment_id: unused } })).toBe(0);
     // The used one is untouched.
     expect(await SubjectAssessmentMapping.count({ where: { assessment_type: "manual", assessment_id: used } })).toBe(1);
+
+    // The "map unmapped work" button never brings a removed assignment back onto the cards.
+    const mappable = await termAssessments(TERM, YEAR, null);
+    expect(mappable.some((m) => m.kind === "assignment" && m.id === essay)).toBe(false);
+    // Nor does a card that still holds it treat it as a mark to expect.
+    const marks = await loadStudentMarks({ localIds: [student.id], manualIds: [Number(student.mis_user_id)] } as any, [{ assessment_type: "assignment", assessment_id: essay }]);
+    expect(marks.valid.has(`assignment:${essay}` as any)).toBe(false);
 
     const after = await list();
     expect(mine(after.items)).toEqual([]);

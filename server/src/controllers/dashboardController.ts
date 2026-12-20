@@ -296,7 +296,8 @@ export const getInstructorStats = async (req: Request, res: Response) => {
     let totalAssignments = 0;
     try {
       totalAssignments = await Assignment.count({
-        where: { created_by: userId, ...assignmentTermWhere },
+        // Removed work is not counted anywhere.
+        where: { created_by: userId, status: { [Op.ne]: "removed" }, ...assignmentTermWhere },
       });
     } catch (e) {
       console.error("Error counting instructor assignments:", e);
@@ -370,7 +371,7 @@ export const getInstructorCourses = async (req: Request, res: Response) => {
           let allQuizzes: any[] = [];
 
           try {
-            allAssignments = await Assignment.findAll({ where: { created_by: userId, ...termWhere } });
+            allAssignments = await Assignment.findAll({ where: { created_by: userId, status: { [Op.ne]: "removed" }, ...termWhere } });
           } catch (e) {
             console.error("Error fetching assignments for courses overview:", e);
           }
@@ -526,7 +527,7 @@ export const getAdminStats = async (req: Request, res: Response) => {
 
     let totalAssignments = 0;
     try {
-      totalAssignments = await Assignment.count({ where: assignmentTermWhere });
+      totalAssignments = await Assignment.count({ where: { status: { [Op.ne]: "removed" }, ...assignmentTermWhere } });
     } catch (e) {
       console.error("Error counting total assignments:", e);
     }
@@ -627,7 +628,8 @@ export const getAdminGradingSummary = async (req: Request, res: Response) => {
       // Marks that are part of another assessment stay out of the grade summary.
       assignmentsFull = await Assignment.findAll({
         attributes: ["id", "course_id"],
-        where: { ...termWhere, ...COUNTED_MARKS },
+        // Removed work is not in the grade summary either.
+        where: { ...termWhere, ...COUNTED_MARKS, status: { [Op.ne]: "removed" } },
       });
     } catch (e) { console.error("getAdminGradingSummary: error fetching assignments:", e); }
 
