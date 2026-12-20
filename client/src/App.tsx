@@ -60,6 +60,15 @@ function AppContent() {
                 </Suspense>
               }
             />
+            {/* The address printed in a card's PDF QR code (the server's own verify path, on this site). */}
+            <Route
+              path="/api/public/verify/report-card/:uuid"
+              element={
+                <Suspense fallback={<PageLoading />}>
+                  <ReportCardLegacyVerifyPage />
+                </Suspense>
+              }
+            />
             <Route
               path="/verify/:code"
               element={
