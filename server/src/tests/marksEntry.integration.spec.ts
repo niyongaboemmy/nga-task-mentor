@@ -278,6 +278,29 @@ describe("record marks from the MIS", () => {
     });
   });
 
+  it("counts only enrolled students' marks: a mark of a student who left doesn't hide a missing one", async () => {
+    const made = await request(app)
+      .post("/api/integration/marks/assessments")
+      .set(as("teacher"))
+      .send({ course_id: MINE, title: "Roster check", assessment_type: "class_work", max_score: 10 });
+    expect(made.status).toBe(201);
+    const id = made.body.data.id as number;
+    // One enrolled student has a mark; the other mark belongs to someone no longer in the class.
+    await ManualAssessmentScore.bulkCreate([
+      { manual_assessment_id: id, student_id: MIS.s1, score: 7 },
+      { manual_assessment_id: id, student_id: MIS.outsider, score: 9 },
+    ] as any[]);
+    try {
+      const res = await request(app).get("/api/integration/marks/completion?fresh=1").set(as("teacher"));
+      const item = res.body.data.subjects[0].categories.flatMap((c: any) => c.items).find((i: any) => i.id === id && i.kind === "manual");
+      expect(item).toEqual(expect.objectContaining({ recorded: 1, expected: 2, missing: 1 }));
+    } finally {
+      await ManualAssessmentScore.destroy({ where: { manual_assessment_id: id } });
+      await ManualAssessment.destroy({ where: { id } });
+      await SubjectAssessmentMapping.destroy({ where: { assessment_type: "manual", assessment_id: id } });
+    }
+  });
+
   describe("marks details (students x every assessment)", () => {
     let assignmentId: number;
     const matrix = (who: keyof typeof T = "teacher") => request(app).get(`/api/integration/marks/subjects/${MINE}/matrix`).set(as(who));

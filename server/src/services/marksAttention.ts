@@ -1,3 +1,4 @@
+import { User } from "../models/User.model";
 import type { Request } from "express";
 import { Op } from "sequelize";
 import { Assignment, COUNTED_MARKS } from "../models/Assignment.model";
@@ -327,6 +328,12 @@ export async function loadTermAssessments(
   term: string | null,
   year: string | null,
   now = new Date(),
+  /**
+   * Subject id -> MIS ids of its enrolled students. When given, only their
+   * marks count as recorded: a mark kept for a student who left the class or
+   * was deactivated must not stand in for a current student's missing mark.
+   */
+  rosters: Map<number, ReadonlySet<number>> | null = null,
 ): Promise<{ assessments: AttentionAssessmentIn[]; mapped: Set<string>; categories: Map<string, string> }> {
   const ids = subjectIds;
   if (!ids.length) return { assessments: [], mapped: new Set(), categories: new Map() };
@@ -365,19 +372,38 @@ export async function loadTermAssessments(
       : [],
     mIds.length ? ManualAssessmentScore.findAll({ where: { manual_assessment_id: { [Op.in]: mIds } }, attributes: ["manual_assessment_id", "student_id"], raw: true }) : [],
   ]);
-  const distinct = (rows: any[], key: string, ok: (r: any) => boolean = () => true) => {
+  // Submissions carry the local account id, recorded marks the MIS id: rosters are MIS ids.
+  let misOfLocal: Map<number, number> | null = null;
+  if (rosters) {
+    const localIds = [...new Set([...(subs as any[]), ...(qsubs as any[])].map((r) => Number(r.student_id)))];
+    const accounts = localIds.length ? await User.findAll({ where: { id: { [Op.in]: localIds } }, attributes: ["id", "mis_user_id"], raw: true }) : [];
+    misOfLocal = new Map((accounts as any[]).filter((u) => u.mis_user_id != null).map((u) => [Number(u.id), Number(u.mis_user_id)]));
+  }
+  const subjectOf = new Map<string, number>([
+    ...(assignments as any[]).map((a) => [`assignment_id:${a.id}`, Number(a.course_id)] as [string, number]),
+    ...(quizzes as any[]).map((q) => [`quiz_id:${q.id}`, Number(q.course_id)] as [string, number]),
+    ...(manuals as any[]).map((m) => [`manual_assessment_id:${m.id}`, Number(m.course_id)] as [string, number]),
+  ]);
+  const distinct = (rows: any[], key: string, ok: (r: any) => boolean = () => true, local = true) => {
     const m = new Map<number, Set<number>>();
     for (const r of rows) {
       if (!ok(r)) continue;
       const id = Number(r[key]);
+      const roster = rosters?.get(subjectOf.get(`${key}:${id}`) ?? -1);
+      let student = Number(r.student_id);
+      if (roster) {
+        const mis = local ? misOfLocal?.get(student) : student;
+        if (mis == null || !roster.has(mis)) continue;
+        student = mis;
+      }
       if (!m.has(id)) m.set(id, new Set());
-      m.get(id)!.add(Number(r.student_id));
+      m.get(id)!.add(student);
     }
     return (id: number) => m.get(id)?.size ?? 0;
   };
   const graded = distinct(subs as any[], "assignment_id", (r) => r.grade !== null && r.grade !== undefined && r.grade !== "");
   const quizDone = distinct(qsubs as any[], "quiz_id", (r) => r.grade_status !== "pending");
-  const manualDone = distinct(scores as any[], "manual_assessment_id");
+  const manualDone = distinct(scores as any[], "manual_assessment_id", () => true, false);
   const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
   const today = endOfToday();
 
@@ -421,6 +447,7 @@ export async function loadMarksAttention(
   subjects: AttentionSubjectIn[],
   termId: number | null,
   now = new Date(),
+  rosters: Map<number, ReadonlySet<number>> | null = null,
 ): Promise<MarksAttention> {
   const period = await resolveSelectedAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }) as { term: string | null; academicYear: string | null });
   const term = period.term ?? null;
@@ -432,6 +459,7 @@ export async function loadMarksAttention(
       term,
       year,
       now,
+      rosters,
     ),
     getReportCardScheme().catch(() => null),
   ]);
