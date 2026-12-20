@@ -1,3 +1,4 @@
+import { canCleanUpMarks } from "../routes/marksCleanup";
 import { NextFunction, Request, Response, Router } from "express";
 import { Op } from "sequelize";
 import { ManualAssessment } from "../models/ManualAssessment.model";
@@ -298,7 +299,9 @@ router.get("/completion", ready, async (req: Request, res: Response) => {
       assessments,
       categoryOf,
     });
-    res.status(200).json({ success: true, data });
+    // Super admins: how many finished assessments have no mark at all (Task Mentor > Empty assessments).
+    const cleanup = canCleanUpMarks(req) ? { empty: assessments.filter((a) => a.closed && a.recorded === 0).length, url: "/marks-cleanup" } : null;
+    res.status(200).json({ success: true, data: { ...data, cleanup } });
   } catch (error) {
     console.error("marks completion error:", error);
     fail(res, 500, "SERVER_ERROR", "Server error");
