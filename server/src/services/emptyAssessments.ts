@@ -5,6 +5,7 @@ import { AppSetting } from "../models";
 import { Assignment } from "../models/Assignment.model";
 import { Quiz } from "../models/Quiz.model";
 import { ManualAssessment } from "../models/ManualAssessment.model";
+import { ManualAssessmentScore } from "../models/ManualAssessmentScore.model";
 import { Submission } from "../models/Submission.model";
 import { QuizSubmission } from "../models/QuizSubmission.model";
 import { SubjectAssessmentMapping } from "../models/SubjectAssessmentMapping.model";
@@ -20,8 +21,9 @@ import { cancelAssignment, cancelQuiz } from "./reminderSync";
  * Assessments nobody has a mark on (created by mistake, or never used), and
  * taking them out of every count in one go.
  *
- * "Empty" = a counted assessment of the selected term with no mark for any
- * student, enrolled or not. Such an assessment still asks for a mark from
+ * "Empty" = an assessment of the selected term with no mark for any student,
+ * enrolled or not: a published, counted one, or a draft / removed one that
+ * is still mapped to a report card category or sits on the term's cards. Such an assessment still asks for a mark from
  * every student, so it drags the completion figures down and shows as
  * "marks missing" on dashboards, reminders and report cards.
  *
@@ -61,6 +63,12 @@ export interface EmptyAssessment {
   submissions: number;
   /** On an approved or published card: can't be removed. */
   locked: boolean;
+  /**
+   * live: published and counted. draft / removed: not published (any more),
+   * yet still mapped to a report card category or sitting on the term's
+   * cards, where it keeps asking for marks.
+   */
+  state: "live" | "draft" | "removed";
   url: string;
 }
 
@@ -114,12 +122,70 @@ export async function listEmptyAssessments(req: Request): Promise<{
   const subjects = new Map(result.overview.subjects.map((s) => [s.subject_id, s]));
   // No roster filter: a mark of a student who has left still makes the assessment a used one.
   const { assessments, categories } = await loadTermAssessments([...subjects.keys()], result.term_id, term, year, new Date(), null);
-  const empty = assessments.filter((a) => a.recorded === 0 && subjects.has(a.subject_id));
+  const live = assessments.filter((a) => a.recorded === 0 && subjects.has(a.subject_id));
+  const stateOf = new Map<string, EmptyAssessment["state"]>(live.map((a) => [keyOf(a), "live"]));
+  const categoryOf = new Map<string, string>(categories);
+
+  // Drafts and removed ones that are still on the report card: mapped to a
+  // category of this term, or a line on this term's cards. They are in no
+  // published list, but the cards go on asking every student for their mark.
+  const extras: typeof live = [];
+  if (term && year) {
+    const known = new Set(assessments.map(keyOf));
+    const subjectIds = [...subjects.keys()];
+    const cards = (await ReportCard.findAll({ where: { term, academic_year: year }, attributes: ["id"], raw: true })) as any[];
+    const [maps, cardRows] = await Promise.all([
+      SubjectAssessmentMapping.findAll({ where: { subject_id: { [Op.in]: subjectIds }, term, academic_year: year }, attributes: ["assessment_type", "assessment_id", "category"], raw: true }),
+      cards.length
+        ? ReportCardAssessment.findAll({
+            where: { report_card_id: { [Op.in]: cards.map((c) => c.id) }, subject_id: { [Op.in]: subjectIds } },
+            attributes: ["assessment_type", "assessment_id", "category"],
+            group: ["assessment_type", "assessment_id", "category"],
+            raw: true,
+          })
+        : [],
+    ]);
+    const wanted = new Map<string, { kind: MarkKind; id: number }>();
+    for (const r of [...(maps as any[]), ...(cardRows as any[])]) {
+      const kind = String(r.assessment_type) as MarkKind;
+      if (kind !== "assignment" && kind !== "quiz" && kind !== "manual") continue;
+      const k = `${kind}:${r.assessment_id}`;
+      if (known.has(k)) continue;
+      wanted.set(k, { kind, id: Number(r.assessment_id) });
+      if (r.category && !categoryOf.has(k)) categoryOf.set(k, String(r.category));
+    }
+    const want = (k: MarkKind) => [...wanted.values()].filter((w) => w.kind === k).map((w) => w.id);
+    const [xa, xq, xm, xs, xqs, xms] = await Promise.all([
+      want("assignment").length ? Assignment.findAll({ where: { id: { [Op.in]: want("assignment") } }, attributes: ["id", "title", "course_id", "due_date", "status", "marks_scope"], raw: true }) : [],
+      want("quiz").length ? Quiz.unscoped().findAll({ where: { id: { [Op.in]: want("quiz") } }, attributes: ["id", "title", "course_id", "end_date", "status"], raw: true }) : [],
+      want("manual").length ? ManualAssessment.findAll({ where: { id: { [Op.in]: want("manual") } }, attributes: ["id", "title", "course_id", "assessment_date"], raw: true }) : [],
+      want("assignment").length ? Submission.findAll({ where: { assignment_id: { [Op.in]: want("assignment") }, grade: { [Op.ne]: null } } as any, attributes: ["assignment_id"], raw: true }) : [],
+      want("quiz").length ? QuizSubmission.findAll({ where: { quiz_id: { [Op.in]: want("quiz") }, status: "completed", grade_status: { [Op.ne]: "pending" } } as any, attributes: ["quiz_id"], raw: true }) : [],
+      want("manual").length ? ManualAssessmentScore.findAll({ where: { manual_assessment_id: { [Op.in]: want("manual") } }, attributes: ["manual_assessment_id"], raw: true }) : [],
+    ]);
+    const marked = new Set<string>([
+      ...(xs as any[]).map((r) => `assignment:${r.assignment_id}`),
+      ...(xqs as any[]).map((r) => `quiz:${r.quiz_id}`),
+      ...(xms as any[]).map((r) => `manual:${r.manual_assessment_id}`),
+    ]);
+    const iso = (d: unknown) => (d ? new Date(d as string).toISOString() : null);
+    const add = (kind: MarkKind, id: number, title: string, subjectId: number, at: string | null, state: EmptyAssessment["state"]) => {
+      const k = `${kind}:${id}`;
+      if (marked.has(k) || !subjects.has(subjectId)) return;
+      extras.push({ kind, id, title, subject_id: subjectId, at, closed: true, recorded: 0 });
+      stateOf.set(k, state);
+    };
+    // A "part of" assignment's marks count inside another assessment: never listed.
+    for (const r of xa as any[]) if (r.marks_scope !== "part_of") add("assignment", r.id, r.title, Number(r.course_id), iso(r.due_date), r.status === "draft" ? "draft" : r.status === "removed" ? "removed" : "live");
+    for (const r of xq as any[]) add("quiz", r.id, r.title, Number(r.course_id), iso(r.end_date), r.status === "draft" ? "draft" : r.status === "deleted" ? "removed" : "live");
+    for (const r of xm as any[]) add("manual", r.id, r.title, Number(r.course_id), iso(r.assessment_date), "removed");
+  }
+  const empty = [...live, ...extras];
 
   const ids = (k: MarkKind) => empty.filter((a) => a.kind === k).map((a) => a.id);
   const [aRows, qRows, mRows, subs, qsubs, lines] = await Promise.all([
     ids("assignment").length ? Assignment.findAll({ where: { id: { [Op.in]: ids("assignment") } }, attributes: ["id", "created_by", "created_at"], raw: true }) : [],
-    ids("quiz").length ? Quiz.findAll({ where: { id: { [Op.in]: ids("quiz") } }, attributes: ["id", "created_by", "created_at"], raw: true }) : [],
+    ids("quiz").length ? Quiz.unscoped().findAll({ where: { id: { [Op.in]: ids("quiz") } }, attributes: ["id", "created_by", "created_at"], raw: true }) : [],
     ids("manual").length ? ManualAssessment.findAll({ where: { id: { [Op.in]: ids("manual") } }, attributes: ["id", "created_by", "created_at"], raw: true }) : [],
     ids("assignment").length
       ? Submission.findAll({ where: { assignment_id: { [Op.in]: ids("assignment") }, status: { [Op.ne]: "draft" } }, attributes: ["assignment_id", "student_id"], raw: true })
@@ -175,10 +241,11 @@ export async function listEmptyAssessments(req: Request): Promise<{
         created_at: m?.created_at ?? null,
         at: a.at,
         closed: a.closed,
-        category: categories.get(keyOf(a)) ?? null,
+        category: categoryOf.get(keyOf(a)) ?? null,
         expected: a.closed ? s.students : 0,
         submissions: handedIn.get(keyOf(a))?.size ?? 0,
         locked: locked.has(keyOf(a)),
+        state: stateOf.get(keyOf(a)) ?? "live",
         url: urlOf(a),
       };
     })
@@ -236,12 +303,13 @@ export async function removeEmptyAssessments(req: Request, picked: Array<{ kind:
           const row = await Assignment.findByPk(item.id, { transaction });
           if (!row) throw new Error("gone");
           prev = row.status;
-          await row.update({ status: "removed" }, { transaction });
+          if (row.status !== "removed") await row.update({ status: "removed" }, { transaction });
         } else if (item.kind === "quiz") {
-          const row = await Quiz.findByPk(item.id, { transaction });
+          // unscoped: a quiz already deleted can still sit on the cards.
+          const row = await Quiz.unscoped().findByPk(item.id, { transaction });
           if (!row) throw new Error("gone");
           prev = row.status;
-          await row.update({ status: "deleted", deleted_at: new Date(), deleted_by: by }, { transaction });
+          if (row.status !== "deleted") await row.update({ status: "deleted", deleted_at: new Date(), deleted_by: by }, { transaction });
         } else {
           const row = await ManualAssessment.findByPk(item.id, { transaction });
           if (!row) throw new Error("gone");
@@ -308,11 +376,11 @@ export async function restoreAssessments(req: Request, picked: Array<{ kind: Mar
           const row = await Assignment.findByPk(entry.id, { transaction });
           if (!row) throw new Error("gone");
           // Left as it is when someone changed its status meanwhile.
-          if (row.status === "removed") await row.update({ status: (entry.prev_status as any) || "published" }, { transaction });
+          if (row.status === "removed" && entry.prev_status !== "removed") await row.update({ status: (entry.prev_status as any) || "published" }, { transaction });
         } else if (entry.kind === "quiz") {
           const row = await Quiz.unscoped().findByPk(entry.id, { transaction });
           if (!row) throw new Error("gone");
-          if (row.status === "deleted") await row.update({ status: (entry.prev_status as any) || "published", deleted_at: null, deleted_by: null }, { transaction });
+          if (row.status === "deleted" && entry.prev_status !== "deleted") await row.update({ status: (entry.prev_status as any) || "published", deleted_at: null, deleted_by: null }, { transaction });
         } else {
           const row = await ManualAssessment.findByPk(entry.id, { transaction });
           if (!row) throw new Error("gone");

@@ -42,7 +42,7 @@ const three = () => [
   item({}),
   item({ kind: "assignment", id: 2, title: "Lab report", subject_id: 11, subject_name: "3D Models", subject_code: null, expected: 10, submissions: 4, category: null, url: "/assignments/2" }),
   item({ kind: "manual", id: 3, title: "Oral exam", expected: 10, locked: true, url: "/grades/subjects/10" }),
-  item({ id: 4, title: "Next week's quiz", closed: false, expected: 0 }),
+  item({ id: 4, title: "Next week's quiz", closed: false, expected: 0, state: "draft" }),
 ];
 
 const open = () =>
@@ -65,6 +65,9 @@ describe("empty assessments page", () => {
     expect(row).toHaveTextContent("Lab report");
     expect(row).toHaveTextContent("10 missing");
     expect(row).toHaveTextContent("4 handed in, not marked");
+    // A draft that still sits on the cards says so.
+    expect(screen.getByTestId("row-quiz-1")).not.toHaveTextContent("still on cards");
+    expect(screen.getByTestId("row-quiz-4")).toHaveTextContent("Draft, still on cards");
     expect(screen.getByTestId("figure-marks")).toHaveTextContent("39");
     expect(screen.getByTestId("kind-quiz")).toHaveTextContent("2");
     // A locked one can't be picked; "select all" leaves it out, and the quiz that is not due yet.

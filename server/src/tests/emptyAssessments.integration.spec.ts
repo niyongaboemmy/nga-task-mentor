@@ -188,3 +188,51 @@ describe("empty assessments clean-up", () => {
     expect(res.status).toBe(400);
   });
 });
+
+describe("drafts still on the report card", () => {
+  let mapped: number;
+  let loose: number;
+  const draft = async (title: string) =>
+    (
+      await Assignment.create({
+        title: `${title} ${RUN}`,
+        description: "empty assessments spec",
+        due_date: new Date(Date.now() - 86_400_000),
+        max_score: 20,
+        submission_type: "text",
+        course_id: SUBJ,
+        academic_term_id: null,
+        created_by: null,
+        status: "draft",
+      } as any)
+    ).id!;
+
+  beforeAll(async () => {
+    mapped = await draft("EA draft on card");
+    loose = await draft("EA draft nowhere");
+    await SubjectAssessmentMapping.create({ subject_id: SUBJ, ...period, assessment_type: "assignment", assessment_id: mapped, category: "CW", created_by: null } as any);
+  });
+  afterAll(async () => {
+    await Assignment.destroy({ where: { id: [mapped, loose] } });
+  });
+
+  it("lists a draft that is mapped to a report card category, not one that counts nowhere", async () => {
+    const items = mine((await list()).items);
+    const row = items.find((i: any) => i.kind === "assignment" && i.id === mapped);
+    expect(row).toMatchObject({ state: "draft", category: "CW", expected: 2, closed: true });
+    expect(items.some((i: any) => i.id === loose && i.kind === "assignment")).toBe(false);
+  });
+
+  it("removes it from the card, and puts it back as the draft it was", async () => {
+    const res = await auth(request(app).post("/api/marks-cleanup/remove").send({ items: [{ kind: "assignment", id: mapped }] }));
+    expect(res.body.data.done).toHaveLength(1);
+    expect((await Assignment.findByPk(mapped))!.status).toBe("removed");
+    expect(await SubjectAssessmentMapping.count({ where: { assessment_type: "assignment", assessment_id: mapped } })).toBe(0);
+    expect(mine((await list()).items).some((i: any) => i.id === mapped && i.kind === "assignment")).toBe(false);
+
+    const back = await auth(request(app).post("/api/marks-cleanup/restore").send({ items: [{ kind: "assignment", id: mapped }] }));
+    expect(back.body.data.done).toHaveLength(1);
+    expect((await Assignment.findByPk(mapped))!.status).toBe("draft");
+    expect(await SubjectAssessmentMapping.count({ where: { assessment_type: "assignment", assessment_id: mapped } })).toBe(1);
+  });
+});

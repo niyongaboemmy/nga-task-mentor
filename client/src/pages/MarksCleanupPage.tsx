@@ -370,6 +370,8 @@ export default function MarksCleanupPage() {
                               </p>
                               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                                 <Tag tone="gray">{KIND[i.kind].label}</Tag>
+                                {i.state === "draft" && <Tag tone="warn">Draft, still on cards</Tag>}
+                                {i.state === "removed" && <Tag tone="warn">Removed, still on cards</Tag>}
                                 {i.category && <Tag tone="blue">{i.category}</Tag>}
                                 {(i.created_by || i.teachers.length > 0) && (
                                   <Tag tone="gray" icon={<UserRound className="h-3 w-3" aria-hidden="true" />}>
