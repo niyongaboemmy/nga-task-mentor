@@ -133,6 +133,8 @@ export function resolveRelease(school: ReleaseSettings, grade?: ScopeValues | nu
       sources[k] = "school";
     }
   }
+  // "Count only students with all marks" is retired: whatever was stored, missing marks exclude nobody.
+  settings.complete_marks_only = false;
   return { settings, sources };
 }
 
@@ -220,8 +222,14 @@ export const missingMarksOf = (g: { missingBySubject: Map<number, number> }): nu
 };
 
 /** Does this card count in class averages and positions under these settings? */
-export const countsInClass = (settings: ReleaseSettings, g: { missingBySubject: Map<number, number> }): boolean =>
-  !settings.complete_marks_only || missingMarksOf(g) === 0;
+/**
+ * Always: a mark still missing never takes a student out of the class average
+ * or the positions (owner rule, 21 Dec 2026). Only "no report card this term"
+ * (services/reportCardStudentsOff.ts) leaves a student out. The arguments stay
+ * so callers read the same.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const countsInClass = (_settings: ReleaseSettings, _g: { missingBySubject: Map<number, number> }): boolean => true;
 
 // ─── Audit trail ─────────────────────────────────────────────────────────────
 
