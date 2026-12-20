@@ -168,7 +168,7 @@ export async function patchInputs(req: Request, cardId: number, body: { etag?: s
         entityId: card.id!,
         action: source === "import" ? "import" : "update",
         summary: `Report card #${card.id}: ${accepted.length} value${accepted.length === 1 ? "" : "s"} saved (${[...new Set(accepted.map((a) => a.r.key))].join(", ")})`.slice(0, 500),
-        details: { keys: accepted.map((a) => ({ key: a.key, before: before.cells[a.key]?.value ?? null })), source },
+        details: { keys: accepted.map((a) => ({ key: a.key, before: before.cells[a.key]?.value ?? null, after: a.change.value ?? null })), source },
       },
       t,
     );

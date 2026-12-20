@@ -69,6 +69,19 @@ export interface AttributesSavePayload {
   behaviour_mark?: number | null;
   attendance_source?: "manual" | "imported";
   attributes: AttributeItem[];
+  /** How the comment was made, for the entry history. */
+  comment_source?: "teacher" | "ai_draft";
+}
+
+export type EntrySource = "teacher" | "ai_draft" | "import" | "sync";
+/** One save on a card's comment, attendance, behaviour or ratings: who, when, what changed. */
+export interface EntryEvent {
+  id: number;
+  at: string;
+  actor_name: string | null;
+  source: EntrySource;
+  /** `after` is missing on saves recorded before the new value was kept. */
+  changes: Array<{ key: string; label: string; before: unknown; after?: unknown; source: EntrySource }>;
 }
 
 export interface BuilderSaveResponse {
@@ -685,6 +698,12 @@ export class ReportCardApiService {
     payload: SubjectMappingSavePayload,
   ): Promise<SubjectMappingSaveResponse> {
     const response = await axios.post("/report-cards/subject-mapping/save", payload);
+    return response.data;
+  }
+
+  /** Who typed what on a student's card for the term, newest first. */
+  static async getEntryHistory(studentId: number, params: { term: string; academic_year: string }): Promise<{ success: boolean; data: { report_card_id: number | null; entries: EntryEvent[] } }> {
+    const response = await axios.get(`/report-cards/student/${studentId}/entries`, { params });
     return response.data;
   }
 

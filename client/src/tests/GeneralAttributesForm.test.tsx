@@ -42,6 +42,8 @@ const DEFAULT_PROPS = {
   students: STUDENTS,
   term: "Term 2",
   academicYear: "2025-2026",
+  // These tests cover the grid (every field at once); the list + popup is in GeneralAttributesFormRedesign.test.tsx.
+  defaultView: "grid" as const,
 };
 
 const NGA_ATTRIBUTES = [

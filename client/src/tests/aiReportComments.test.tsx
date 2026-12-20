@@ -24,6 +24,7 @@ const props = {
   students,
   term: "Term 1",
   academicYear: "2026-2027",
+  defaultView: "grid" as const,
   results: { 1: [{ name: "Mathematics", score: 81 }] },
   initialData: { 3: { present: 40, absent: 2, attributes: {}, comment: "Already written." } },
 };
