@@ -676,8 +676,8 @@ export function TvetTemplate({ doc, verificationUrl, unmapped, onOpen, editor }:
           </div>
           <div style={{ display: "flex", gap: 8, alignItems: "stretch", flex: 1 }}>
             <div style={{ flex: 1, minHeight: 48, border: `1px dashed ${C.faint}`, borderRadius: 6, display: "grid", placeItems: "center", color: C.faint, fontSize: 9 }}>School stamp</div>
-            {issued && verificationUrl && (
-              <a href={verificationUrl} target="_blank" rel="noopener noreferrer" title="Verify this report" style={{ display: "block", lineHeight: 0 }}>
+            {verificationUrl && (
+              <a href={verificationUrl} target="_blank" rel="noopener noreferrer" title={issued ? "Verify this report" : "Preview: not approved yet"} data-testid="verify-qr" style={{ display: "block", lineHeight: 0 }}>
                 <QRCodeSVG value={verificationUrl} size={52} fgColor={C.navy} />
               </a>
             )}
@@ -691,7 +691,7 @@ export function TvetTemplate({ doc, verificationUrl, unmapped, onOpen, editor }:
             {new Date(`${doc.next_term_begins_on}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}.{" "}
           </>
         )}
-        {issued ? `Version ${doc.card.version}. Scan the code to verify this report.` : "Provisional: not yet approved, so this report can't be verified."}
+        {issued ? `Version ${doc.card.version}. Scan the code to verify this report.` : "Provisional: not yet approved. The code confirms this report once it is approved."}
       </div>
     </div>
   );

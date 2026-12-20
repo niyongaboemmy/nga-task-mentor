@@ -1263,8 +1263,9 @@ export const verifyReportCard = async (req: Request, res: Response) => {
     const requested = req.query.v != null ? Number(req.query.v) : null;
     if (requested != null && Number.isInteger(requested) && requested > 0) {
       const snap = await snapshotOfVersion(reportCard.id!, requested);
-      if (!snap) return notFound();
-      if (snap.superseded_at || !isFrozen(reportCard.status) || reportCard.version !== requested) {
+      // No snapshot of that version: an approved card never had it; a card still being prepared is a preview (below).
+      if (!snap && isFrozen(reportCard.status)) return notFound();
+      if (snap && (snap.superseded_at || !isFrozen(reportCard.status) || reportCard.version !== requested)) {
         return res.status(200).json({
           success: true,
           verified: false,
@@ -1274,7 +1275,16 @@ export const verifyReportCard = async (req: Request, res: Response) => {
         });
       }
     }
-    if (!isFrozen(reportCard.status)) return notFound();
+    // The code on a preview (a card not approved yet): real, but not an official document. Nothing about the learner is said.
+    if (!isFrozen(reportCard.status)) {
+      return res.status(200).json({
+        success: true,
+        verified: false,
+        provisional: true,
+        message: "This report card is a preview: the school has not approved it yet, so it is not an official document.",
+        data: { term: reportCard.term, academic_year: reportCard.academic_year },
+      });
+    }
     const doc = await frozenDocument(req, reportCard);
     if (!doc) return notFound();
     const snap = await activeSnapshot(reportCard.id!);

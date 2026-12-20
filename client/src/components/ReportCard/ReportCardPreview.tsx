@@ -5,6 +5,7 @@ import ngaLogo from "../../assets/branding/nga-logo-horizontal.png";
 import { statusMeta } from "../../services/reportCardApi";
 import { useSchoolInfo } from "../../tenancy/useSchool";
 import { QRCodeSVG } from "qrcode.react";
+import { currentIdentity } from "../../tenancy/storageKey";
 import { X, ChevronLeft, ChevronRight, Download, Printer, Loader2, AlertCircle, RefreshCw, ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "react-toastify";
@@ -1109,8 +1110,13 @@ export default function ReportCardPreview({
     });
   };
 
+  const verifyTid = currentIdentity()?.tid ?? null;
   const verificationUrl = data
-    ? `${verificationBaseUrl}/verify/report-card/${data.report_card.uuid}${data.report_card.version ? `?v=${data.report_card.version}` : ""}`
+    ? `${verificationBaseUrl}/verify/report-card/${data.report_card.uuid}?${new URLSearchParams({
+        ...(data.report_card.version ? { v: String(data.report_card.version) } : {}),
+        // The public page reads one school's cards: say which (school 1 is the default).
+        ...(verifyTid && verifyTid !== 1 ? { tid: String(verifyTid) } : {}),
+      }).toString()}`
     : verificationBaseUrl;
 
   return (

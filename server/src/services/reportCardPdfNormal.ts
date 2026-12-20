@@ -1,5 +1,5 @@
 import type { ReportCardDocument } from "./reportCardDocument";
-import { C, F, exact, logoSize, pct, type CardArt } from "./reportCardPdfCommon";
+import { C, F, exact, isIssued, logoSize, pct, type CardArt } from "./reportCardPdfCommon";
 
 /**
  * The Normal report card template (PDF): the school's identity (logo, name,
@@ -379,7 +379,7 @@ export function drawNormalCard(pdf: PDFKit.PDFDocument, doc: ReportCardDocument,
     .text(doc.scheme.head_title, M + sigW + 24, sigY + 4, { width: sigW, align: "center", lineBreak: false });
   const vx = M + sigW * 2 + 48;
   const vw = W - (vx - M);
-  if (qr) {
+  if (qr && isIssued(doc)) {
     const qs = 50;
     pdf.image(qr, M + W - qs, bandTop, { width: qs, height: qs });
     const tw2 = vw - qs - 8;
@@ -397,8 +397,11 @@ export function drawNormalCard(pdf: PDFKit.PDFDocument, doc: ReportCardDocument,
       );
     pdf.font(F.normal).fontSize(5.8).fillColor(C.navy).text(url, vx, bandTop + 33, { width: tw2, height: 16, ellipsis: true });
   } else {
-    pdf.font(F.italic).fontSize(7).fillColor(C.red).text("Provisional — not yet approved. This document can't be verified.", vx, bandTop + 14, {
-      width: vw,
+    // A preview: the code is there, and says "not approved yet" when scanned.
+    const qs = qr ? 50 : 0;
+    if (qr) pdf.image(qr, M + W - qs, bandTop, { width: qs, height: qs });
+    pdf.font(F.italic).fontSize(7).fillColor(C.red).text("Provisional — not yet approved. The code confirms this report once it is approved.", vx, bandTop + 12, {
+      width: vw - (qs ? qs + 8 : 0),
       align: "right",
     });
   }
