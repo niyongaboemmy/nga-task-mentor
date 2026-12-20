@@ -13,6 +13,7 @@ import { integrationLimiter, marksIntegrationLimiter } from "../middleware/rateL
 import { clearInstructorOverviewCache, clearMarksAttentionCache } from "../controllers/instructorOverview.controller";
 import { forgetSubjectTerms, setSubjectsForTerm } from "../services/reportCardSubjectTerms";
 import { clearMarksEntryCache } from "../integration/marksEntry";
+import { loadTermAssessments } from "../services/marksAttention";
 import { flushShadowWork } from "../access/policy";
 
 /**
@@ -390,6 +391,23 @@ describe("record marks from the MIS", () => {
       const d = (await matrix()).body.data;
       expect(d.students[0].cells[`assignment:${assignmentId}`]).toEqual({ state: "scored", score: 15.5 });
       expect(d.totals.missing).toBe(1);
+    });
+
+    it("keeps an assignment the teacher marked completed: its missing marks still count", async () => {
+      // Closed by the teacher before its due date: finished, so marks are due.
+      await Assignment.update({ status: "completed", due_date: new Date(Date.now() + 7 * 86_400_000) } as any, { where: { id: assignmentId } });
+      try {
+        const d = (await matrix()).body.data;
+        const col = d.assessments.find((a: any) => a.kind === "assignment" && a.id === assignmentId);
+        expect(col).toEqual(expect.objectContaining({ closed: true }));
+        expect(d.totals.missing).toBe(1);
+        const { assessments } = await loadTermAssessments([MINE], null, TERM, YEAR);
+        expect(assessments.find((a) => a.kind === "assignment" && a.id === assignmentId)).toEqual(expect.objectContaining({ closed: true, recorded: 1 }));
+        const again = await grade({ student_id: MIS.s1, score: 9 });
+        expect(again.body.code).toBe("ALREADY_GRADED");
+      } finally {
+        await Assignment.update({ status: "published", due_date: new Date(Date.now() - 86_400_000) } as any, { where: { id: assignmentId } });
+      }
     });
 
     it("is closed to a teacher the subject isn't assigned to", async () => {

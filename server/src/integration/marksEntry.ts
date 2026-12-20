@@ -520,7 +520,7 @@ router.get("/subjects/:id/matrix", ready, authorizePermission("MANUAL_ASSESSMENT
 
     const termWhere = termId ? { [Op.or]: [{ academic_term_id: termId }, { academic_term_id: null }] } : {};
     const [assignments, quizzes, manuals, mappings] = await Promise.all([
-      Assignment.findAll({ where: { course_id: subjectId, status: "published", ...COUNTED_MARKS, ...termWhere } as any, attributes: ["id", "title", "due_date", "max_score"], raw: true }),
+      Assignment.findAll({ where: { course_id: subjectId, status: { [Op.in]: ["published", "completed"] }, ...COUNTED_MARKS, ...termWhere } as any, attributes: ["id", "title", "due_date", "max_score", "status"], raw: true }),
       Quiz.findAll({
         where: { course_id: subjectId, status: { [Op.in]: ["published", "completed"] }, ...termWhere } as any,
         attributes: ["id", "title", "status", "end_date"],
@@ -562,7 +562,7 @@ router.get("/subjects/:id/matrix", ready, authorizePermission("MANUAL_ASSESSMENT
         category: cat.get(`assignment:${a.id}`) ?? null,
         max_score: Number(a.max_score),
         at: iso(a.due_date),
-        closed: !!a.due_date && new Date(a.due_date) < now,
+        closed: a.status === "completed" || (!!a.due_date && new Date(a.due_date) < now),
       })),
     ];
 
@@ -637,7 +637,7 @@ router.get("/subjects/:id/matrix", ready, authorizePermission("MANUAL_ASSESSMENT
 const assignmentSubject = async (req: Request) => {
   const id = Number(req.params.assignmentId);
   if (!Number.isInteger(id) || id <= 0) return null;
-  const a = await Assignment.findOne({ where: { id, status: "published", ...COUNTED_MARKS } as any, attributes: ["id", "course_id", "max_score"] });
+  const a = await Assignment.findOne({ where: { id, status: { [Op.in]: ["published", "completed"] }, ...COUNTED_MARKS } as any, attributes: ["id", "course_id", "max_score"] });
   if (!a) return null;
   (req as any).__assignment = a;
   return Number(a.course_id);

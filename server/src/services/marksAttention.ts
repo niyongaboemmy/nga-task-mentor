@@ -341,8 +341,9 @@ export async function loadTermAssessments(
   const termWhere = termId ? { [Op.or]: [{ academic_term_id: termId }, { academic_term_id: null }] } : {};
   const [assignments, quizzes, manuals, mappings] = await Promise.all([
     Assignment.findAll({
-      where: { course_id: { [Op.in]: ids }, status: "published", ...COUNTED_MARKS, ...termWhere } as any,
-      attributes: ["id", "title", "course_id", "due_date"],
+      // "completed" is still a live assignment (the teacher closed it): its marks count too.
+      where: { course_id: { [Op.in]: ids }, status: { [Op.in]: ["published", "completed"] }, ...COUNTED_MARKS, ...termWhere } as any,
+      attributes: ["id", "title", "course_id", "due_date", "status"],
       raw: true,
     }),
     Quiz.findAll({
@@ -414,7 +415,7 @@ export async function loadTermAssessments(
       title: a.title,
       subject_id: a.course_id,
       at: iso(a.due_date),
-      closed: !!a.due_date && new Date(a.due_date) < now,
+      closed: a.status === "completed" || (!!a.due_date && new Date(a.due_date) < now),
       recorded: graded(a.id),
     })),
     ...(quizzes as any[]).map((q) => ({
