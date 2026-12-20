@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle, Clock3, Download, Eye, FileText, GraduationCap, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "react-toastify";
+import { Link, useInRouterContext } from "react-router-dom";
 import { useAuth } from "../../../contexts/AuthContext";
 import ReportCardPreview from "../../ReportCard/ReportCardPreview";
 import AnnualReportCardPreview from "../../ReportCard/AnnualReportCardPreview";
@@ -22,9 +23,10 @@ const periodField = (p: unknown, key: string): string | number | undefined =>
   p && typeof p === "object" && key in p ? ((p as Record<string, unknown>)[key] as string | number) : undefined;
 
 /** Codes that close the whole card (the others only close its download). */
-const VIEW_CODES: ReportCardAccessCode[] = ["NOT_PUBLISHED", "AUDIENCE_OFF", "VIEW_HELD"];
+const VIEW_CODES: ReportCardAccessCode[] = ["NO_CARD", "NOT_PUBLISHED", "AUDIENCE_OFF", "VIEW_HELD"];
 
 const BADGE: Partial<Record<ReportCardAccessCode, string>> = {
+  NO_CARD: "No card this term",
   NOT_PUBLISHED: "Not ready yet",
   AUDIENCE_OFF: "Not released yet",
   VIEW_HELD: "Contact the office",
@@ -120,6 +122,7 @@ const ReportCardPanel: React.FC<{ audience?: ReportCardAudience }> = ({ audience
   }, [reportCardId, studentName, term, viewer]);
 
   const mayDownload = canDownloadCard(access);
+  const inRouter = useInRouterContext();
 
   return (
     <div data-testid="report-card-panel">
@@ -216,6 +219,16 @@ const ReportCardPanel: React.FC<{ audience?: ReportCardAudience }> = ({ audience
         >
           <GraduationCap className="w-4 h-4" /> Annual summary
         </button>
+      )}
+
+      {inRouter && viewer === "student" && (
+        <Link
+          to="/my-report-cards"
+          data-testid="report-card-panel-all"
+          className="mt-1 flex w-full items-center justify-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-gray-700"
+        >
+          <FileText className="h-4 w-4" /> All my report cards
+        </Link>
       )}
 
       {showPreview && studentId && (

@@ -487,6 +487,91 @@ describe("report card controls", () => {
     });
   });
 
+  describe("the whole school, for one term or one year", () => {
+    const mine = () => asStudent(request(app).get("/api/report-cards/mine"));
+    const mineOf = async () => (await mine()).body.data.cards.find((c: any) => c.term === TERM && c.academic_year === YEAR);
+    const myTerm = () => asStudent(request(app).get(`/api/report-cards/mine/card?${q}`));
+
+    it("the student's own list has the open card, with its download", async () => {
+      // The class follows the levels above from here on.
+      expect((await release("class_group", { audience_student: null }, CG)).status).toBe(200);
+      const res = await mine();
+      expect(res.status).toBe(200);
+      expect(res.headers["cache-control"]).toContain("no-store");
+      expect(await mineOf()).toMatchObject({ state: "open", code: null, can_download: true, report_card_id: cardOf[misId] });
+      const card = await myTerm();
+      expect(card.status).toBe(200);
+      expect(card.body.data).toMatchObject({ term: TERM, academic_year: YEAR, report_card_id: cardOf[misId], access: { audience: "student", can_download: true } });
+      expect(Array.isArray(card.body.data.groups)).toBe(true);
+    });
+
+    it("closing students' access for the term closes the card, the list and the PDF, and says why", async () => {
+      const res = await release("term", { audience_student: false });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ scope: "term", own: { audience_student: false }, effective: { audience_student: false }, sources: { audience_student: "term" } });
+      expect((await myCard()).body.code).toBe("AUDIENCE_OFF");
+      const listed = await mineOf();
+      expect(listed).toMatchObject({ state: "blocked", code: "AUDIENCE_OFF", can_download: false, report_card_id: null, published_at: null });
+      const card = await myTerm();
+      expect(card.status).toBe(403);
+      expect(card.body.code).toBe("AUDIENCE_OFF");
+      expect((await pdfOf(cardOf[misId], studentToken)).status).toBe(403);
+      // Staff still read it.
+      expect((await staffCard(misId)).status).toBe(200);
+    });
+
+    it("the term follows the year when it has no value, and beats it when it has", async () => {
+      expect((await release("term", { audience_student: null })).status).toBe(200);
+      expect((await myTerm()).status).toBe(200);
+      expect((await release("year", { audience_student: false })).status).toBe(200);
+      expect((await myTerm()).body.code).toBe("AUDIENCE_OFF");
+      expect((await release("term", { audience_student: true })).status).toBe(200);
+      expect((await myTerm()).status).toBe(200);
+    });
+
+    it("a class's own setting beats the term's", async () => {
+      expect((await release("term", { audience_student: false })).status).toBe(200);
+      expect((await myTerm()).status).toBe(403);
+      expect((await release("class_group", { audience_student: true }, CG)).status).toBe(200);
+      expect((await myTerm()).status).toBe(200);
+      expect((await release("class_group", { audience_student: null }, CG)).status).toBe(200);
+    });
+
+    it("the settings page shows the year's and the term's own values and where a class takes its value from", async () => {
+      const d = (await auth(request(app).get(`/api/report-cycles/release-settings?${q}`))).body.data;
+      expect(d.period.year).toMatchObject({ own: { audience_student: false, student_download: null }, effective: { audience_student: false } });
+      expect(d.period.term).toMatchObject({ own: { audience_student: false }, sources: { audience_student: "term", student_download: "school" } });
+      const cls = d.classes.find((c: any) => c.class_group_id === CG);
+      expect(cls.sources.audience_student).toBe("term");
+      expect(cls.effective.audience_student).toBe(false);
+    });
+
+    it("closing downloads for the term leaves the card readable on screen", async () => {
+      expect((await release("term", { audience_student: null })).status).toBe(200);
+      expect((await release("year", { audience_student: null, student_download: false })).status).toBe(200);
+      expect(await mineOf()).toMatchObject({ state: "open", can_download: false, download_code: "DOWNLOAD_OFF" });
+      expect((await myTerm()).body.data.access).toMatchObject({ can_download: false, download_code: "DOWNLOAD_OFF" });
+      expect((await pdfOf(cardOf[misId], studentToken)).status).toBe(403);
+    });
+
+    it("needs the publish right, a known scope and a term; and is written to the trail", async () => {
+      expect((await auth(request(app).put("/api/report-cycles/release-settings").send({ scope: "term", ...period, settings: { audience_student: false } }), studentToken)).status).toBe(403);
+      expect((await auth(request(app).put("/api/report-cycles/release-settings").send({ scope: "month", ...period, settings: { audience_student: false } }))).status).toBe(400);
+      expect((await asStudent(request(app).get("/api/report-cards/mine/card"))).status).toBe(400);
+      const events = (await auth(request(app).get(`/api/report-cycles/control-events?${q}&limit=200`))).body.data.events;
+      expect(events.some((e: any) => e.scope === "term" && e.field === "audience_student" && e.new_value === "off" && e.old_value === "inherited")).toBe(true);
+      expect(events.some((e: any) => e.scope === "year" && e.field === "student_download" && e.new_value === "off")).toBe(true);
+    });
+
+    it("back to the school default: nothing is left stored for the period", async () => {
+      expect((await release("year", { student_download: null })).status).toBe(200);
+      expect((await release("class_group", { audience_student: true }, CG)).status).toBe(200);
+      const stored = JSON.parse((await AppSetting.findByPk("report_card.period_release"))?.value ?? "{}");
+      expect(Object.keys(stored).some((k) => k.includes(RUN))).toBe(false);
+      expect(await mineOf()).toMatchObject({ state: "open", can_download: true });
+    });
+  });
+
   describe("holds on one student", () => {
     it("only people who publish can set them", async () => {
       const res = await asStudent(request(app).put("/api/report-cards/holds").send({ card_ids: [cardOf[misId]], holds: { view: false } }));
@@ -589,7 +674,7 @@ describe("report card controls", () => {
       const events = res.body.data.events;
       expect(events.find((e: any) => e.field === "print_hold" && e.new_value === "on" && e.student_id === misId)).toMatchObject({ scope: "card", reason: "Fees outstanding", student_id: misId });
       expect(events.find((e: any) => e.field === "approval_hold" && e.new_value === "on")).toMatchObject({ reason: "Fees query with the bursar" });
-      expect(events.find((e: any) => e.field === "audience_student" && e.new_value === "off")).toMatchObject({ scope: "class_group", reason: "Chosen when publishing" });
+      expect(events.find((e: any) => e.scope === "class_group" && e.field === "audience_student" && e.new_value === "off")).toMatchObject({ reason: "Chosen when publishing" });
       expect(events.find((e: any) => e.field === "complete_marks_only" && e.scope === "grade")).toMatchObject({ old_value: "inherited", new_value: "on" });
       expect(events.every((e: any) => e.actor_name)).toBe(true);
     });
@@ -600,7 +685,8 @@ describe("report card controls", () => {
       const events = res.body.data.events;
       expect(events.some((e: any) => e.scope === "grade" && e.field === "complete_marks_only")).toBe(true);
       expect(events.some((e: any) => e.scope === "card")).toBe(true);
-      expect(events.every((e: any) => e.scope === "school" || e.scope === "grade" || e.class_group_id === CG)).toBe(true);
+      expect(events.some((e: any) => e.scope === "term")).toBe(true);
+      expect(events.every((e: any) => ["school", "year", "term", "grade"].includes(e.scope) || e.class_group_id === CG)).toBe(true);
     });
   });
 

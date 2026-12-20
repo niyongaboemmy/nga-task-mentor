@@ -11,6 +11,7 @@
     { "key": "tm.profile", "label": "Profile", "module": "Account", "patterns": ["/profile"] },
     { "key": "tm.ranking", "label": "Overall ranking", "module": "Results", "patterns": ["/ranking"] },
     { "key": "tm.my_reports", "label": "My reports", "module": "Results", "patterns": ["/reports"] },
+    { "key": "tm.my_report_cards", "label": "My report cards", "module": "Results", "patterns": ["/my-report-cards"] },
 
     { "key": "tm.courses", "label": "Courses", "module": "Courses", "patterns": ["/courses"] },
     { "key": "tm.course", "label": "Course details", "module": "Courses", "patterns": ["/courses/:courseId"] },

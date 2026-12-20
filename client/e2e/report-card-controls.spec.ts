@@ -754,6 +754,7 @@ async function setup(
   },
 ): Promise<Mock> {
   const mock: Mock = { calls: [], fallback: new Set() };
+  const periodOwn: Record<string, Record<string, boolean | null>> = {};
   const user = USERS[opts.as ?? "admin"];
   const state = {
     overview: overview(),
@@ -897,6 +898,14 @@ async function setup(
         if (scope === "school") {
           Object.assign(state.overview.school, settings);
           return ok({ scope, effective: state.overview.school });
+        }
+        if (scope === "term" || scope === "year") {
+          // The whole school for one period: kept here, answered like the server does.
+          const own = (periodOwn[scope] ??= {});
+          Object.assign(own, settings);
+          const effective = { ...state.overview.school } as Record<string, boolean>;
+          for (const [k, v] of Object.entries(settings)) if (v != null) effective[k] = v;
+          return ok({ scope, own, effective });
         }
         const row: any =
           scope === "grade"
@@ -1126,6 +1135,45 @@ async function setup(
             download_code: c.downloadCode ?? null,
             download_message: null,
           },
+        });
+      }
+
+      // A student's own report cards: one open term, one the school has not released, one not ready.
+      if (path === "/report-cards/mine")
+        return ok({
+          student_id: user.user_id,
+          cards: [
+            { term: "Term 1", academic_year: YEAR, state: "open", code: null, message: null, can_download: true, download_code: null, download_message: null, report_card_id: 5001, published_at: "2030-12-12T09:00:00Z", version: 1 },
+            { term: "Term 2", academic_year: YEAR, state: "blocked", code: "AUDIENCE_OFF", message: "Not released", can_download: false, download_code: "AUDIENCE_OFF", download_message: null, report_card_id: null, published_at: null, version: null },
+            { term: "Term 3", academic_year: YEAR, state: "waiting", code: "NOT_PUBLISHED", message: null, can_download: false, download_code: "NOT_PUBLISHED", download_message: null, report_card_id: null, published_at: null, version: null },
+          ],
+        });
+      if (path === "/report-cards/mine/card") {
+        if (url.searchParams.get("term") !== "Term 1") return json(route, { success: false, code: "AUDIENCE_OFF", message: "Not released" }, 403);
+        const sub = (id: number, name: string, teacher: string, total: number, grade: string) => ({ subject_id: id, name, teacher, total, grade, remark: total >= 50 ? "Pass" : "Below the pass mark", passed: total >= 50 });
+        return ok({
+          term: "Term 1",
+          academic_year: YEAR,
+          published_at: "2030-12-12T09:00:00Z",
+          report_card_id: 5001,
+          version: 1,
+          ranked: true,
+          student: { name: "Avo Lindqvist", class_name: "Year 1 A", grade_name: "Year 1", program_name: null, registration_number: "REG-0048" },
+          school: { name: "Example Academy" },
+          pass_mark: 50,
+          summary: { average: 71.4, grade: "B", remark: "Good", subjects_counted: 6, subjects_passed: 5, position: 4, position_of: 28 },
+          groups: [
+            { name: "Core subjects", subjects: [sub(1, "Mathematics", "Ruth Adeyemi", 84, "A"), sub(2, "English", "Clara Vasquez", 77, "B"), sub(3, "Physics", "Jonas Bekele", 43, "E")] },
+            { name: "General subjects", subjects: [sub(4, "Entrepreneurship", "Mira Okafor", 69, "C"), sub(5, "Kinyarwanda", "Paulo Rivas", 91, "A"), sub(6, "Citizenship", "Ines Calder", 64, "C")] },
+          ],
+          attendance: { present: 58, absent: 2, late: 1, total: 60 },
+          attributes: [
+            { attribute_name: "Punctuality", rating: "Very good" },
+            { attribute_name: "Teamwork", rating: "Good" },
+          ],
+          comments: { class_teacher: "A steady term with strong work in languages. Physics needs more practice.", head_teacher: "Well done. Keep it up." },
+          next_term_begins_on: "2031-01-08",
+          access: { audience: "student", can_download: true, download_code: null, download_message: null },
         });
       }
 
@@ -1987,6 +2035,77 @@ for (const size of SIZES) {
         await page.getByTestId("band-clear").click();
         await page.getByTestId("results-search").fill("fenna");
         await expect(page.locator('[data-testid^="row-"]')).toHaveCount(1);
+      });
+    }
+  });
+}
+
+// ─── Student access by term or year, and the student's own report cards ──────
+
+for (const size of SIZES) {
+  test.describe(`student card access, ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height }, hasTouch: size.name === "phone" });
+    for (const theme of THEMES) {
+      test(`access by term: the whole school for this term, then back to the level above (${size.name}, ${theme})`, async ({ page }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards/settings?tab=access");
+        const student = page.getByTestId("release-switch-audience_student");
+        await expect(student).toBeVisible({ timeout: 20_000 });
+        await page.getByTestId("scope-term").click();
+        await expect(page.getByTestId("release-source-audience_student")).toHaveText("From the school default");
+        await expect(page.getByTestId("period-note")).toContainText(TERM);
+        await expect(student).toHaveAttribute("aria-checked", "true");
+        await student.click();
+        await expect(student).toHaveAttribute("aria-checked", "false");
+        await expect(page.locator(".Toastify__toast").first()).toBeVisible();
+        await expect(page.getByTestId("release-source-audience_student")).toHaveText("Own setting");
+        expect(mock.calls.some((c) => c.method === "PUT" && c.path === "/report-cycles/release-settings" && (c.body as any).scope === "term" && (c.body as any).settings.audience_student === false)).toBe(true);
+        await page.locator("#release").scrollIntoViewIfNeeded();
+        await shot(page, "access-by-term", size, theme, false);
+        await expectFlatAndBlue(page, '[data-testid="scope-bar"], #release');
+        await expectRoundButtons(page, '[data-testid="scope-bar"], #release');
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+
+        // A class follows the term now.
+        await page.getByTestId("scope-year").click();
+        await expect(page.getByTestId("release-source-audience_student")).toHaveText("From the school default");
+        await expect(student).toHaveAttribute("aria-checked", "true");
+
+        // Reset: the term follows the level above again.
+        await page.getByTestId("scope-term").click();
+        await page.getByTestId("release-reset-audience_student").click();
+        await expect(student).toHaveAttribute("aria-checked", "true");
+        expect(mock.calls.some((c) => c.method === "PUT" && (c.body as any)?.scope === "term" && (c.body as any).settings.audience_student === null)).toBe(true);
+      });
+
+      test(`my report cards: the term's results, a term not released and a term not ready (${size.name}, ${theme})`, async ({ page }) => {
+        await setup(page, { size, theme, as: "student" });
+        await page.goto("/taskmentor/my-report-cards");
+        const card = page.getByTestId("my-card");
+        await expect(card).toBeVisible({ timeout: 20_000 });
+        await expect(page.getByTestId("my-card-headline")).toContainText("Term 1");
+        await expect(page.getByTestId("my-card-position")).toContainText("4th");
+        await expect(page.getByTestId("my-card-passed")).toContainText("5/6");
+        await expect(page.getByTestId("my-card-improve")).toContainText("Physics");
+        await expect(page.getByTestId("my-card-download")).toBeVisible();
+        await shot(page, "my-report-cards", size, theme);
+        await expectFlatAndBlue(page, '[data-testid="my-report-cards"]');
+        await expectRoundButtons(page, '[data-testid="my-report-cards"]');
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+
+        // Highest first puts the best subject on top.
+        await page.getByTestId("my-card-sort-high").click();
+        await expect(page.getByTestId("my-card-subjects").locator("li").first()).toContainText("Kinyarwanda");
+
+        // A term the school has not released to students shows no mark, only why.
+        await page.getByTestId("my-card-term-Term 2").click();
+        await expect(page.getByTestId("my-card-closed")).toBeVisible();
+        await expect(page.getByTestId("access-notice-AUDIENCE_OFF")).toBeVisible();
+        await expect(page.getByTestId("my-card")).toHaveCount(0);
+        await shot(page, "my-report-cards-not-released", size, theme, false);
+
+        await page.getByTestId("my-card-term-Term 3").click();
+        await expect(page.getByTestId("access-notice-NOT_PUBLISHED")).toBeVisible();
       });
     }
   });

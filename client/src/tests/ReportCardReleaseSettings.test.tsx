@@ -198,6 +198,35 @@ describe("report card settings: release, access and history", () => {
     expect(sw("audience_student")).toHaveAttribute("aria-checked", "true");
   });
 
+  it("closes students' access for the whole school this term, and every class without its own value follows", async () => {
+    vi.mocked(ReportCardControlsApi.saveRelease).mockResolvedValue({ scope: "term", effective: SCHOOL });
+    renderPage();
+    await ready();
+    fireEvent.click(screen.getByTestId("scope-term"));
+    expect(screen.getByTestId("release-source-audience_student")).toHaveTextContent("From the school default");
+    expect(screen.getByTestId("period-note")).toHaveTextContent(`Applies to ${PERIOD.term} of ${PERIOD.academic_year} only.`);
+    // No published card is needed: the school decides for the term in advance.
+    expect(sw("audience_student")).not.toBeDisabled();
+    fireEvent.click(sw("audience_student"));
+    expect(ReportCardControlsApi.saveRelease).toHaveBeenCalledWith({ scope: "term", ...PERIOD, settings: { audience_student: false } });
+    expect(sw("audience_student")).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByTestId("release-source-audience_student")).toHaveTextContent("Own setting");
+    await waitFor(() => expect(toastWithUndo).toHaveBeenCalledWith(`"Students can see their card" turned off for the whole school in ${PERIOD.term}.`, expect.any(Function)));
+
+    // The year is untouched; the grade follows the term.
+    fireEvent.click(screen.getByTestId("scope-year"));
+    expect(sw("audience_student")).toHaveAttribute("aria-checked", "true");
+    pickScope("grade", "Grade Ten");
+    expect(screen.getByTestId("release-source-audience_student")).toHaveTextContent("From this term");
+    expect(sw("audience_student")).toHaveAttribute("aria-checked", "false");
+
+    // Reset at the term: it follows the level above again.
+    fireEvent.click(screen.getByTestId("scope-term"));
+    fireEvent.click(screen.getByTestId("release-reset-audience_student"));
+    await waitFor(() => expect(ReportCardControlsApi.saveRelease).toHaveBeenLastCalledWith({ scope: "term", ...PERIOD, settings: { audience_student: null } }));
+    expect(sw("audience_student")).toHaveAttribute("aria-checked", "true");
+  });
+
   it("resets an own value by sending null", async () => {
     renderPage();
     await ready();
@@ -431,7 +460,7 @@ describe("report card settings: release, access and history", () => {
     expect(await screen.findByTestId("history-event-3")).toHaveTextContent("Dara Mbeki put Bexley Okoro's card on print hold: Fees to clear");
     expect(screen.getByTestId("history-event-3")).toHaveTextContent("just now");
     expect(screen.getByTestId("history-event-2")).toHaveTextContent("Dara Mbeki turned off 'Students can see their card' for Alpha");
-    expect(screen.getByTestId("history-event-1")).toHaveTextContent("Someone reset 'Parents can see their child's card' for Grade Ten, so it follows the school again");
+    expect(screen.getByTestId("history-event-1")).toHaveTextContent("Someone reset 'Parents can see their child's card' for Grade Ten, so it follows the level above again");
     expect(within(screen.getByTestId("history-event-2")).getByText(/2020/)).toHaveAttribute("title");
     expect(ReportCardControlsApi.events).toHaveBeenCalledWith({ ...PERIOD, class_group_id: null, limit: 30 });
 

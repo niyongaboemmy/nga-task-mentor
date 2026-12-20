@@ -1,7 +1,8 @@
 /**
  * The release and access part of the report card settings page: which students
- * count in class figures, who can open a published card (school -> grade ->
- * class, each inheriting from the one above), per-student holds and the
+ * count in class figures, who can open a published card (school default ->
+ * this year -> this term -> grade -> class, each inheriting from the one
+ * above), per-student holds and the
  * history of every change. Each switch saves as soon as it is changed.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +16,7 @@ import TermYearSelect from "../TermYearSelect";
 import { Chip, InfoTip, Switch } from "../controls/primitives";
 import { useTermYearSelector } from "../../../hooks/useTermYearSelector";
 import type { ReleaseField, ReleaseSource } from "../../../services/reportCardWorkflowApi";
-import { RELEASE_COPY, ReportCardControlsApi, controlsError, type ReleaseOverview, type ReleaseScope } from "../../../services/reportCardControlsApi";
+import { RELEASE_COPY, ReportCardControlsApi, controlsError, type ReleaseOverview, type ReleasePeriodLevel, type ReleaseScope, type ScopeValues } from "../../../services/reportCardControlsApi";
 import { GHOST_BTN, HINT, LABEL, PANEL, SMALL_BTN, Section } from "./parts";
 import StudentAccessGrid from "./StudentAccessGrid";
 import ControlHistory from "./ControlHistory";
@@ -23,31 +24,64 @@ import ControlHistory from "./ControlHistory";
 const AUDIENCE_FIELDS: ReleaseField[] = ["audience_student", "audience_parent", "audience_teacher", "student_download"];
 const NO_PERMISSION = "You don't have permission to change this";
 
-/** The overview after one value changed: every grade and class below it follows. */
+const NO_OWN = { complete_marks_only: null, audience_student: null, audience_parent: null, audience_teacher: null, student_download: null } as ScopeValues;
+
+const ALL_FROM_SCHOOL: Record<ReleaseField, ReleaseSource> = { complete_marks_only: "school", audience_student: "school", audience_parent: "school", audience_teacher: "school", student_download: "school" };
+
+/** The year's and the term's own values (none against a server that has no such level). */
+const periodOwnOf = (o: ReleaseOverview) => ({ year: o.period?.year.own ?? NO_OWN, term: o.period?.term.own ?? NO_OWN });
+
+/** The overview after one value changed: every level below it follows. */
 function withChange(o: ReleaseOverview, scope: ReleaseScope, id: number | null, field: ReleaseField, value: boolean | null): ReleaseOverview {
   const school = scope === "school" && typeof value === "boolean" ? { ...o.school, [field]: value } : o.school;
+  const before = periodOwnOf(o);
+  const yearOwn = scope === "year" ? { ...before.year, [field]: value } : before.year;
+  const termOwn = scope === "term" ? { ...before.term, [field]: value } : before.term;
+  // What the school says for this term, before any grade or class: term, else year, else default.
+  const yv = yearOwn[field];
+  const tv = termOwn[field];
+  const base: { value: boolean; source: ReleaseSource } = tv != null ? { value: tv, source: "term" } : yv != null ? { value: yv, source: "year" } : { value: school[field], source: "school" };
+  const level = (prev: ReleasePeriodLevel | undefined, own: ScopeValues, v: boolean, source: ReleaseSource): ReleasePeriodLevel => ({
+    own,
+    effective: { ...(prev?.effective ?? school), [field]: v },
+    sources: { ...(prev?.sources ?? ALL_FROM_SCHOOL), [field]: source },
+  });
+  const period = {
+    year: level(o.period?.year, yearOwn, yv ?? school[field], yv != null ? "year" : "school"),
+    term: level(o.period?.term, termOwn, base.value, base.source),
+  };
   const grades = o.grades.map((g) => {
     const own = scope === "grade" && g.grade_id === id ? { ...g.own, [field]: value } : g.own;
     const v = own[field];
-    const source: ReleaseSource = v != null ? "grade" : "school";
-    return { ...g, own, effective: { ...g.effective, [field]: v ?? school[field] }, sources: { ...g.sources, [field]: source } };
+    const source: ReleaseSource = v != null ? "grade" : base.source;
+    return { ...g, own, effective: { ...g.effective, [field]: v ?? base.value }, sources: { ...g.sources, [field]: source } };
   });
   const gradeOwn = new Map(grades.map((g) => [g.grade_id, g.own]));
   const classes = o.classes.map((c) => {
     const own = scope === "class_group" && c.class_group_id === id ? { ...c.own, [field]: value } : c.own;
     const fromGrade = c.grade_id != null ? (gradeOwn.get(c.grade_id)?.[field] ?? null) : null;
     const v = own[field];
-    const source: ReleaseSource = v != null ? "class_group" : fromGrade != null ? "grade" : "school";
-    return { ...c, own, effective: { ...c.effective, [field]: v ?? fromGrade ?? school[field] }, sources: { ...c.sources, [field]: source } };
+    const source: ReleaseSource = v != null ? "class_group" : fromGrade != null ? "grade" : base.source;
+    return { ...c, own, effective: { ...c.effective, [field]: v ?? fromGrade ?? base.value }, sources: { ...c.sources, [field]: source } };
   });
-  return { ...o, school, grades, classes };
+  return { ...o, school, period, grades, classes };
 }
+
+const SOURCE_TEXT: Record<ReleaseSource, string> = {
+  class_group: "From the class",
+  grade: "From the grade",
+  term: "From this term",
+  year: "From this year",
+  school: "From the school default",
+};
 
 const SEGMENT =
   "inline-flex min-h-10 flex-1 items-center justify-center whitespace-nowrap rounded-full px-4 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:flex-none";
 
 const SCOPES: Array<{ key: ReleaseScope; label: string }> = [
   { key: "school", label: "School default" },
+  { key: "year", label: "This year" },
+  { key: "term", label: "This term" },
   { key: "grade", label: "Grade" },
   { key: "class_group", label: "Class" },
 ];
@@ -98,7 +132,7 @@ function SettingRow({
           </span>
           {scope !== "school" ? (
             <Chip tone={row.own ? "blue" : "gray"} testId={`release-source-${field}`}>
-              {row.own ? "Own setting" : row.source === "grade" ? "From the grade" : "From the school"}
+              {row.own ? "Own setting" : SOURCE_TEXT[row.source]}
             </Chip>
           ) : null}
         </div>
@@ -202,19 +236,25 @@ export default function ReleaseControls({ onHolds, view = "all" }: { onHolds?: (
   const grade = overview?.grades.find((g) => g.grade_id === gradeId) ?? null;
   const klass = overview?.classes.find((c) => c.class_group_id === classId) ?? null;
   const scopeId = scope === "grade" ? gradeId : scope === "class_group" ? classId : null;
-  const picked = scope === "school" || (scope === "grade" ? !!grade : !!klass);
-  const where = scope === "school" ? "the school default" : scope === "grade" ? (grade?.name ?? "the grade") : (klass?.name ?? "the class");
+  const picked = scope === "school" || scope === "year" || scope === "term" || (scope === "grade" ? !!grade : !!klass);
+  const wholeSchool = scope === "school" || scope === "year" || scope === "term";
+  const where =
+    scope === "school" ? "the school default" : scope === "year" ? `the whole school in ${academicYear}` : scope === "term" ? `the whole school in ${term}` : scope === "grade" ? (grade?.name ?? "the grade") : (klass?.name ?? "the class");
   const published = scope === "grade" ? (grade?.published ?? 0) : scope === "class_group" ? (klass?.counts.published ?? 0) : 1;
   const unit = scope === "grade" ? "grade" : "class";
 
   const rowOf = (field: ReleaseField): Row | null => {
     if (!overview) return null;
     if (scope === "school") return { value: overview.school[field], own: true, source: "school" };
+    if (scope === "year" || scope === "term") {
+      const level = overview.period?.[scope];
+      return level ? { value: level.effective[field], own: level.own[field] != null, source: level.sources[field] } : { value: overview.school[field], own: false, source: "school" };
+    }
     const at = scope === "grade" ? grade : klass;
     return at ? { value: at.effective[field], own: at.own[field] != null, source: at.sources[field] } : null;
   };
   const ownOf = (o: ReleaseOverview, s: ReleaseScope, id: number | null, field: ReleaseField): boolean | null =>
-    s === "school" ? o.school[field] : s === "grade" ? (o.grades.find((g) => g.grade_id === id)?.own[field] ?? null) : (o.classes.find((c) => c.class_group_id === id)?.own[field] ?? null);
+    s === "school" ? o.school[field] : s === "year" || s === "term" ? periodOwnOf(o)[s][field] : s === "grade" ? (o.grades.find((g) => g.grade_id === id)?.own[field] ?? null) : (o.classes.find((c) => c.class_group_id === id)?.own[field] ?? null);
 
   /** Save one value at a scope: shown at once, rolled back if the server refuses. */
   const change = async (s: ReleaseScope, id: number | null, label: string, field: ReleaseField, next: boolean | null, undoing = false) => {
@@ -228,9 +268,9 @@ export default function ReleaseControls({ onHolds, view = "all" }: { onHolds?: (
     setBusy((b) => new Set(b).add(key));
     setOverview((o) => (o ? withChange(o, s, id, field, next) : o));
     try {
-      await ReportCardControlsApi.saveRelease({ scope: s, ...(s === "school" ? {} : { scope_id: id }), term, academic_year: academicYear, settings: { [field]: next } });
+      await ReportCardControlsApi.saveRelease({ scope: s, ...(s === "grade" || s === "class_group" ? { scope_id: id } : {}), term, academic_year: academicYear, settings: { [field]: next } });
       const name = RELEASE_COPY[field].label;
-      const message = next === null ? `"${name}" of ${label} follows the ${s === "grade" ? "school" : "level above"} again.` : `"${name}" turned ${next ? "on" : "off"} for ${label}.`;
+      const message = next === null ? `"${name}" of ${label} follows the level above again.` : `"${name}" turned ${next ? "on" : "off"} for ${label}.`;
       if (undoing) toast.success(`Undone. ${message}`);
       else toastWithUndo(message, () => void change(s, id, label, field, previous, true));
       setHistoryTick((n) => n + 1);
@@ -251,7 +291,7 @@ export default function ReleaseControls({ onHolds, view = "all" }: { onHolds?: (
     const row = rowOf(field);
     if (!row || !overview) return null;
     const allowed = overview.can[field];
-    const waiting = scope !== "school" && field !== "complete_marks_only" && published === 0;
+    const waiting = !wholeSchool && field !== "complete_marks_only" && published === 0;
     const waitText = `Available once a report card of this ${unit} is published`;
     return (
       <SettingRow
@@ -304,11 +344,11 @@ export default function ReleaseControls({ onHolds, view = "all" }: { onHolds?: (
           <div className="flex items-center gap-1">
             <span className={LABEL}>Settings for</span>
             <InfoTip
-              text="The school default applies to every class. A grade can have its own value, and a class its own on top of that. Where a class has none, it follows its grade, then the school."
+              text="The school default applies to every year and class. The school can have its own value for this year, and for this term. A grade can have its own value, and a class its own on top of that. Where a class has none, it follows its grade, then this term, then this year, then the school default."
               label="About levels"
             />
           </div>
-          <div role="group" aria-label="Level" className="flex w-full gap-1 rounded-full border border-gray-200 bg-gray-50 p-1 dark:border-white/10 dark:bg-white/[0.04] sm:w-auto">
+          <div role="group" aria-label="Level" className="flex w-full gap-1 overflow-x-auto rounded-full border border-gray-200 bg-gray-50 p-1 dark:border-white/10 dark:bg-white/[0.04] sm:w-auto">
             {SCOPES.map((s) => (
               <button
                 key={s.key}
@@ -388,13 +428,19 @@ export default function ReleaseControls({ onHolds, view = "all" }: { onHolds?: (
         title="Release and audiences"
         hint="Approving and publishing make a card official. These switches decide who can open it."
       >
-        {overview && !loading && !error && picked && scope !== "school" && published === 0 ? (
+        {overview && !loading && !error && picked && !wholeSchool && published === 0 ? (
           <p className="mb-3 flex items-start gap-1.5 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300" data-testid="release-waiting">
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-none" aria-hidden />
             No report card of this {unit} is published yet. Approve and publish the cards first, then choose who sees them. Until then it follows the level above.
           </p>
         ) : null}
         {body(AUDIENCE_FIELDS)}
+        {overview && !loading && !error && (scope === "year" || scope === "term") ? (
+          <p className={`mt-3 ${HINT}`} data-testid="period-note">
+            {scope === "year" ? `Applies to every term of ${academicYear}, unless a term has its own setting.` : `Applies to ${term} of ${academicYear} only.`} A grade or class with its own setting keeps it. Other years and terms
+            are not changed.
+          </p>
+        ) : null}
         {overview && !loading && !error && scope === "school" ? (
           <p className={`mt-3 ${HINT}`} data-testid="override-count">
             {overrides === 0 ? "Every grade and class follows the school default." : `${overrides} ${overrides === 1 ? "grade or class has" : "grades or classes have"} their own setting.`}

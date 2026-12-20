@@ -8,6 +8,7 @@ import {
   type ReleaseField,
   type ReleaseSettings,
 } from "./tenantSettings";
+import { periodReleaseReader, type PeriodRelease } from "./reportCardPeriodRelease";
 import { actorName, cardStudentTarget, isOwnStudent, scopedAllow, userPermissions } from "../utils/reportCardAccess";
 
 /**
@@ -15,8 +16,10 @@ import { actorName, cardStudentTarget, isOwnStudent, scopedAllow, userPermission
  * decides who may view, download or print a card. Approval and publishing
  * say the card is official; these rules say who gets to see it.
  *
- *   settings   the school's default (report_card.scheme.release), which a
- *              grade and then a class may override per term
+ *   settings   the school's default (report_card.scheme.release), which the
+ *              school may override for one year or one term
+ *              (services/reportCardPeriodRelease.ts), and then a grade and
+ *              a class per term
  *   holds      per student: view, download, print (report_cards.*_hold)
  *
  * The decision itself is pure (decideCardAccess, resolveRelease); the loaders
@@ -87,7 +90,7 @@ export function decideCardAccess(action: AccessAction, audience: Audience, card:
 
 // ─── Settings: class -> grade -> school ──────────────────────────────────────
 
-export type ReleaseSource = "class_group" | "grade" | "school";
+export type ReleaseSource = "class_group" | "grade" | "term" | "year" | "school";
 export type ScopeValues = Partial<Record<ReleaseField, boolean | null>>;
 
 export interface ReleaseResolution {
@@ -95,8 +98,11 @@ export interface ReleaseResolution {
   sources: Record<ReleaseField, ReleaseSource>;
 }
 
-/** The effective settings of a class: its own value, else its grade's, else the school's. */
-export function resolveRelease(school: ReleaseSettings, grade?: ScopeValues | null, classGroup?: ScopeValues | null): ReleaseResolution {
+/**
+ * The effective settings of a class: its own value, else its grade's, else the
+ * school's for the term, else the school's for the year, else the school's default.
+ */
+export function resolveRelease(school: ReleaseSettings, grade?: ScopeValues | null, classGroup?: ScopeValues | null, period?: Partial<PeriodRelease> | null): ReleaseResolution {
   const settings = { ...DEFAULT_RELEASE_SETTINGS } as ReleaseSettings;
   const sources = {} as Record<ReleaseField, ReleaseSource>;
   for (const k of RELEASE_FIELDS) {
@@ -108,6 +114,12 @@ export function resolveRelease(school: ReleaseSettings, grade?: ScopeValues | nu
     } else if (typeof g === "boolean") {
       settings[k] = g;
       sources[k] = "grade";
+    } else if (typeof period?.term?.[k] === "boolean") {
+      settings[k] = period.term[k] as boolean;
+      sources[k] = "term";
+    } else if (typeof period?.year?.[k] === "boolean") {
+      settings[k] = period.year[k] as boolean;
+      sources[k] = "year";
     } else {
       settings[k] = school[k];
       sources[k] = "school";
@@ -139,6 +151,7 @@ export type ReleaseResolver = (card: ReleaseSubject) => ReleaseResolution;
  */
 export async function releaseResolver(periods: Array<{ term: string; academic_year: string }>): Promise<ReleaseResolver> {
   const school = (await getReportCardScheme()).release;
+  const periodOf = await periodReleaseReader();
   const keys = [...new Set(periods.map((p) => `${p.term}\u0000${p.academic_year}`))];
   const rows = keys.length
     ? await ReportCardScopeSetting.findAll({
@@ -156,7 +169,7 @@ export async function releaseResolver(periods: Array<{ term: string; academic_ye
     const p = `${card.term}\u0000${card.academic_year}`;
     const grade = card.grade_id != null ? by.get(`grade:${card.grade_id}:${p}`) : null;
     const cls = card.class_group_id != null ? by.get(`class_group:${card.class_group_id}:${p}`) : null;
-    return resolveRelease(school, grade ? scopeValuesOf(grade) : null, cls ? scopeValuesOf(cls) : null);
+    return resolveRelease(school, grade ? scopeValuesOf(grade) : null, cls ? scopeValuesOf(cls) : null, periodOf(card.term, card.academic_year));
   };
 }
 
@@ -206,7 +219,7 @@ export const countsInClass = (settings: ReleaseSettings, g: { missingBySubject: 
 export interface ControlEventInput {
   report_card_id?: number | null;
   student_id?: number | null;
-  scope: "school" | "grade" | "class_group" | "card";
+  scope: "school" | "year" | "term" | "grade" | "class_group" | "card";
   scope_id?: number | null;
   class_group_id?: number | null;
   term?: string | null;

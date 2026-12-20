@@ -10,7 +10,8 @@ const reason = z.string().trim().max(500, "The reason is at most 500 characters"
 
 export const releaseSettingsSchema = z
   .object({
-    scope: z.enum(["school", "grade", "class_group"] as const),
+    // school = the default of every year; year / term = the whole school for that period only.
+    scope: z.enum(["school", "year", "term", "grade", "class_group"] as const),
     scope_id: id.optional().nullable(),
     term,
     academic_year: year,
@@ -27,7 +28,7 @@ export const releaseSettingsSchema = z
     reason,
   })
   .superRefine((v, ctx) => {
-    if (v.scope !== "school" && v.scope_id == null) {
+    if ((v.scope === "grade" || v.scope === "class_group") && v.scope_id == null) {
       ctx.addIssue({ code: "custom", path: ["scope_id"], message: `Pick the ${v.scope === "grade" ? "grade" : "class"} these settings are for` });
     }
   });

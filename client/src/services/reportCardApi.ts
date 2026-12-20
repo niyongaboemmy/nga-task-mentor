@@ -831,7 +831,7 @@ export class ReportCardApiService {
 // Server: services/reportCardRelease.ts (decideCardAccess).
 
 /** Why the server refused to show, download or print a card. */
-export type ReportCardAccessCode = "NOT_PUBLISHED" | "AUDIENCE_OFF" | "VIEW_HELD" | "DOWNLOAD_OFF" | "DOWNLOAD_HELD" | "PRINT_HELD";
+export type ReportCardAccessCode = "NO_CARD" | "NOT_PUBLISHED" | "AUDIENCE_OFF" | "VIEW_HELD" | "DOWNLOAD_OFF" | "DOWNLOAD_HELD" | "PRINT_HELD";
 
 /** Who is looking at the card (manager = reviews, approves or publishes it). */
 export type ReportCardAudience = "student" | "parent" | "teacher" | "manager";
@@ -843,7 +843,7 @@ export interface ReportCardAccess {
   download_message: string | null;
 }
 
-const ACCESS_CODES: ReportCardAccessCode[] = ["NOT_PUBLISHED", "AUDIENCE_OFF", "VIEW_HELD", "DOWNLOAD_OFF", "DOWNLOAD_HELD", "PRINT_HELD"];
+const ACCESS_CODES: ReportCardAccessCode[] = ["NO_CARD", "NOT_PUBLISHED", "AUDIENCE_OFF", "VIEW_HELD", "DOWNLOAD_OFF", "DOWNLOAD_HELD", "PRINT_HELD"];
 
 export const isReportCardAccessCode = (v: unknown): v is ReportCardAccessCode => ACCESS_CODES.includes(v as ReportCardAccessCode);
 

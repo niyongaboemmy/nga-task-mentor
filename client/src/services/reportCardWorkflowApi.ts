@@ -93,7 +93,7 @@ export interface CardHolds {
 export const RELEASE_FIELDS = ["complete_marks_only", "audience_student", "audience_parent", "audience_teacher", "student_download"] as const;
 export type ReleaseField = (typeof RELEASE_FIELDS)[number];
 export type ReleaseSettings = Record<ReleaseField, boolean>;
-export type ReleaseSource = "class_group" | "grade" | "school";
+export type ReleaseSource = "class_group" | "grade" | "term" | "year" | "school";
 
 export interface CycleRow {
   class_group_id: number;

@@ -43,10 +43,14 @@ function sentence(e: ControlEvent, classes: ReleaseClass[], grades: ReleaseGrade
   const where =
     e.scope === "school"
       ? "the whole school"
-      : e.scope === "grade"
+      : e.scope === "year"
+        ? "the whole school this year"
+        : e.scope === "term"
+          ? "the whole school this term"
+          : e.scope === "grade"
         ? (grades.find((g) => g.grade_id === e.scope_id)?.name ?? "a grade")
         : (classes.find((c) => c.class_group_id === (e.scope_id ?? e.class_group_id))?.name ?? "a class");
-  if (e.new_value === "inherited") return `${actor} reset '${label}' for ${where}, so it follows the ${e.scope === "grade" ? "school" : "level above"} again${why}`;
+  if (e.new_value === "inherited") return `${actor} reset '${label}' for ${where}, so it follows the level above again${why}`;
   return `${actor} turned ${e.new_value === "on" ? "on" : "off"} '${label}' for ${where}${why}`;
 }
 
