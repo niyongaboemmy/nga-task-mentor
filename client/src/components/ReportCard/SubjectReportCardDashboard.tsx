@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Loader2,
@@ -123,6 +123,20 @@ export default function SubjectReportCardDashboard({
 
   const [previewStudent, setPreviewStudent] = useState<{ id: number; name: string } | null>(null);
   const [annualStudent, setAnnualStudent] = useState<{ id: number; name: string } | null>(null);
+
+  // A link from Amashuri's marks sheet (?preview=<student id>) opens that student's card at once.
+  const [params, setParams] = useSearchParams();
+  const wanted = Number(params.get("preview"));
+  useEffect(() => {
+    if (!wanted || studentsLoading) return;
+    const found = students.find((s) => Number(s.student_id) === wanted);
+    if (found) setPreviewStudent({ id: found.student_id, name: found.name });
+    else toast.info("This student is not on this subject's report cards this term.");
+    const next = new URLSearchParams(params);
+    next.delete("preview");
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wanted, studentsLoading, students]);
 
   // ── Roster ──────────────────────────────────────────────────────────────
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { studentsOffFor } from "../services/reportCardStudentsOff";
 import { canCleanUpMarks } from "../routes/marksCleanup";
 import { countEmptyAssessments } from "../services/emptyAssessments";
 import { NextFunction, Request, Response, Router } from "express";
@@ -140,11 +141,15 @@ async function rosterOf(req: Request, subjectId: number) {
   const token = getMisToken(req, { quiet: true });
   const termId = await getCurrentTermId(req).catch(() => null);
   const raw = token ? await fetchEnrolledStudents(token, subjectId, termId) : [];
+  // A student who gets no report card this term (Report card settings) is not
+  // on the marks sheet: no row to fill, no mark expected, nothing "missing".
+  const names = await resolveSelectedAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }) as { term: string | null; academicYear: string | null });
+  const noCard = await studentsOffFor(names.term, names.academicYear);
   const seen = new Set<number>();
   const out: Array<{ student_id: number; name: string; reg_number: string | null }> = [];
   for (const s of raw as any[]) {
     const id = Number(s.user_id ?? s.id);
-    if (!Number.isFinite(id) || seen.has(id)) continue;
+    if (!Number.isFinite(id) || seen.has(id) || noCard.has(id)) continue;
     seen.add(id);
     out.push({
       student_id: id,

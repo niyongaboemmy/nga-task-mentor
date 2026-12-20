@@ -1,3 +1,4 @@
+import { studentsOffFor } from "../services/reportCardStudentsOff";
 import { COUNTED_MARKS } from "../models/Assignment.model";
 import { loadWeightingForRequest, subjectIsMapped, weightedSubjectMark } from "../services/marksWeighting";
 import { Request, Response } from "express";
@@ -9,8 +10,7 @@ import {
   resolveAcademicYearId,
   handleMisError,
   fetchEnrolledStudents,
-  fetchEnrolledStudentsRaw,
-} from "../utils/misUtils";
+  fetchEnrolledStudentsRaw, resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import { isActiveStatus, misRowStatus } from "../utils/activeUsers";
 import {
   Assignment,
@@ -615,7 +615,12 @@ export const getCourseStudents = async (req: Request, res: Response) => {
 
     // Get enrolled students for this subject and term (dynamic)
     const termId = await resolveAcademicTermId(req);
-    const enrolledStudents = await fetchEnrolledStudents(token, req.params.id, termId);
+    const enrolled = await fetchEnrolledStudents(token, req.params.id, termId);
+    // This list feeds the marks and report card screens: a student who gets no
+    // report card this term (Report card settings) is not on them.
+    const names = await resolveSelectedAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }) as { term: string | null; academicYear: string | null });
+    const noCard = await studentsOffFor(names.term, names.academicYear);
+    const enrolledStudents = enrolled.filter((s: any) => !noCard.has(Number(s.user_id ?? s.id)));
 
     // Map enrolled students to match UserFullData structure expected by frontend
     const mappedStudents = enrolledStudents.map((s: any) => ({
