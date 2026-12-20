@@ -18,6 +18,8 @@ export default function VerificationBlock({ block: b, ctx }: BlockRendererProps)
             <>
               {S.verifyScan} <b>{v.code}</b> · {S.verifyVersion(v.version)}
             </>
+          ) : (v as { pending?: boolean }).pending ? (
+            S.verifyPreview
           ) : (
             S.verifyVersion(v.version)
           )}

@@ -45,6 +45,7 @@ export const CARD_STRINGS = {
   headComment: "Promoted to the next class with encouragement.",
   verifyHeading: "Verify this card",
   verifyScan: "Scan with a phone camera. Code",
+  verifyPreview: "Preview: not approved yet. The code confirms this card once it is approved.",
   verifyVersion: (v: number) => `version ${v}`,
   verifyAnyone: "Anyone can scan it to check the card is genuine.",
   verifyCode: (code: string, v: number) => `Code ${code} · version ${v}`,

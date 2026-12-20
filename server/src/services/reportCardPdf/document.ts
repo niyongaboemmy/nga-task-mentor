@@ -93,10 +93,13 @@ export function documentStudioInput(doc: ReportCardDocument, payload: StudioDocP
   const school: SchoolDetails = { ...schoolFromDocument(doc), ...(payload.school || {}) };
   if (!school.logo_file) school.logo_file = logoPath(doc.school.logo) || null;
   const issued = isIssued(doc);
-  // An issued card always carries a QR: the snapshot's code, else the legacy verification link.
+  // Every saved card carries a QR: the snapshot's code, else the card's own verification link.
+  // Before approval the link answers "not approved yet", and the block says it is a preview.
   const verification =
     payload.verification ??
-    (issued ? { code: doc.card.uuid.replace(/-/g, "").slice(0, 12).toUpperCase(), version: doc.card.version, url: verificationUrl(doc, opts.verificationBaseUrl) } : null);
+    (doc.card.uuid
+      ? { code: issued ? doc.card.uuid.replace(/-/g, "").slice(0, 12).toUpperCase() : "", version: doc.card.version, url: verificationUrl(doc, opts.verificationBaseUrl) }
+      : null);
   return {
     result: payload.result,
     studentId: payload.student_id,
