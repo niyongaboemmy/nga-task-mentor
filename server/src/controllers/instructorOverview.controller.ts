@@ -16,7 +16,8 @@ import { ProctoringSession } from "../models/ProctoringSession.model";
 import { User } from "../models/User.model";
 import { getScopedSubjects, type ScopedSubject, type SubjectScope } from "../utils/scopedSubjects";
 import { loadSchoolDirectory, type SchoolDirectory } from "../services/schoolDirectory";
-import { getMisToken, resolveAcademicTermId, resolveAcademicYearId } from "../utils/misUtils";
+import { getMisToken, resolveAcademicTermId, resolveAcademicYearId, resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
+import { directoryWithout, subjectsOffFor } from "../services/reportCardSubjectTerms";
 import { sendControllerError } from "../utils/controllerErrors";
 import {
   buildInstructorOverview,
@@ -133,9 +134,14 @@ export async function computeOverview(
   opts: { subjectId?: number | null; fresh?: boolean; includeAllStudents?: boolean } = {},
 ): Promise<OverviewResult> {
   const termId = await resolveAcademicTermId(req);
-  const { scope, subjects: scoped } = await getScopedSubjects(req);
+  const { scope, subjects: everyScoped } = await getScopedSubjects(req);
 
   const subjectIdParam = opts.subjectId ?? null;
+  // A subject switched off for the picked term (Report card settings) is in no
+  // marks list or figure of that term. Asked for by id, it still opens.
+  const period = await resolveSelectedAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }));
+  const off = await subjectsOffFor(period.term, period.academicYear);
+  const scoped = off.size ? everyScoped.filter((s) => !off.has(s.id) || s.id === subjectIdParam) : everyScoped;
   if (subjectIdParam != null && !scoped.some((s) => s.id === subjectIdParam)) {
     throw new SubjectOutOfScopeError("Subject not found in your assigned subjects");
   }
@@ -172,7 +178,7 @@ export async function computeOverview(
   let directory: SchoolDirectory | null = null;
   if (scope === "all") {
     yearId = await resolveAcademicYearId(req);
-    directory = await loadSchoolDirectory(req, yearId, { fresh: opts.fresh });
+    directory = directoryWithout(await loadSchoolDirectory(req, yearId, { fresh: opts.fresh }), off);
     const groupName = new Map(directory.class_groups.map((g) => [g.id, g.name]));
     for (const id of ids) {
       groupsBySubject.set(

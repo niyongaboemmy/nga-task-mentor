@@ -132,7 +132,11 @@ function RowsSkeleton({ rows }: { rows: number }) {
   );
 }
 
-export default function ReleaseControls({ onHolds }: { onHolds?: (count: number) => void }) {
+/** Which of its sections show: the page keeps this mounted and tells it the tab that is open. */
+export type ReleaseView = "marks" | "access" | "history" | "none";
+
+export default function ReleaseControls({ onHolds, view = "all" }: { onHolds?: (count: number) => void; view?: ReleaseView | "all" }) {
+  const shows = (v: ReleaseView) => view === "all" || view === v;
   const sel = useTermYearSelector();
   const { term, academicYear } = sel;
   const [params] = useSearchParams();
@@ -286,17 +290,17 @@ export default function ReleaseControls({ onHolds }: { onHolds?: (count: number)
   const overrides = overview ? overview.grades.filter((g) => AUDIENCE_FIELDS.some((f) => g.own[f] != null)).length + classes.filter((c) => AUDIENCE_FIELDS.some((f) => c.own[f] != null)).length : 0;
 
   return (
-    <>
+    <div className="space-y-5" hidden={view === "none"}>
       {/* The period and the level the two sections below work on */}
       <div className={`${PANEL} space-y-4 p-4 sm:p-5`} data-testid="scope-bar">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-gray-900 dark:text-gray-50">Release and access</p>
-            <p className={`mt-0.5 ${HINT}`}>These settings belong to one term. A change is saved as soon as you make it.</p>
+            <p className="text-sm font-semibold text-gray-900 dark:text-gray-50">{view === "history" ? "Changes of this term" : view === "marks" ? "Who counts in the class" : "Release and access"}</p>
+            <p className={`mt-0.5 ${HINT}`}>{view === "history" ? "Pick the term to look at." : "For one term. Saved as soon as you change it."}</p>
           </div>
           <TermYearSelect years={sel.years} terms={sel.terms} academicYear={academicYear} term={term} onAcademicYearChange={sel.setAcademicYear} onTermChange={sel.setTerm} disabled={sel.loading} />
         </div>
-        <div className="flex flex-wrap items-center gap-3 border-t border-gray-100 pt-4 dark:border-panel-line">
+        <div className="flex flex-wrap items-center gap-3 border-t border-gray-100 pt-4 dark:border-panel-line" hidden={view === "history"}>
           <div className="flex items-center gap-1">
             <span className={LABEL}>Settings for</span>
             <InfoTip
@@ -359,6 +363,7 @@ export default function ReleaseControls({ onHolds }: { onHolds?: (count: number)
         </div>
       </div>
 
+      <div hidden={!shows("marks")}>
       <Section
         id="marks-completeness"
         icon={<CheckCheck className="h-5 w-5" aria-hidden />}
@@ -374,7 +379,9 @@ export default function ReleaseControls({ onHolds }: { onHolds?: (count: number)
           </p>
         ) : null}
       </Section>
+      </div>
 
+      <div hidden={!shows("access")}>
       <Section
         id="release"
         icon={<Send className="h-5 w-5" aria-hidden />}
@@ -394,7 +401,9 @@ export default function ReleaseControls({ onHolds }: { onHolds?: (count: number)
           </p>
         ) : null}
       </Section>
+      </div>
 
+      <div hidden={!shows("access")}>
       <Section
         id="access"
         icon={<UserCheck className="h-5 w-5" aria-hidden />}
@@ -409,10 +418,13 @@ export default function ReleaseControls({ onHolds }: { onHolds?: (count: number)
           <StudentAccessGrid term={term} academicYear={academicYear} classes={classes} classId={accessClassId} onClassChange={setAccessClassId} onChanged={refreshQuietly} />
         )}
       </Section>
+      </div>
 
+      <div hidden={!shows("history")}>
       <Section id="history" icon={<History className="h-5 w-5" aria-hidden />} title="Change history" hint="Who changed which switch or hold this term, newest first.">
         {!term ? <RowsSkeleton rows={3} /> : <ControlHistory term={term} academicYear={academicYear} classes={classes} grades={overview?.grades ?? []} refreshKey={historyTick} />}
       </Section>
-    </>
+      </div>
+    </div>
   );
 }

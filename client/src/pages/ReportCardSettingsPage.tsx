@@ -1,24 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
   ArrowRight,
   Award,
+  BadgeCheck,
+  BarChart3,
   BookOpen,
-  CheckCheck,
+  FileText,
   Gauge,
+  GraduationCap,
   Heart,
   History,
   LayoutTemplate,
+  ListOrdered,
   Plus,
   RotateCcw,
   Scale,
   Send,
   Settings2,
   SlidersHorizontal,
+  Target,
   Trash2,
+  Trophy,
   UserCheck,
   X,
 } from "lucide-react";
@@ -27,10 +33,12 @@ import { PageHeader } from "../components/ui/PageHeader";
 import { Skeleton } from "../components/ui/Skeleton";
 import Select from "../components/ui/Select";
 import CardLogoCard from "../components/ReportCard/settings/CardLogoCard";
-import ReleaseControls from "../components/ReportCard/settings/ReleaseControls";
+import CardPreviewMini from "../components/ReportCard/settings/CardPreviewMini";
+import ReleaseControls, { type ReleaseView } from "../components/ReportCard/settings/ReleaseControls";
+import SubjectTermsPanel from "../components/ReportCard/settings/SubjectTermsPanel";
+import SubjectWeightsList from "../components/ReportCard/settings/SubjectWeightsList";
 import {
   Errors,
-  FieldLabel,
   GHOST_BTN,
   HINT,
   ICON_BTN,
@@ -41,10 +49,11 @@ import {
   SaveBar,
   ScaleBar,
   Section,
-  SectionNav,
+  SettingsTabs,
+  SliderField,
   Toggle,
   WeightBar,
-  type NavItem,
+  type SettingsTab,
 } from "../components/ReportCard/settings/parts";
 import { CourseApiService } from "../services/courseApi";
 import type { GradeBand } from "../services/reportCardApi";
@@ -61,6 +70,15 @@ import {
  * (PUT /settings/grading) and the scheme — weights, pass mark, behaviour
  * attributes, subject groups and what the card shows (PUT /report-cards/scheme).
  * The checks here mirror the server's (services/tenantSettings.ts).
+ *
+ * Five sections, one open at a time (?tab=, or an old #section link):
+ *   subjects  which subjects are on the card, term by term
+ *   marks     how a mark is built for the school's template (Normal: the four
+ *             shares; TVET: FA + CA + IA out of each module's own weight), the
+ *             pass mark, competence, the grading scale, who counts
+ *   card      the logo and what every card shows, with a live sample
+ *   access    who can open a published card, and holds
+ *   history   who changed what
  */
 
 type Category = "CW" | "HW" | "MD" | "EOT";
@@ -91,6 +109,8 @@ interface SchemeForm {
   show_subject_rank: boolean;
   show_competence: boolean;
   thresholds: { specific: string; general: string; complementary: string };
+  /** TVET: the weight of a module that has none of its own. Absent when the server sent no TVET options. */
+  default_module_weight?: string;
 }
 
 interface SubjectOption {
@@ -156,6 +176,10 @@ export function validateScheme(f: SchemeForm): string[] {
     const t = num(f.thresholds[k]);
     if (!Number.isFinite(t) || t < 0 || t > 100) errors.push(`The competence mark for ${k} modules must be between 0 and 100.`);
   }
+  if (f.default_module_weight != null) {
+    const w = num(f.default_module_weight);
+    if (!Number.isFinite(w) || w < 1 || w > 1000) errors.push("The default module weight must be between 1 and 1000.");
+  }
   return errors;
 }
 
@@ -181,6 +205,7 @@ const toForm = (s: ReportCardScheme): SchemeForm => ({
     general: String(s.competence_thresholds?.general ?? 50),
     complementary: String(s.competence_thresholds?.complementary ?? 50),
   },
+  ...(s.tvet?.default_module_weight != null ? { default_module_weight: String(s.tvet.default_module_weight) } : {}),
 });
 
 const fromForm = (f: SchemeForm): ReportCardScheme => ({
@@ -196,6 +221,7 @@ const fromForm = (f: SchemeForm): ReportCardScheme => ({
   show_subject_rank: f.show_subject_rank,
   show_competence: f.show_competence,
   competence_thresholds: { specific: num(f.thresholds.specific), general: num(f.thresholds.general), complementary: num(f.thresholds.complementary) },
+  ...(f.default_module_weight != null ? { tvet: { default_module_weight: num(f.default_module_weight) } as ReportCardScheme["tvet"] } : {}),
 });
 
 const toBandRows = (bands: GradeBand[]): BandRow[] =>
@@ -203,18 +229,27 @@ const toBandRows = (bands: GradeBand[]): BandRow[] =>
 
 const BAND_GRID = "grid-cols-[4.25rem_4rem_minmax(0,1fr)_2.5rem] sm:grid-cols-[6rem_6rem_minmax(0,1fr)_2.5rem]";
 
-const SECTIONS: Array<Omit<NavItem, "mark">> = [
-  { id: "rc-bands", label: "Grading scale", icon: <Award className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "rc-weights", label: "Weights", icon: <Scale className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "rc-competence", label: "Competence", icon: <Gauge className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "rc-attributes", label: "Behaviour", icon: <Heart className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "rc-groups", label: "Subject groups", icon: <BookOpen className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "rc-display", label: "Display", icon: <SlidersHorizontal className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "marks-completeness", label: "Marks completeness", icon: <CheckCheck className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "release", label: "Release", icon: <Send className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "access", label: "Student access", icon: <UserCheck className="h-4 w-4 flex-none" aria-hidden /> },
-  { id: "history", label: "History", icon: <History className="h-4 w-4 flex-none" aria-hidden /> },
-];
+type TabId = "subjects" | "marks" | "card" | "access" | "history";
+const TAB_IDS: TabId[] = ["subjects", "marks", "card", "access", "history"];
+/** The section ids older links point at (#access, #rc-bands…), and the tab each now lives in. */
+const SECTION_TAB: Record<string, TabId> = {
+  "rc-subjects": "subjects",
+  "rc-bands": "marks",
+  "rc-weights": "marks",
+  "rc-module-weights": "marks",
+  "rc-pass": "marks",
+  "rc-competence": "marks",
+  "marks-completeness": "marks",
+  "rc-attributes": "card",
+  "rc-groups": "card",
+  "rc-display": "card",
+  release: "access",
+  access: "access",
+  history: "history",
+};
+
+/** The blues the four shares are drawn in (pale to full, like WeightBar). */
+const SHARE_TONE = ["rgba(37, 99, 235, 0.14)", "rgba(37, 99, 235, 0.43)", "rgba(37, 99, 235, 0.71)", "rgba(37, 99, 235, 1)"];
 
 // ─── Page ────────────────────────────────────────────────────────────────────
 
@@ -318,6 +353,7 @@ export default function ReportCardSettingsPage() {
   const weightSum = form
     ? CATEGORIES.reduce((s, c) => s + (Number.isFinite(num(form.weights[c.key])) ? num(form.weights[c.key]) : 0), 0)
     : 0;
+  const weightsOk = Math.abs(weightSum - 100) < 0.001;
 
   const moveAttribute = (i: number, dir: -1 | 1) =>
     setForm((f) => {
@@ -354,46 +390,107 @@ export default function ReportCardSettingsPage() {
     }
   };
 
-  // ── Sections ──
-  const [active, setActive] = useState("rc-bands");
-  const ready = !loading && !!form;
-  useEffect(() => {
-    if (!ready || typeof IntersectionObserver === "undefined") return;
-    const seen = new Map<string, boolean>();
-    const io = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((e) => seen.set(e.target.id, e.isIntersecting));
-        const first = SECTIONS.find((x) => seen.get(x.id));
-        if (first) setActive(first.id);
-      },
-      { rootMargin: "-15% 0px -55% 0px" },
-    );
-    SECTIONS.forEach((x) => {
-      const el = document.getElementById(x.id);
-      if (el) io.observe(el);
-    });
-    return () => io.disconnect();
-  }, [ready]);
-  const goTo = (id: string) => {
-    const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    document.getElementById(id)?.scrollIntoView?.({ behavior: calm ? "auto" : "smooth", block: "start" });
-  };
-  // A link like /report-cards/settings?class=12#access opens on that section.
+  // ── Tabs ──
+  const [params, setParams] = useSearchParams();
   const { hash } = useLocation();
+  const hashId = hash.replace(/^#/, "");
+  const fromUrl = (TAB_IDS as string[]).includes(params.get("tab") ?? "") ? (params.get("tab") as TabId) : (SECTION_TAB[hashId] ?? "subjects");
+  const [tab, setTab] = useState<TabId>(fromUrl);
+  // A panel that loads data of its own is mounted the first time it is opened, then kept.
+  const [opened, setOpened] = useState<Set<TabId>>(new Set([fromUrl]));
+  const open = (id: TabId) => {
+    setTab(id);
+    setOpened((s) => (s.has(id) ? s : new Set(s).add(id)));
+  };
+  const pick = (id: string) => {
+    open(id as TabId);
+    const next = new URLSearchParams(params);
+    next.set("tab", id);
+    setParams(next, { replace: true });
+  };
+  const ready = !loading && !!form;
+  // A link like /report-cards/settings?class=12#access opens that section's tab and scrolls to it.
   useEffect(() => {
-    const id = hash.replace(/^#/, "");
-    if (!ready || !id) return;
-    const frame = requestAnimationFrame(() => goTo(id));
-    setActive(SECTIONS.some((x) => x.id === id) ? id : "rc-bands");
+    const target = SECTION_TAB[hashId];
+    if (!ready || !target) return;
+    open(target);
+    const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const frame = requestAnimationFrame(() => document.getElementById(hashId)?.scrollIntoView?.({ behavior: calm ? "auto" : "smooth", block: "start" }));
     return () => cancelAnimationFrame(frame);
-  }, [ready, hash]);
+  }, [ready, hashId]);
+
   const [holds, setHolds] = useState(0);
-  const nav: NavItem[] = SECTIONS.map((x) => ({
-    ...x,
-    mark: x.id !== "rc-bands" ? null : bandErrors.length ? "error" : bandsDirty ? "unsaved" : null,
-    count: x.id === "access" ? holds : undefined,
-    countLabel: "holds on",
-  }));
+  const [subjectSummary, setSubjectSummary] = useState<{ on: number; total: number; term: string } | null>(null);
+  const tvet = builder === "tvet";
+
+  const MARKS_ERROR = /weight|pass mark|competence/i;
+  const marksErrors = schemeErrors.filter((e) => MARKS_ERROR.test(e));
+  const cardErrors = schemeErrors.filter((e) => !MARKS_ERROR.test(e));
+  const shows = form
+    ? [form.show_position, form.show_class_average, form.show_subject_teacher, form.show_subject_rank, ...(tvet ? [form.show_competence] : []), form.require_distinct_approver]
+    : [];
+  const ring = (() => {
+    const r = 11;
+    const c = 2 * Math.PI * r;
+    const share = subjectSummary && subjectSummary.total ? subjectSummary.on / subjectSummary.total : 0;
+    return (
+      <svg width="28" height="28" viewBox="0 0 28 28" className="flex-none" aria-hidden>
+        <circle cx="14" cy="14" r={r} fill="none" strokeWidth="4" className="stroke-gray-200 dark:stroke-white/10" />
+        <circle cx="14" cy="14" r={r} fill="none" strokeWidth="4" strokeLinecap="round" strokeDasharray={`${share * c} ${c}`} transform="rotate(-90 14 14)" className="stroke-blue-600 transition-all duration-300 motion-reduce:transition-none dark:stroke-blue-400" />
+      </svg>
+    );
+  })();
+  const tabs: SettingsTab[] = [
+    {
+      id: "subjects",
+      label: "Subjects",
+      icon: <BookOpen className="h-4 w-4" aria-hidden />,
+      visual: ring,
+      value: subjectSummary ? `${subjectSummary.on} / ${subjectSummary.total}` : "",
+    },
+    {
+      id: "marks",
+      label: "Marks",
+      icon: <Scale className="h-4 w-4" aria-hidden />,
+      visual: (
+        <span className="flex h-3 w-16 flex-none gap-0.5 overflow-hidden rounded-full" aria-hidden>
+          {tvet || !form
+            ? [1, 2, 3].map((i) => <span key={i} className="flex-1" style={{ background: SHARE_TONE[i] }} />)
+            : CATEGORIES.map((c, i) => {
+                const v = num(form.weights[c.key]);
+                return v > 0 ? <span key={c.key} style={{ flex: `${v} 1 0`, background: SHARE_TONE[i] }} /> : null;
+              })}
+        </span>
+      ),
+      value: form && Number.isFinite(num(form.pass_mark)) ? `Pass ${num(form.pass_mark)}` : "",
+      mark: marksErrors.length || bandErrors.length ? "error" : bandsDirty || schemeDirty ? "unsaved" : null,
+    },
+    {
+      id: "card",
+      label: "Card content",
+      icon: <FileText className="h-4 w-4" aria-hidden />,
+      visual: (
+        <span className="flex flex-none gap-1" aria-hidden>
+          {shows.map((on, i) => (
+            <span key={i} className={`h-3 w-3 rounded-full border ${on ? "border-blue-600 bg-blue-600 dark:border-blue-400 dark:bg-blue-400" : "border-gray-300 dark:border-white/25"}`} />
+          ))}
+        </span>
+      ),
+      value: shows.length ? `${shows.filter(Boolean).length} / ${shows.length}` : "",
+      mark: cardErrors.length ? "error" : schemeDirty ? "unsaved" : null,
+    },
+    {
+      id: "access",
+      label: "Access",
+      icon: <Send className="h-4 w-4" aria-hidden />,
+      visual: <UserCheck className="h-5 w-5 flex-none text-blue-600 dark:text-blue-400" aria-hidden />,
+      value: holds ? `${holds} on hold` : "No holds",
+      count: holds,
+      countLabel: "holds on",
+    },
+    { id: "history", label: "History", icon: <History className="h-4 w-4" aria-hidden />, visual: <History className="h-5 w-5 flex-none text-blue-600 dark:text-blue-400" aria-hidden />, value: "Changes" },
+  ];
+  const releaseView: ReleaseView = tab === "marks" || tab === "access" || tab === "history" ? tab : "none";
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">
@@ -401,10 +498,8 @@ export default function ReportCardSettingsPage() {
         breadcrumb={[{ label: "Report cards", to: "/report-cards" }, { label: "Settings" }]}
         icon={<Settings2 className="h-6 w-6 text-blue-600 dark:text-blue-400" aria-hidden />}
         title="Report card settings"
-        description="The logo, the grading scale, how subject totals are weighted, and what every card in the school shows."
+        description="Subjects, marks, what the card shows, and who can open it."
       />
-
-      <CardLogoCard />
 
       {loading ? (
         <PageSkeleton />
@@ -418,431 +513,538 @@ export default function ReportCardSettingsPage() {
         </div>
       ) : (
         <>
-          {/* The builder / template (managed on its own page) */}
-          <section data-testid="settings-builder" className={`${PANEL} flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5`}>
-            <span className="grid h-11 w-11 flex-none place-items-center rounded-2xl bg-blue-600 text-white">
-              <LayoutTemplate className="h-5 w-5" aria-hidden />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-gray-900 dark:text-gray-50">Report card builder: {builder === "tvet" ? "TVET (RTB / CAMIS)" : "Normal"}</p>
-              <p className={`mt-0.5 ${HINT}`}>
-                {builder === "tvet"
-                  ? "Teachers map marks into FA, CA and IA, each out of the module weight. The category weights below apply only to the Normal builder."
-                  : "Teachers map marks into CW, HW, MD and EOT with the weights below."}
-              </p>
-            </div>
-            <Link to="/report-cards/templates" className={GHOST_BTN} data-testid="manage-templates">
-              Builders and templates <ArrowRight className="h-4 w-4" aria-hidden />
-            </Link>
-          </section>
+          <SettingsTabs tabs={tabs} active={tab} onPick={pick} />
 
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[210px_minmax(0,1fr)]">
-            <SectionNav items={nav} active={active} onPick={goTo} />
-            <div className="min-w-0 space-y-5">
-              {/* 1. Grading scale */}
-              <Section
-                id="rc-bands"
-                icon={<Award className="h-5 w-5" aria-hidden />}
-                title="Grading scale"
-                hint="A score gets the letter of the highest band whose minimum it reaches. One band must start at 0."
-                tip="Each row is one grade: the lowest percent that earns it, its letter and the remark printed beside it. With bands at 90 (A) and 75 (B), a score of 82 gets B. The bar shows how the bands share 0 to 100, with a line at the pass mark."
-                aside={
-                  <button type="button" onClick={() => setBands(toBandRows(NGA_BANDS))} className={GHOST_BTN} data-testid="nga-preset">
-                    Use NGA scale (A*–U)
-                  </button>
-                }
-                footer={<SaveBar saving={savingBands} disabled={bandErrors.length > 0} dirty={bandsDirty} onSave={() => void saveBands()} label="Save grading scale" testId="save-bands" />}
-              >
-                <ScaleBar bands={bands.map((b) => ({ min: num(b.min), letter: b.letter.trim() }))} passMark={num(form.pass_mark)} />
-                <div className={`grid ${BAND_GRID} gap-2 pb-1.5 ${LABEL}`} aria-hidden>
-                  <span className="pl-1">From %</span>
-                  <span className="pl-1">Letter</span>
-                  <span className="pl-1">Remark</span>
-                  <span />
-                </div>
-                <ul className="space-y-2" data-testid="band-rows">
-                  {bands.map((b, i) => (
-                    <li key={b.key} className={`grid ${BAND_GRID} items-center gap-2`}>
-                      <input
-                        type="number"
-                        min={0}
-                        max={100}
-                        inputMode="decimal"
-                        value={b.min}
-                        onChange={(e) => setBand(b.key, { min: e.target.value })}
-                        aria-label={`Band ${i + 1} minimum percent`}
-                        className={`${INPUT} w-full tabular-nums`}
-                      />
-                      <input
-                        value={b.letter}
-                        maxLength={8}
-                        onChange={(e) => setBand(b.key, { letter: e.target.value })}
-                        aria-label={`Band ${i + 1} letter`}
-                        className={`${INPUT} w-full text-center font-semibold`}
-                      />
-                      <input
-                        value={b.remark}
-                        onChange={(e) => setBand(b.key, { remark: e.target.value })}
-                        aria-label={`Band ${i + 1} remark`}
-                        placeholder="Remark"
-                        className={`${INPUT} w-full min-w-0`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setBands((rows) => rows.filter((r) => r.key !== b.key))}
-                        disabled={bands.length <= 1}
-                        aria-label={`Remove band ${i + 1}`}
-                        className={ICON_BTN}
+          {/* ── Subjects: on or off, term by term ── */}
+          <div hidden={tab !== "subjects"} data-testid="tab-panel-subjects">
+            {opened.has("subjects") ? <SubjectTermsPanel onSummary={setSubjectSummary} /> : null}
+          </div>
+
+          {/* ── Marks: what follows the school's template ── */}
+          <div hidden={tab !== "marks"} className="space-y-5" data-testid="tab-panel-marks">
+            <section data-testid="settings-builder" className={`${PANEL} flex flex-wrap items-center gap-3 p-4 sm:px-5`}>
+              <span className="grid h-10 w-10 flex-none place-items-center rounded-2xl bg-blue-600 text-white">
+                <LayoutTemplate className="h-5 w-5" aria-hidden />
+              </span>
+              <div className="min-w-0 flex-1 basis-48">
+                <p className={LABEL}>Template in use</p>
+                <p className="text-sm font-semibold text-gray-900 dark:text-gray-50">Report card builder: {tvet ? "TVET (RTB / CAMIS)" : "Normal"}</p>
+              </div>
+              <span className="flex flex-none gap-1.5" aria-label={tvet ? "Marks are mapped into FA, CA and IA" : "Marks are mapped into CW, HW, MD and EOT"}>
+                {(tvet ? ["FA", "CA", "IA"] : ["CW", "HW", "MD", "EOT"]).map((k) => (
+                  <span key={k} className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
+                    {k}
+                  </span>
+                ))}
+              </span>
+              <Link to="/report-cards/templates" className={GHOST_BTN} data-testid="manage-templates">
+                Builders and templates <ArrowRight className="h-4 w-4" aria-hidden />
+              </Link>
+            </section>
+
+            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 xl:grid-cols-2">
+              <div className="min-w-0 space-y-5">
+                {tvet ? (
+                  /* TVET: a module's mark is FA + CA + IA, each out of the module's own weight */
+                  <Section
+                    id="rc-weights"
+                    icon={<Scale className="h-5 w-5" aria-hidden />}
+                    title="Module mark"
+                    tip="Each of the three assessments is marked out of the module's own weight, so a module with a larger weight counts for more in the term total. The Normal builder's class work shares are not used by this template."
+                  >
+                    <div className="flex flex-wrap items-center gap-2" data-testid="tvet-formula">
+                      {(
+                        [
+                          ["FA", "Formative"],
+                          ["CA", "Comprehensive"],
+                          ["IA", "Integrated"],
+                        ] as const
+                      ).map(([k, label], i) => (
+                        <span key={k} className="flex min-w-[4.5rem] flex-1 items-center gap-2">
+                          <span className={`grid min-h-16 flex-1 place-items-center rounded-2xl px-2 text-center ${i === 2 ? "text-blue-950" : "text-white"}`} style={{ background: SHARE_TONE[i === 0 ? 3 : i === 1 ? 2 : 1] }}>
+                            <span>
+                              <span className="block text-lg font-bold">{k}</span>
+                              <span className="block text-[11px] font-semibold opacity-90">{label}</span>
+                            </span>
+                          </span>
+                          <span className="flex-none text-lg font-bold text-gray-400" aria-hidden>
+                            {i < 2 ? "+" : "→"}
+                          </span>
+                        </span>
+                      ))}
+                      <span className="grid min-h-16 min-w-[6rem] flex-1 place-items-center rounded-2xl border border-blue-400 px-2 text-center dark:border-blue-400/60">
+                        <span>
+                          <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400">each out of</span>
+                          <span className="block text-sm font-bold text-gray-900 dark:text-gray-50">the module's weight</span>
+                        </span>
+                      </span>
+                    </div>
+                  </Section>
+                ) : (
+                  /* Normal: four kinds of work share a subject's 100 */
+                  <Section
+                    id="rc-weights"
+                    icon={<Scale className="h-5 w-5" aria-hidden />}
+                    title="Subject mark"
+                    tip="A share is that kind of work's part of a subject's total. With End of term at 50, the end-of-term exam gives half of the subject's mark and the other three kinds share the rest. The four must add up to 100."
+                    aside={
+                      <p
+                        data-testid="weight-total"
+                        className={`rounded-full border px-3 py-1.5 text-sm font-bold tabular-nums ${
+                          weightsOk
+                            ? "border-emerald-200 text-emerald-700 dark:border-emerald-500/30 dark:text-emerald-300"
+                            : "border-red-200 bg-red-50 text-red-700 dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-300"
+                        }`}
                       >
-                        <Trash2 className="h-4 w-4" aria-hidden />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                <button
-                  type="button"
-                  onClick={() => setBands((rows) => [...rows, { key: key(), min: "", letter: "", remark: "" }])}
-                  disabled={bands.length >= 20}
-                  className={`${GHOST_BTN} mt-3`}
-                >
-                  <Plus className="h-4 w-4" aria-hidden /> Add band
-                </button>
-                {bandErrors.length ? (
-                  <div className="mt-3">
-                    <Errors items={bandErrors} testId="band-errors" />
-                  </div>
-                ) : null}
-              </Section>
+                        Total: {weightSum} / 100
+                      </p>
+                    }
+                  >
+                    <WeightBar items={CATEGORIES.map((c) => ({ key: c.key, value: num(form.weights[c.key]) }))} />
+                    <div className="space-y-3">
+                      {CATEGORIES.map((c, i) => (
+                        <SliderField
+                          key={c.key}
+                          id={`rc-weight-${c.key}`}
+                          label={`${c.label} (${c.key})`}
+                          ariaLabel={`${c.key} weight`}
+                          tip={c.tip}
+                          swatch={SHARE_TONE[i]}
+                          value={form.weights[c.key]}
+                          onChange={(v) => patch({ weights: { ...form.weights, [c.key]: v } })}
+                        />
+                      ))}
+                    </div>
+                  </Section>
+                )}
 
-              {/* 2. Weights + pass mark */}
-              <Section
-                id="rc-weights"
-                icon={<Scale className="h-5 w-5" aria-hidden />}
-                title={builder === "tvet" ? "Normal builder weights and pass mark" : "Category weights and pass mark"}
-                hint={
-                  builder === "tvet"
-                    ? "Your school uses the TVET builder, so these weights wait here for the Normal builder. The pass mark applies to both."
-                    : "How much each kind of assessment counts towards a subject total. The four must add up to 100."
-                }
-                tip="A weight is that kind of work's share of a subject's total. With End of term at 50, the end-of-term exam gives half of the subject's mark and the other three kinds share the rest."
-              >
-                <WeightBar items={CATEGORIES.map((c) => ({ key: c.key, value: num(form.weights[c.key]) }))} />
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  {CATEGORIES.map((c) => (
-                    <div key={c.key} className="flex min-w-0 flex-col gap-1.5">
-                      <FieldLabel htmlFor={`rc-weight-${c.key}`} tip={c.tip}>
-                        {`${c.label} (${c.key})`}
-                      </FieldLabel>
-                      <input
-                        id={`rc-weight-${c.key}`}
-                        type="number"
-                        min={0}
-                        max={100}
-                        inputMode="decimal"
-                        value={form.weights[c.key]}
-                        onChange={(e) => patch({ weights: { ...form.weights, [c.key]: e.target.value } })}
-                        aria-label={`${c.key} weight`}
-                        className={`${INPUT} w-full tabular-nums`}
+                {/* Each subject's own weight */}
+                <Section
+                  id="rc-module-weights"
+                  icon={<Gauge className="h-5 w-5" aria-hidden />}
+                  title={tvet ? "Module weights" : "Subject weights"}
+                  tip={
+                    tvet
+                      ? "Every module has its own weight, kept on the subject in Amashuri. The marks of a module are out of its weight, so the term total and the average count a heavier module for more. Changing a weight here changes it on the subject."
+                      : "A subject's weight in the overall average. Every subject counts once (weight 1) unless you give it another weight: with weight 2 a subject counts twice."
+                  }
+                >
+                  {opened.has("marks") ? <SubjectWeightsList /> : null}
+                  {tvet && form.default_module_weight != null ? (
+                    <div className="mt-4 border-t border-gray-100 pt-4 dark:border-panel-line">
+                      <SliderField
+                        id="rc-default-module-weight"
+                        label="No weight set"
+                        ariaLabel="Default module weight"
+                        tip="Used only for a module that has no weight of its own in Amashuri."
+                        min={10}
+                        max={200}
+                        step={10}
+                        value={form.default_module_weight}
+                        onChange={(v) => patch({ default_module_weight: v })}
                       />
                     </div>
-                  ))}
-                </div>
-                <p
-                  data-testid="weight-total"
-                  className={`mt-3 text-sm font-semibold tabular-nums ${Math.abs(weightSum - 100) < 0.001 ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"}`}
-                >
-                  Total: {weightSum} / 100
-                </p>
-                <div className="mt-5 flex max-w-[12rem] flex-col gap-1.5">
-                  <FieldLabel htmlFor="rc-pass-mark" tip="The lowest subject total that counts as a pass. The grading scale above shows it as a line, so you can see which letters fall below it.">
-                    Pass mark (%)
-                  </FieldLabel>
-                  <input
-                    id="rc-pass-mark"
-                    type="number"
-                    min={0}
-                    max={100}
-                    inputMode="decimal"
-                    value={form.pass_mark}
-                    onChange={(e) => patch({ pass_mark: e.target.value })}
-                    aria-label="Pass mark"
-                    className={`${INPUT} w-full tabular-nums`}
-                  />
-                </div>
-              </Section>
+                  ) : null}
+                </Section>
+              </div>
 
-              {/* Competence (RTB) */}
-              <Section
-                id="rc-competence"
-                icon={<Gauge className="h-5 w-5" aria-hidden />}
-                title="Competence (RTB)"
-                tip="Used by the TVET card. A module's mark is compared with the threshold of its category: at or above it the card says Competent, below it Not Yet Competent (NYC)."
-                hint="Each module is Competent when its mark (out of 100) reaches the threshold for its category, otherwise Not Yet Competent (NYC). RTB: competent from 70% of the module score; general and complementary modules commonly pass at 50%."
+              <div className="min-w-0 space-y-5">
+                <Section
+                  id="rc-pass"
+                  icon={<Target className="h-5 w-5" aria-hidden />}
+                  title="Pass mark"
+                  tip="The lowest subject total that counts as a pass. The line on the scale shows which letters fall below it."
+                  aside={
+                    <span className="rounded-full bg-blue-600 px-4 py-1 text-lg font-bold tabular-nums text-white" data-testid="pass-mark-value">
+                      {Number.isFinite(num(form.pass_mark)) ? num(form.pass_mark) : "–"}
+                    </span>
+                  }
+                >
+                  <ScaleBar bands={bands.map((b) => ({ min: num(b.min), letter: b.letter.trim() }))} passMark={num(form.pass_mark)} />
+                  <SliderField id="rc-pass-mark" label="Pass mark (%)" ariaLabel="Pass mark" value={form.pass_mark} onChange={(v) => patch({ pass_mark: v })} />
+                </Section>
+
+                {/* Competence (RTB): only the TVET template uses it */}
+                <div hidden={!tvet}>
+                  <Section
+                    id="rc-competence"
+                    icon={<BadgeCheck className="h-5 w-5" aria-hidden />}
+                    title="Competent from"
+                    tip="A module is Competent when its mark (out of 100) reaches the mark set for its category, otherwise Not Yet Competent (NYC). RTB: 70% for specific modules; general and complementary modules commonly pass at 50%. A module's category comes from its subject group (named Specific, General or Complementary) or its code: CCM… complementary, GEN… general, other trade codes specific."
+                  >
+                    <div className="space-y-3">
+                      {(
+                        [
+                          ["specific", "Specific modules", "The modules of the trade itself. RTB asks for 70% to be competent."],
+                          ["general", "General modules", "Modules shared by every trade, such as languages and mathematics (codes starting with GEN)."],
+                          ["complementary", "Complementary modules", "Supporting modules (codes starting with CCM)."],
+                        ] as const
+                      ).map(([k, label, tip]) => (
+                        <SliderField
+                          key={k}
+                          id={`rc-threshold-${k}`}
+                          label={`${label} (%)`}
+                          ariaLabel={`Competence mark for ${label}`}
+                          tip={tip}
+                          value={form.thresholds[k]}
+                          onChange={(v) => patch({ thresholds: { ...form.thresholds, [k]: v } })}
+                        />
+                      ))}
+                    </div>
+                  </Section>
+                </div>
+              </div>
+            </div>
+
+            {/* Grading scale */}
+            <Section
+              id="rc-bands"
+              icon={<Award className="h-5 w-5" aria-hidden />}
+              title="Grading scale"
+              hint="A score gets the letter of the highest band whose minimum it reaches. One band must start at 0."
+              tip="Each row is one grade: the lowest percent that earns it, its letter and the remark printed beside it. With bands at 90 (A) and 75 (B), a score of 82 gets B."
+              aside={
+                <button type="button" onClick={() => setBands(toBandRows(NGA_BANDS))} className={GHOST_BTN} data-testid="nga-preset">
+                  Use NGA scale (A*–U)
+                </button>
+              }
+              footer={<SaveBar saving={savingBands} disabled={bandErrors.length > 0} dirty={bandsDirty} onSave={() => void saveBands()} label="Save grading scale" testId="save-bands" />}
+            >
+              <div className={`grid ${BAND_GRID} gap-2 pb-1.5 ${LABEL}`} aria-hidden>
+                <span className="pl-1">From %</span>
+                <span className="pl-1">Letter</span>
+                <span className="pl-1">Remark</span>
+                <span />
+              </div>
+              <ul className="space-y-2" data-testid="band-rows">
+                {bands.map((b, i) => (
+                  <li key={b.key} className={`grid ${BAND_GRID} items-center gap-2`}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      inputMode="decimal"
+                      value={b.min}
+                      onChange={(e) => setBand(b.key, { min: e.target.value })}
+                      aria-label={`Band ${i + 1} minimum percent`}
+                      className={`${INPUT} w-full tabular-nums`}
+                    />
+                    <input
+                      value={b.letter}
+                      maxLength={8}
+                      onChange={(e) => setBand(b.key, { letter: e.target.value })}
+                      aria-label={`Band ${i + 1} letter`}
+                      className={`${INPUT} w-full text-center font-semibold`}
+                    />
+                    <input
+                      value={b.remark}
+                      onChange={(e) => setBand(b.key, { remark: e.target.value })}
+                      aria-label={`Band ${i + 1} remark`}
+                      placeholder="Remark"
+                      className={`${INPUT} w-full min-w-0`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setBands((rows) => rows.filter((r) => r.key !== b.key))}
+                      disabled={bands.length <= 1}
+                      aria-label={`Remove band ${i + 1}`}
+                      className={ICON_BTN}
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={() => setBands((rows) => [...rows, { key: key(), min: "", letter: "", remark: "" }])}
+                disabled={bands.length >= 20}
+                className={`${GHOST_BTN} mt-3`}
               >
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  {(
-                    [
-                      ["specific", "Specific modules", "The modules of the trade itself. RTB asks for 70% to be competent."],
-                      ["general", "General modules", "Modules shared by every trade, such as languages and mathematics (MIS codes starting with GEN)."],
-                      ["complementary", "Complementary modules", "Supporting modules (MIS codes starting with CCM)."],
-                    ] as const
-                  ).map(([k, label, tip]) => (
-                    <div key={k} className="flex min-w-0 flex-col gap-1.5">
-                      <FieldLabel htmlFor={`rc-threshold-${k}`} tip={tip}>
-                        {`${label} (%)`}
-                      </FieldLabel>
-                      <input
-                        id={`rc-threshold-${k}`}
-                        type="number"
-                        min={0}
-                        max={100}
-                        inputMode="decimal"
-                        value={form.thresholds[k]}
-                        onChange={(e) => patch({ thresholds: { ...form.thresholds, [k]: e.target.value } })}
-                        aria-label={`Competence mark for ${label}`}
-                        className={`${INPUT} w-full tabular-nums`}
+                <Plus className="h-4 w-4" aria-hidden /> Add band
+              </button>
+              {bandErrors.length ? (
+                <div className="mt-3">
+                  <Errors items={bandErrors} testId="band-errors" />
+                </div>
+              ) : null}
+            </Section>
+          </div>
+
+          {/* ── Card content: what every card shows, with a live sample ── */}
+          <div hidden={tab !== "card"} className="space-y-5" data-testid="tab-panel-card">
+            <CardLogoCard />
+            <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-5 xl:grid-cols-[minmax(0,1fr)_22rem]">
+              <div className="min-w-0 space-y-5">
+                <Section id="rc-display" icon={<SlidersHorizontal className="h-5 w-5" aria-hidden />} title="Card display and approval" hint="What every card shows, and who may approve it.">
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <Toggle
+                      icon={<BarChart3 className="h-4 w-4" />}
+                      label="Show class average"
+                      hint="Each subject's class average beside the student's total."
+                      tip="The average of the subject's totals over the students who are counted in the class. Which students count is set under Marks."
+                      checked={form.show_class_average}
+                      onChange={(v) => patch({ show_class_average: v })}
+                    />
+                    <Toggle icon={<GraduationCap className="h-4 w-4" />} label="Show subject teacher" hint="The teacher's name on each subject row." checked={form.show_subject_teacher} onChange={(v) => patch({ show_subject_teacher: v })} />
+                    <Toggle
+                      icon={<Trophy className="h-4 w-4" />}
+                      label="Show position in class"
+                      hint='E.g. "5th of 32".'
+                      tip={`The student's rank by overall average among the classmates who are counted. With "Count only students with all marks" on, a student with a mark missing gets no position and is not in the "of 32".`}
+                      checked={form.show_position}
+                      onChange={(v) => patch({ show_position: v })}
+                    />
+                    <Toggle
+                      icon={<ListOrdered className="h-4 w-4" />}
+                      label="Show each module's position in class"
+                      hint='E.g. "3/18" beside the module mark.'
+                      tip="The student's rank in that one module among the classmates who are counted."
+                      checked={form.show_subject_rank}
+                      onChange={(v) => patch({ show_subject_rank: v })}
+                    />
+                    {/* The competence decision is the TVET template's: kept as it is under Normal, where the card has no place for it */}
+                    <div hidden={!tvet}>
+                      <Toggle
+                        icon={<BadgeCheck className="h-4 w-4" />}
+                        label="Show Competent / NYC decision"
+                        hint="The RTB competence decision for each module."
+                        tip="Prints Competent or Not Yet Competent beside each module, using the marks set under Marks. Off: the card shows marks only."
+                        checked={form.show_competence}
+                        onChange={(v) => patch({ show_competence: v })}
                       />
                     </div>
-                  ))}
-                </div>
-                <p className={`mt-3 ${HINT}`}>
-                  A module's category comes from its subject group below (named Specific / General / Complementary) or, by default, its MIS code: CCM… complementary, GEN… general, other trade codes specific.
-                </p>
-              </Section>
-
-              {/* 3. Attributes */}
-              <Section
-                id="rc-attributes"
-                icon={<Heart className="h-5 w-5" aria-hidden />}
-                title="Behaviour attributes"
-                tip="The list of behaviours on every card. The class teacher gives each one a rating per student. Use the arrows to change the order they are printed in."
-                hint="What class teachers rate on every card (Excellent / Very good / Good), in this order. 1 to 16."
-              >
-                <ol className="space-y-2" data-testid="attribute-rows">
-                  {form.attributes.map((a, i) => (
-                    <li key={a.key} className="flex items-center gap-1 sm:gap-2">
-                      <span className="w-5 flex-none text-right text-xs tabular-nums text-gray-500 dark:text-gray-500">{i + 1}.</span>
-                      <input
-                        value={a.name}
-                        onChange={(e) => patch({ attributes: form.attributes.map((x) => (x.key === a.key ? { ...x, name: e.target.value } : x)) })}
-                        aria-label={`Attribute ${i + 1}`}
-                        className={`${INPUT} min-w-0 flex-1`}
-                      />
-                      <div className="flex flex-none">
-                        <button type="button" onClick={() => moveAttribute(i, -1)} disabled={i === 0} aria-label={`Move ${a.name || "attribute"} up`} className={`${ICON_BTN} max-sm:w-8`}>
-                          <ArrowUp className="h-4 w-4" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => moveAttribute(i, 1)}
-                          disabled={i === form.attributes.length - 1}
-                          aria-label={`Move ${a.name || "attribute"} down`}
-                          className={`${ICON_BTN} max-sm:w-8`}
-                        >
-                          <ArrowDown className="h-4 w-4" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => patch({ attributes: form.attributes.filter((x) => x.key !== a.key) })}
-                          disabled={form.attributes.length <= 1}
-                          aria-label={`Remove ${a.name || "attribute"}`}
-                          className={`${ICON_BTN} max-sm:w-8`}
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden />
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-                <button
-                  type="button"
-                  onClick={() => patch({ attributes: [...form.attributes, { key: key(), name: "" }] })}
-                  disabled={form.attributes.length >= 16}
-                  className={`${GHOST_BTN} mt-3`}
-                >
-                  <Plus className="h-4 w-4" aria-hidden /> Add attribute
-                </button>
-              </Section>
-
-              {/* 4. Subject groups */}
-              <Section
-                id="rc-groups"
-                icon={<BookOpen className="h-5 w-5" aria-hidden />}
-                title="Subject groups"
-                tip="Groups only arrange the card: each group is a heading with its subjects under it. One exception: a group named Specific, General or Complementary also gives its modules that competence threshold."
-                hint='Headings on the card, e.g. "Core modules" and "Specific modules". A subject sits in one group at most; ungrouped subjects are listed after them.'
-              >
-                {subjectsState === "loading" && (
-                  <div className="mb-3 space-y-2" data-testid="subjects-loading">
-                    <Skeleton className="h-3 w-48" />
+                    <Toggle
+                      icon={<UserCheck className="h-4 w-4" />}
+                      label="Approver must differ from reviewer"
+                      hint="Four-eyes: whoever marked a card reviewed can't approve it too."
+                      tip="On: two different people must check every card, one to review it and another to approve it. Off: one person may do both steps."
+                      checked={form.require_distinct_approver}
+                      onChange={(v) => patch({ require_distinct_approver: v })}
+                    />
                   </div>
-                )}
-                {subjectsState === "failed" && (
-                  <p className="mb-3 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300">
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-none" aria-hidden /> Couldn't load the subject list. Type subject ids instead, separated by commas.
-                  </p>
-                )}
-                {form.groups.length === 0 && <p className="text-sm text-gray-600 dark:text-gray-400">No groups: subjects are listed in one block.</p>}
-                <ul className="grid gap-3 xl:grid-cols-2">
-                  {form.groups.map((g, i) => {
-                    const options = (subjects ?? []).filter((s) => !assigned.has(s.id));
-                    return (
-                      <li key={g.key} className="min-w-0 rounded-2xl border border-gray-200 p-3 dark:border-white/10" data-testid={`group-${i}`}>
-                        <div className="flex items-center gap-1">
-                          <input
-                            value={g.name}
-                            onChange={(e) => setGroup(g.key, { name: e.target.value })}
-                            placeholder="Group name"
-                            aria-label={`Group ${i + 1} name`}
-                            className={`${INPUT} min-w-0 flex-1 font-medium`}
-                          />
+                  <label className="mt-5 flex max-w-sm flex-col gap-1.5">
+                    <span className={LABEL}>Head of school title</span>
+                    <input value={form.head_title} onChange={(e) => patch({ head_title: e.target.value })} placeholder="Principal" aria-label="Head of school title" className={`${INPUT} w-full`} />
+                  </label>
+                </Section>
+
+                <Section
+                  id="rc-attributes"
+                  icon={<Heart className="h-5 w-5" aria-hidden />}
+                  title="Behaviour attributes"
+                  tip="The list of behaviours on every card. The class teacher gives each one a rating per student. Use the arrows to change the order they are printed in."
+                  hint="What class teachers rate on every card (Excellent / Very good / Good), in this order. 1 to 16."
+                >
+                  <ol className="space-y-2" data-testid="attribute-rows">
+                    {form.attributes.map((a, i) => (
+                      <li key={a.key} className="flex items-center gap-1 sm:gap-2">
+                        <span className="w-5 flex-none text-right text-xs tabular-nums text-gray-500 dark:text-gray-500">{i + 1}.</span>
+                        <input
+                          value={a.name}
+                          onChange={(e) => patch({ attributes: form.attributes.map((x) => (x.key === a.key ? { ...x, name: e.target.value } : x)) })}
+                          aria-label={`Attribute ${i + 1}`}
+                          className={`${INPUT} min-w-0 flex-1`}
+                        />
+                        <div className="flex flex-none">
+                          <button type="button" onClick={() => moveAttribute(i, -1)} disabled={i === 0} aria-label={`Move ${a.name || "attribute"} up`} className={`${ICON_BTN} max-sm:w-8`}>
+                            <ArrowUp className="h-4 w-4" aria-hidden />
+                          </button>
                           <button
                             type="button"
-                            onClick={() => patch({ groups: form.groups.filter((x) => x.key !== g.key) })}
-                            aria-label={`Remove group ${g.name || i + 1}`}
-                            className={ICON_BTN}
+                            onClick={() => moveAttribute(i, 1)}
+                            disabled={i === form.attributes.length - 1}
+                            aria-label={`Move ${a.name || "attribute"} down`}
+                            className={`${ICON_BTN} max-sm:w-8`}
+                          >
+                            <ArrowDown className="h-4 w-4" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => patch({ attributes: form.attributes.filter((x) => x.key !== a.key) })}
+                            disabled={form.attributes.length <= 1}
+                            aria-label={`Remove ${a.name || "attribute"}`}
+                            className={`${ICON_BTN} max-sm:w-8`}
                           >
                             <Trash2 className="h-4 w-4" aria-hidden />
                           </button>
                         </div>
-                        {subjectsState === "failed" ? (
-                          <input
-                            value={manualIds[g.key] ?? ""}
-                            onChange={(e) => {
-                              const text = e.target.value;
-                              setManualIds((m) => ({ ...m, [g.key]: text }));
-                              const others = new Set(form.groups.filter((x) => x.key !== g.key).flatMap((x) => x.subject_ids));
-                              const ids = [...new Set(text.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0 && !others.has(n)))];
-                              setGroup(g.key, { subject_ids: ids });
-                            }}
-                            placeholder="Subject ids, e.g. 12, 15, 31"
-                            aria-label={`Group ${i + 1} subject ids`}
-                            className={`${INPUT} mt-2 w-full`}
-                          />
-                        ) : (
-                          <>
-                            <div className="mt-3 flex flex-wrap gap-1.5">
-                              {g.subject_ids.length === 0 && <span className={HINT}>No subjects yet.</span>}
-                              {g.subject_ids.map((id) => (
-                                <span
-                                  key={id}
-                                  className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-blue-50 py-1 pl-3 pr-1 text-xs font-medium text-blue-800 dark:bg-blue-500/10 dark:text-blue-200"
-                                >
-                                  <span className="truncate">{subjectName.get(id) ?? `Subject #${id}`}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setGroup(g.key, { subject_ids: g.subject_ids.filter((x) => x !== id) })}
-                                    aria-label={`Remove ${subjectName.get(id) ?? `subject ${id}`} from ${g.name || "the group"}`}
-                                    className="grid h-6 w-6 flex-none place-items-center rounded-full hover:bg-blue-100 dark:hover:bg-blue-500/20"
-                                  >
-                                    <X className="h-3 w-3" aria-hidden />
-                                  </button>
-                                </span>
-                              ))}
-                            </div>
-                            {subjectsState === "ready" && (
-                              <div className="mt-3">
-                                <Select
-                                  size="sm"
-                                  variant="outline"
-                                  value=""
-                                  onValueChange={(v) => {
-                                    const id = Number(v);
-                                    if (id) setGroup(g.key, { subject_ids: [...g.subject_ids, id] });
-                                  }}
-                                  disabled={options.length === 0}
-                                  aria-label={`Add a subject to group ${i + 1}`}
-                                >
-                                  <option value="">{options.length ? "Add subject…" : "Every subject is grouped"}</option>
-                                  {options.map((s) => (
-                                    <option key={s.id} value={String(s.id)}>
-                                      {s.name}
-                                    </option>
-                                  ))}
-                                </Select>
-                              </div>
-                            )}
-                          </>
-                        )}
                       </li>
-                    );
-                  })}
-                </ul>
-                <button
-                  type="button"
-                  onClick={() => patch({ groups: [...form.groups, { key: key(), name: "", subject_ids: [] }] })}
-                  disabled={form.groups.length >= 10}
-                  className={`${GHOST_BTN} mt-3`}
+                    ))}
+                  </ol>
+                  <button
+                    type="button"
+                    onClick={() => patch({ attributes: [...form.attributes, { key: key(), name: "" }] })}
+                    disabled={form.attributes.length >= 16}
+                    className={`${GHOST_BTN} mt-3`}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden /> Add attribute
+                  </button>
+                </Section>
+
+                <Section
+                  id="rc-groups"
+                  icon={<BookOpen className="h-5 w-5" aria-hidden />}
+                  title="Subject groups"
+                  tip="Groups only arrange the card: each group is a heading with its subjects under it. One exception: a group named Specific, General or Complementary also gives its modules that competence mark."
+                  hint='Headings on the card, e.g. "Core modules" and "Specific modules". A subject sits in one group at most; ungrouped subjects are listed after them.'
                 >
-                  <Plus className="h-4 w-4" aria-hidden /> Add group
-                </button>
-              </Section>
-
-              {/* 5. Card display */}
-              <Section id="rc-display" icon={<SlidersHorizontal className="h-5 w-5" aria-hidden />} title="Card display and approval" hint="What every card shows, and who may approve it.">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <Toggle
-                    label="Show class average"
-                    hint="Each subject's class average beside the student's total."
-                    tip="The average of the subject's totals over the students who are counted in the class. Which students count is set under Marks completeness below."
-                    checked={form.show_class_average} onChange={(v) => patch({ show_class_average: v })} />
-                  <Toggle label="Show subject teacher" hint="The teacher's name on each subject row." checked={form.show_subject_teacher} onChange={(v) => patch({ show_subject_teacher: v })} />
-                  <Toggle
-                    label="Show position in class"
-                    hint='E.g. "5th of 32".'
-                    tip={`The student's rank by overall average among the classmates who are counted. With "Count only students with all marks" on, a student with a mark missing gets no position and is not in the "of 32".`}
-                    checked={form.show_position} onChange={(v) => patch({ show_position: v })} />
-                  <Toggle
-                    label="Show each module's position in class"
-                    hint='E.g. "3/18" beside the module mark.'
-                    tip="The student's rank in that one module among the classmates who are counted."
-                    checked={form.show_subject_rank} onChange={(v) => patch({ show_subject_rank: v })} />
-                  <Toggle
-                    label="Show Competent / NYC decision"
-                    hint="The RTB competence decision for each module."
-                    tip="Prints Competent or Not Yet Competent beside each module, using the thresholds in the Competence section above. Off: the card shows marks only."
-                    checked={form.show_competence} onChange={(v) => patch({ show_competence: v })} />
-                  <Toggle
-                    label="Approver must differ from reviewer"
-                    hint="Four-eyes: whoever marked a card reviewed can't approve it too."
-                    tip="On: two different people must check every card, one to review it and another to approve it. Off: one person may do both steps."
-                    checked={form.require_distinct_approver}
-                    onChange={(v) => patch({ require_distinct_approver: v })}
-                  />
-                </div>
-                <label className="mt-5 flex max-w-sm flex-col gap-1.5">
-                  <span className={LABEL}>Head of school title</span>
-                  <input value={form.head_title} onChange={(e) => patch({ head_title: e.target.value })} placeholder="Principal" aria-label="Head of school title" className={`${INPUT} w-full`} />
-                  <span className={HINT}>Used for the head's comment and signature line.</span>
-                </label>
-              </Section>
-
-              {/* Everything but the grading scale is saved here; in reach while there is something to save */}
-              <div className={`space-y-3 rounded-3xl border bg-white p-3 dark:bg-panel-raised sm:px-5 ${schemeDirty ? "sticky bottom-3 z-sticky border-blue-400 dark:border-blue-500/60" : "border-gray-200 dark:border-panel-line"}`}>
-                <div className="max-h-32 overflow-y-auto empty:hidden">
-                  <Errors items={schemeErrors} testId="scheme-errors" />
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                  <Link to="/report-cards" className="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300 max-sm:hidden">
-                    Back to report cards
-                  </Link>
-                  <div className="max-sm:w-full">
-                    <SaveBar
-                      saving={savingScheme}
-                      disabled={schemeErrors.length > 0}
-                      dirty={schemeDirty}
-                      onSave={() => void saveScheme()}
-                      label="Save report card settings"
-                      testId="save-scheme"
-                    />
-                  </div>
-                </div>
+                  {subjectsState === "loading" && (
+                    <div className="mb-3 space-y-2" data-testid="subjects-loading">
+                      <Skeleton className="h-3 w-48" />
+                    </div>
+                  )}
+                  {subjectsState === "failed" && (
+                    <p className="mb-3 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-none" aria-hidden /> Couldn't load the subject list. Type subject ids instead, separated by commas.
+                    </p>
+                  )}
+                  {form.groups.length === 0 && <p className="text-sm text-gray-600 dark:text-gray-400">No groups: subjects are listed in one block.</p>}
+                  <ul className="grid gap-3 2xl:grid-cols-2">
+                    {form.groups.map((g, i) => {
+                      const options = (subjects ?? []).filter((s) => !assigned.has(s.id));
+                      return (
+                        <li key={g.key} className="min-w-0 rounded-2xl border border-gray-200 p-3 dark:border-white/10" data-testid={`group-${i}`}>
+                          <div className="flex items-center gap-1">
+                            <input
+                              value={g.name}
+                              onChange={(e) => setGroup(g.key, { name: e.target.value })}
+                              placeholder="Group name"
+                              aria-label={`Group ${i + 1} name`}
+                              className={`${INPUT} min-w-0 flex-1 font-medium`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => patch({ groups: form.groups.filter((x) => x.key !== g.key) })}
+                              aria-label={`Remove group ${g.name || i + 1}`}
+                              className={ICON_BTN}
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden />
+                            </button>
+                          </div>
+                          {subjectsState === "failed" ? (
+                            <input
+                              value={manualIds[g.key] ?? ""}
+                              onChange={(e) => {
+                                const text = e.target.value;
+                                setManualIds((m) => ({ ...m, [g.key]: text }));
+                                const others = new Set(form.groups.filter((x) => x.key !== g.key).flatMap((x) => x.subject_ids));
+                                const ids = [...new Set(text.split(/[\s,]+/).map(Number).filter((n) => Number.isInteger(n) && n > 0 && !others.has(n)))];
+                                setGroup(g.key, { subject_ids: ids });
+                              }}
+                              placeholder="Subject ids, e.g. 12, 15, 31"
+                              aria-label={`Group ${i + 1} subject ids`}
+                              className={`${INPUT} mt-2 w-full`}
+                            />
+                          ) : (
+                            <>
+                              <div className="mt-3 flex flex-wrap gap-1.5">
+                                {g.subject_ids.length === 0 && <span className={HINT}>No subjects yet.</span>}
+                                {g.subject_ids.map((id) => (
+                                  <span
+                                    key={id}
+                                    className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full bg-blue-50 py-1 pl-3 pr-1 text-xs font-medium text-blue-800 dark:bg-blue-500/10 dark:text-blue-200"
+                                  >
+                                    <span className="truncate">{subjectName.get(id) ?? `Subject #${id}`}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setGroup(g.key, { subject_ids: g.subject_ids.filter((x) => x !== id) })}
+                                      aria-label={`Remove ${subjectName.get(id) ?? `subject ${id}`} from ${g.name || "the group"}`}
+                                      className="grid h-6 w-6 flex-none place-items-center rounded-full hover:bg-blue-100 dark:hover:bg-blue-500/20"
+                                    >
+                                      <X className="h-3 w-3" aria-hidden />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                              {subjectsState === "ready" && (
+                                <div className="mt-3">
+                                  <Select
+                                    size="sm"
+                                    variant="outline"
+                                    value=""
+                                    onValueChange={(v) => {
+                                      const id = Number(v);
+                                      if (id) setGroup(g.key, { subject_ids: [...g.subject_ids, id] });
+                                    }}
+                                    disabled={options.length === 0}
+                                    aria-label={`Add a subject to group ${i + 1}`}
+                                  >
+                                    <option value="">{options.length ? "Add subject…" : "Every subject is grouped"}</option>
+                                    {options.map((s) => (
+                                      <option key={s.id} value={String(s.id)}>
+                                        {s.name}
+                                      </option>
+                                    ))}
+                                  </Select>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <button
+                    type="button"
+                    onClick={() => patch({ groups: [...form.groups, { key: key(), name: "", subject_ids: [] }] })}
+                    disabled={form.groups.length >= 10}
+                    className={`${GHOST_BTN} mt-3`}
+                  >
+                    <Plus className="h-4 w-4" aria-hidden /> Add group
+                  </button>
+                </Section>
               </div>
 
-              {/* Release and access: each switch saves on its own */}
-              <ReleaseControls onHolds={setHolds} />
+              <aside className="min-w-0 space-y-2 xl:sticky xl:top-20" aria-label="Live preview">
+                <p className="flex items-center gap-2 text-xs font-bold text-blue-700 dark:text-blue-300">
+                  <span className="h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-400" aria-hidden /> Live preview
+                </p>
+                <CardPreviewMini
+                  builder={builder}
+                  passMark={num(form.pass_mark)}
+                  thresholds={{ specific: num(form.thresholds.specific), general: num(form.thresholds.general) }}
+                  bands={bands.map((b) => ({ min: num(b.min), letter: b.letter.trim() }))}
+                  showPosition={form.show_position}
+                  showClassAverage={form.show_class_average}
+                  showTeacher={form.show_subject_teacher}
+                  showSubjectRank={form.show_subject_rank}
+                  showCompetence={form.show_competence}
+                  attributes={form.attributes.map((a) => a.name.trim())}
+                  headTitle={form.head_title.trim()}
+                  twoSigners={form.require_distinct_approver}
+                />
+              </aside>
             </div>
           </div>
+
+          {/* Marks and card content are saved together; in reach while there is something to save */}
+          <div
+            hidden={tab !== "marks" && tab !== "card" && !schemeDirty}
+            className={`space-y-3 rounded-3xl border bg-white p-3 dark:bg-panel-raised sm:px-5 ${schemeDirty ? "sticky bottom-3 z-sticky border-blue-400 dark:border-blue-500/60" : "border-gray-200 dark:border-panel-line"}`}
+          >
+            <div className="max-h-32 overflow-y-auto empty:hidden">
+              <Errors items={schemeErrors} testId="scheme-errors" />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+              <Link to="/report-cards" className="text-sm font-medium text-blue-700 hover:underline dark:text-blue-300 max-sm:hidden">
+                Back to report cards
+              </Link>
+              <div className="max-sm:w-full">
+                <SaveBar
+                  saving={savingScheme}
+                  disabled={schemeErrors.length > 0}
+                  dirty={schemeDirty}
+                  onSave={() => void saveScheme()}
+                  label="Save report card settings"
+                  testId="save-scheme"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Who counts, release, holds and history: each switch saves on its own */}
+          <ReleaseControls onHolds={setHolds} view={releaseView} />
         </>
       )}
     </div>

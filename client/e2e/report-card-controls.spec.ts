@@ -723,6 +723,20 @@ async function setup(
     access: accessStudents(),
     workbench: workbench(),
     weights: weightSubjects(),
+    // Physics is not taught in the first term and already has two assessments mapped there.
+    subjectTerms: {
+      academic_year: YEAR,
+      builder: "normal",
+      subjects: SUBJECTS.map((x) => ({
+        ...x,
+        category: null,
+        classes: 2,
+        weight: 1,
+        weight_source: "default",
+        off_terms: x.subject_id === 12 ? [TERM] : ([] as string[]),
+        mapped: x.subject_id === 12 ? { [TERM]: 2 } : {},
+      })),
+    },
   };
 
   if (process.env.RC_DEBUG) {
@@ -982,6 +996,26 @@ async function setup(
           subject: null,
           effective: {},
         });
+      if (path === "/report-cards/subject-terms") {
+        if (method === "PUT") {
+          for (const id of body.subject_ids as number[]) {
+            const sub = state.subjectTerms.subjects.find((x) => x.subject_id === id)!;
+            sub.off_terms = body.enabled
+              ? sub.off_terms.filter((t) => t !== body.term)
+              : [...new Set([...sub.off_terms, body.term])];
+          }
+          return json(route, {
+            success: true,
+            message: `Switched ${body.enabled ? "on" : "off"} for ${body.term}.`,
+            data: { changed: body.subject_ids.length, off: [], frozen_cards: 0 },
+          });
+        }
+        const names = String(url.searchParams.get("terms") ?? "").split(",").filter(Boolean);
+        return ok({
+          ...state.subjectTerms,
+          terms: names.map((term) => ({ term, off: 0, frozen_cards: 0 })),
+        });
+      }
       if (path === "/report-cards/subject-weights") return ok(state.weights);
       const w = path.match(/^\/report-cards\/subject-weights\/(\d+)$/);
       if (w && method === "PUT") {
@@ -1180,7 +1214,7 @@ for (const size of SIZES) {
         page,
       }) => {
         const mock = await setup(page, { size, theme });
-        await page.goto("/taskmentor/report-cards/settings");
+        await page.goto("/taskmentor/report-cards/settings?tab=access");
         const student = page.getByTestId("release-switch-audience_student");
         await expect(student).toBeVisible({ timeout: 20_000 });
         await expect(page.locator("html")).toHaveClass(
@@ -1226,6 +1260,62 @@ for (const size of SIZES) {
         await shot(page, "settings-info-tip", size, theme, false);
         await page.keyboard.press("Escape");
         await expect(bubble).toHaveCount(0);
+      });
+
+      test(`settings: subjects per term, each subject's weight and the card preview (${tag})`, async ({
+        page,
+      }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards/settings");
+        // The page opens on Subjects: one switch per subject and term.
+        const grid = page.getByTestId("subject-grid");
+        await expect(grid).toBeVisible({ timeout: 20_000 });
+        await expect(page.getByTestId("subject-switch-12-0")).toHaveAttribute("aria-checked", "false");
+        await expect(page.getByTestId("subject-paused-12")).toContainText("2 paused");
+        await shot(page, "settings-subjects", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectFlatAndBlue(page, "#rc-subjects");
+        await expectRoundButtons(page, "#rc-subjects");
+
+        // Switching a subject off saves at once and says so.
+        const maths = page.getByTestId("subject-switch-11-0");
+        await maths.click();
+        await expect(maths).toHaveAttribute("aria-checked", "false");
+        await expect(page.locator(".Toastify__toast").first()).toBeVisible();
+        expect(
+          mock.calls.some(
+            (c) =>
+              c.method === "PUT" &&
+              c.path === "/report-cards/subject-terms" &&
+              (c.body as any).enabled === false &&
+              (c.body as any).subject_ids[0] === 11,
+          ),
+        ).toBe(true);
+        await shot(page, "settings-subjects-toast", size, theme, false);
+
+        // Marks: the template in use, the four shares, and every subject's own weight.
+        await page.getByTestId("settings-tab-marks").click();
+        await expect(page.getByTestId("settings-builder")).toBeVisible();
+        await expect(page.getByTestId("weights-list")).toBeVisible();
+        const weight = page.getByTestId("weight-input-11");
+        await weight.fill("3");
+        await weight.press("Enter");
+        await expect(page.getByTestId("weight-source-11")).toContainText("Set by your school");
+        expect(
+          mock.calls.some(
+            (c) => c.method === "PUT" && c.path === "/report-cards/subject-weights/11" && (c.body as any).weight === 3,
+          ),
+        ).toBe(true);
+        await shot(page, "settings-marks", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectFlatAndBlue(page, "#rc-module-weights, #rc-pass");
+        await expectRoundButtons(page, "#rc-module-weights, #rc-pass");
+
+        // The card: the preview follows the display switches.
+        await page.getByTestId("settings-tab-card").click();
+        await expect(page.getByTestId("card-preview")).toBeVisible();
+        await shot(page, "settings-card", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
       });
 
       test(`settings: a grade and a class scope (${tag})`, async ({ page }) => {
@@ -1303,6 +1393,7 @@ for (const size of SIZES) {
         ).toBe(true);
         await shot(page, "settings-access-toast", size, theme, false);
 
+        await page.getByTestId("settings-tab-history").click();
         const history = page.locator("#history");
         await history.scrollIntoViewIfNeeded();
         await expect(history.getByText("Dara Mbeki").first()).toBeVisible();

@@ -1,3 +1,5 @@
+import { subjectsOffFor } from "../services/reportCardSubjectTerms";
+import { resolveSelectedAcademicPeriodNames } from "../utils/misUtils";
 import { Request, Response } from "express";
 import { loadWeightingForRequest, rankingSubjectMark } from "../services/marksWeighting";
 import { Op } from "sequelize";
@@ -122,7 +124,12 @@ export const getRanking = async (req: Request, res: Response) => {
     // The summary is always the overall standing on all work.
     const subjectId = summary ? undefined : parsed.data.subjectId;
 
-    const { scope, subjects } = await getScopedSubjects(req);
+    const scoped = await getScopedSubjects(req);
+    const scope = scoped.scope;
+    // A subject switched off for the picked term counts in no standing of that term.
+    const period = await resolveSelectedAcademicPeriodNames(req).catch(() => ({ term: null, academicYear: null }));
+    const offThisTerm = await subjectsOffFor(period.term, period.academicYear);
+    const subjects = offThisTerm.size ? scoped.subjects.filter((s) => !offThisTerm.has(s.id)) : scoped.subjects;
     const permissions: Set<string> = req.user?.permissions ?? new Set();
     const viewPermission = scope === "enrolled" ? "RANKINGS_VIEW_OWN" : "RANKINGS_VIEW_ALL";
     if (summary && (scope !== "enrolled" || !permissions.has(viewPermission))) {
