@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Fragment } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertCircle,
@@ -552,32 +552,37 @@ export default function ReportCardSettingsPage() {
                     title="Module mark"
                     tip="Each of the three assessments is marked out of the module's own weight, so a module with a larger weight counts for more in the term total. The Normal builder's class work shares are not used by this template."
                   >
-                    <div className="flex flex-wrap items-center gap-2" data-testid="tvet-formula">
-                      {(
-                        [
-                          ["FA", "Formative"],
-                          ["CA", "Comprehensive"],
-                          ["IA", "Integrated"],
-                        ] as const
-                      ).map(([k, label], i) => (
-                        <span key={k} className="flex min-w-[4.5rem] flex-1 items-center gap-2">
-                          <span className={`grid min-h-16 flex-1 place-items-center rounded-2xl px-2 text-center ${i === 2 ? "text-blue-950" : "text-white"}`} style={{ background: SHARE_TONE[i === 0 ? 3 : i === 1 ? 2 : 1] }}>
-                            <span>
-                              <span className="block text-lg font-bold">{k}</span>
-                              <span className="block text-[11px] font-semibold opacity-90">{label}</span>
+                    {/* Three equal parts, so three equal tiles; the rule they share sits under them. */}
+                    <div className="space-y-2.5" data-testid="tvet-formula">
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1 sm:gap-3">
+                        {(
+                          [
+                            ["FA", "Formative"],
+                            ["CA", "Comprehensive"],
+                            ["IA", "Integrated"],
+                          ] as const
+                        ).map(([k, label], i) => (
+                          <Fragment key={k}>
+                            {i > 0 ? (
+                              <span className="text-base font-bold leading-none text-gray-400 dark:text-gray-500" aria-hidden>
+                                +
+                              </span>
+                            ) : null}
+                            <span className="flex min-h-[4.5rem] min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl border border-blue-200 bg-blue-50 px-1 text-center sm:px-2 dark:border-blue-400/30 dark:bg-blue-500/10">
+                              <span className="text-lg font-bold leading-6 text-blue-700 dark:text-blue-300">{k}</span>
+                              <span className="max-w-full truncate text-[10px] font-medium leading-4 sm:text-[11px] text-gray-600 dark:text-gray-300" title={`${label} assessment`}>
+                                {label}
+                              </span>
                             </span>
-                          </span>
-                          <span className="flex-none text-lg font-bold text-gray-400" aria-hidden>
-                            {i < 2 ? "+" : "→"}
-                          </span>
-                        </span>
-                      ))}
-                      <span className="grid min-h-16 min-w-[6rem] flex-1 place-items-center rounded-2xl border border-blue-400 px-2 text-center dark:border-blue-400/60">
+                          </Fragment>
+                        ))}
+                      </div>
+                      <p className="flex min-h-10 items-center justify-center gap-2 rounded-full bg-blue-600 px-3 py-2 text-center text-[13px] font-semibold leading-5 text-white sm:px-4 sm:text-sm">
+                        <Scale className="h-4 w-4 flex-none" aria-hidden />
                         <span>
-                          <span className="block text-[11px] font-semibold text-gray-600 dark:text-gray-400">each out of</span>
-                          <span className="block text-sm font-bold text-gray-900 dark:text-gray-50">the module's weight</span>
+                          Each <span className="max-sm:hidden">is marked </span>out of the module's weight
                         </span>
-                      </span>
+                      </p>
                     </div>
                   </Section>
                 ) : (
