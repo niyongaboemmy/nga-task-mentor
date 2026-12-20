@@ -1,3 +1,4 @@
+import MissingMarksPanel, { type MissingMarkItem } from "../components/Common/MissingMarksPanel";
 import UserAvatar from "../components/ui/UserAvatar";
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -118,10 +119,26 @@ const QuizSubmissionsPage: React.FC = () => {
   const [loadingManualData, setLoadingManualData] = useState(false);
   const [initializingManual, setInitializingManual] = useState(false);
 
+  // The class of the quiz (students who get a report card this term), to show who has no mark yet.
+  const [roster, setRoster] = useState<{ id: number; name: string; email: string }[] | null>(null);
+  const [rosterLoading, setRosterLoading] = useState(true);
+  const fetchRoster = async () => {
+    if (!quizId) return;
+    setRosterLoading(true);
+    try {
+      setRoster((await QuizApiService.getQuizStudents(Number(quizId))).data ?? []);
+    } catch {
+      setRoster(null);
+    } finally {
+      setRosterLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (quizId) {
       fetchQuiz();
       fetchSubmissions();
+      fetchRoster();
     }
   }, [quizId]);
 
@@ -195,7 +212,7 @@ const QuizSubmissionsPage: React.FC = () => {
     setManualMarks({});
   };
 
-  const handleOpenManualModal = async () => {
+  const handleOpenManualModal = async (preselect?: { id: number; name: string; email: string }) => {
     setShowManualModal(true);
     setManualStep(1);
     setManualStudent(null);
@@ -227,6 +244,11 @@ const QuizSubmissionsPage: React.FC = () => {
         (q as any).points = parseFloat(String(q.points));
       });
       setManualMarks(initial);
+      // Opened from the "no mark" list: that student is already picked.
+      if (preselect) {
+        setManualStudent(preselect);
+        setManualStep(2);
+      }
     } catch (err: any) {
       toast.error("Failed to load students or questions");
     } finally {
@@ -255,6 +277,15 @@ const QuizSubmissionsPage: React.FC = () => {
       setInitializingManual(false);
     }
   };
+
+  // No mark yet: on the class list with no finished or graded attempt.
+  const markedIds = new Set(
+    submissions.filter((s) => s.status === "completed" || s.grade_status === "graded" || s.grade_status === "auto_graded").map((s) => Number(s.student_id)),
+  );
+  const startedIds = new Set(submissions.map((s) => Number(s.student_id)));
+  const missingMarks: MissingMarkItem[] = (roster ?? [])
+    .filter((st) => !markedIds.has(Number(st.id)))
+    .map((st) => ({ key: String(st.id), name: st.name, detail: st.email, reason: startedIds.has(Number(st.id)) ? "Started, not finished" : "Has not taken the quiz" }));
 
   const filteredSubmissions = submissions.filter((submission) => {
     const matchesSearch =
@@ -435,7 +466,7 @@ const QuizSubmissionsPage: React.FC = () => {
             {canGrade ? (
             <div className="flex items-center gap-2">
               <button
-                onClick={handleOpenManualModal}
+                onClick={() => void handleOpenManualModal()}
                 className="inline-flex items-center gap-2 px-3 py-2 bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/40 border border-blue-200 dark:border-blue-800 rounded-full shadow-sm transition-all duration-200 text-blue-700 dark:text-blue-300 text-xs font-medium"
               >
                 <ClipboardList className="w-3 h-3" />
@@ -560,6 +591,22 @@ const QuizSubmissionsPage: React.FC = () => {
             activityId={Number(quizId)}
             collapsible
             className="mb-4 sm:mb-6"
+          />
+        )}
+
+        {/* Who has no mark on this quiz yet. */}
+        {canGrade && (
+          <MissingMarksPanel
+            className="mb-4 sm:mb-6"
+            items={missingMarks}
+            total={roster ? roster.length : null}
+            loading={rosterLoading || loading}
+            failed={!rosterLoading && roster == null}
+            actionLabel="Record marks"
+            onAction={(item) => {
+              const st = roster?.find((r) => String(r.id) === item.key);
+              if (st) void handleOpenManualModal(st);
+            }}
           />
         )}
 

@@ -1122,9 +1122,12 @@ export const getAssignmentSubmissions = async (req: Request, res: Response) => {
     // to. Admins get it from the subject roster; teachers (403 there) fall back
     // to their own students in this subject. Inactive students are left out.
     const termId = assignment.academic_term_id ?? (await getCurrentTermId(req));
-    const enrolledStudents: any[] = assignment.course_id
-      ? await fetchEnrolledStudents(token, assignment.course_id, termId)
-      : [];
+    // A student who gets no report card this term is not expected to have a
+    // mark: not listed, and not counted as missing.
+    const noCard = (await noCardIds(req)).mis;
+    const enrolledStudents: any[] = (
+      assignment.course_id ? await fetchEnrolledStudents(token, assignment.course_id, termId) : []
+    ).filter((st: any) => !noCard.has(Number(st.user_id ?? st.id ?? st.student_id ?? st.userId)));
     const rosterMisIds = new Set(
       enrolledStudents.map((st: any) =>
         String(st.user_id ?? st.id ?? st.student_id ?? st.userId),
