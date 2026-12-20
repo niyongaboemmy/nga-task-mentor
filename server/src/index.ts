@@ -60,6 +60,7 @@ import questionBankHubRoutes from "./routes/questionBankHub";
 import rankingRoutes from "./routes/rankings";
 import academicsRoutes from "./routes/academics";
 import reportCardRoutes from "./routes/reportCards";
+import marksCleanupRoutes from "./routes/marksCleanup";
 import reportCycleRoutes from "./routes/reportCycles";
 import reportCardTemplateRoutes from "./routes/reportCardTemplates";
 import reportCardVerifyRoutes from "./routes/reportCardVerify";
@@ -328,6 +329,7 @@ const startServer = async (): Promise<void> => {
     app.use("/api/report-cards", cardInputsRouter);
     app.use("/api/report-cycles", cycleInputsRouter);
     app.use("/api/report-cards", reportCardRoutes);
+    app.use("/api/marks-cleanup", marksCleanupRoutes);
     app.use("/api/report-cycles", reportCycleRoutes);
     app.use("/api/report-card-templates", reportCardTemplateRoutes);
     // Public (no auth, rate limited): verification by the code printed on Studio cards.

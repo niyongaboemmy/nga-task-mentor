@@ -46,6 +46,8 @@ const YEAR = "2030-2031";
 const PERIOD = { term: TERM, academic_year: YEAR };
 
 const STAFF_PERMISSIONS = [
+  "ASSIGNMENTS_MANAGE_ANY",
+  "QUIZZES_MANAGE_ANY",
   "REPORT_CARDS_VIEW_ALL",
   "REPORT_CARDS_CREATE",
   "REPORT_CARDS_EDIT",
@@ -708,6 +710,26 @@ const cycles = () => {
   };
 };
 
+/** Assessments nobody has a mark on: one with work handed in, one on an approved card, one with a very long name. */
+const emptyAssessments = () => [
+  { kind: "quiz", id: 71, title: "Embedded System Software - Test", subject_id: 21, subject_name: "Development of 3D Models", subject_code: "SPEDM301", class_groups: ["Senior Four Alpha"], teachers: ["Ines Karlsen"], created_by: "Ines Karlsen", created_at: "2030-09-20T08:00:00.000Z", at: "2030-09-28T08:00:00.000Z", closed: true, category: "FA", expected: 10, submissions: 0, locked: false, url: "/quizzes/71/submissions" },
+  { kind: "assignment", id: 72, title: "Research and write-up on the history of microcontrollers and their use in everyday household appliances", subject_id: 22, subject_name: "Entrepreneurship and Small Business Management for Technicians", subject_code: "GENEN302", class_groups: ["Senior Four Alpha", "Senior Four Beta"], teachers: ["Bo Lindahl", "Mara Okello Vance"], created_by: "Bo Lindahl", created_at: "2030-09-10T08:00:00.000Z", at: "2030-09-30T08:00:00.000Z", closed: true, category: null, expected: 19, submissions: 4, locked: false, url: "/assignments/72" },
+  { kind: "manual", id: 73, title: "Oral presentation", subject_id: 21, subject_name: "Development of 3D Models", subject_code: "SPEDM301", class_groups: ["Senior Four Alpha"], teachers: ["Ines Karlsen"], created_by: null, created_at: "2030-09-22T08:00:00.000Z", at: null, closed: true, category: "CA", expected: 10, submissions: 0, locked: true, url: "/grades/subjects/21" },
+  { kind: "quiz", id: 74, title: "Week 9 revision quiz", subject_id: 23, subject_name: "Web Design", subject_code: "SPEWD301", class_groups: ["Senior Five Gamma"], teachers: [], created_by: "Tomas Reyes", created_at: "2030-10-01T08:00:00.000Z", at: "2031-01-10T08:00:00.000Z", closed: false, category: null, expected: 0, submissions: 0, locked: false, url: "/quizzes/74/submissions" },
+];
+const cleanupList = (st: { items: any[]; removed: any[] }) => ({
+  ...PERIOD,
+  items: st.items,
+  removed: st.removed,
+  totals: {
+    empty: st.items.length,
+    marks_expected: st.items.reduce((n, i) => n + (i.expected ?? 0), 0),
+    subjects: new Set(st.items.map((i) => i.subject_id)).size,
+    locked: st.items.filter((i) => i.locked).length,
+    with_submissions: st.items.filter((i) => i.submissions > 0).length,
+  },
+});
+
 // ─── Setup ───────────────────────────────────────────────────────────────────
 
 interface Mock {
@@ -737,6 +759,7 @@ async function setup(
     access: accessStudents(),
     workbench: workbench(),
     weights: weightSubjects(),
+    cleanup: { items: emptyAssessments() as any[], removed: [] as any[] },
     // Physics is not taught in the first term and already has two assessments mapped there.
     subjectTerms: {
       academic_year: YEAR,
@@ -952,6 +975,23 @@ async function setup(
         return ok({ events: events() });
 
       // Workbench
+      // Empty assessments (super admin clean-up)
+      if (path === "/marks-cleanup") return ok(cleanupList(state.cleanup));
+      if (path === "/marks-cleanup/remove" || path === "/marks-cleanup/restore") {
+        const picks = (body?.items ?? []) as Array<{ kind: string; id: number }>;
+        const keys = new Set(picks.map((p) => `${p.kind}:${p.id}`));
+        const removing = path.endsWith("/remove");
+        const from = removing ? state.cleanup.items : state.cleanup.removed;
+        const moved = from.filter((i: any) => keys.has(`${i.kind}:${i.id}`));
+        if (removing) {
+          state.cleanup.items = state.cleanup.items.filter((i: any) => !moved.includes(i));
+          state.cleanup.removed = [...moved.map((i: any) => ({ kind: i.kind, id: i.id, title: i.title, subject_id: i.subject_id, subject_name: i.subject_name, removed_by_name: "Dara Mensah", removed_at: "2030-10-12T09:00:00.000Z" })), ...state.cleanup.removed];
+        } else {
+          state.cleanup.removed = state.cleanup.removed.filter((i: any) => !moved.includes(i));
+          state.cleanup.items = [...emptyAssessments().filter((i) => keys.has(`${i.kind}:${i.id}`)), ...state.cleanup.items];
+        }
+        return ok({ done: moved.map((i: any) => ({ kind: i.kind, id: i.id, title: i.title })), refused: [] });
+      }
       if (path === "/report-cycles") return ok(cycles());
       if (path === "/report-cycles/workbench") return ok(state.workbench);
       if (path === "/report-cards/transition") {
@@ -1787,6 +1827,49 @@ for (const size of SIZES) {
         await shot(page, "home-settings-back", size, theme, false);
         await back.click();
         await expect(page.getByTestId("school-pipeline")).toBeVisible();
+      });
+    }
+  });
+}
+
+// ─── Empty assessments ───────────────────────────────────────────────────────
+
+for (const size of SIZES) {
+  test.describe(`empty assessments, ${size.name}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height }, hasTouch: size.name === "phone" });
+    for (const theme of THEMES) {
+      test(`clean-up: found from report cards, picked, removed and put back (${size.name}, ${theme})`, async ({ page }) => {
+        const mock = await setup(page, { size, theme });
+        await page.goto("/taskmentor/report-cards");
+        await page.getByTestId("cleanup-link").click({ timeout: 20_000 });
+        await expect(page.getByTestId("row-quiz-71")).toBeVisible({ timeout: 20_000 });
+        await expect(page.getByTestId("figure-marks")).toContainText("39");
+        await shot(page, "cleanup", size, theme);
+        if (size.name === "phone") await expectNoSidewaysScroll(page);
+        await expectFlatAndBlue(page, '[data-testid="cleanup-list"]');
+
+        // The locked one can't be picked; select all takes the two finished ones (not the quiz still to come).
+        await expect(page.getByTestId("row-manual-73").getByRole("checkbox")).toBeDisabled();
+        await page.getByTestId("pick-all").check();
+        await expect(page.getByTestId("cleanup-bar")).toContainText("2 selected");
+        await shot(page, "cleanup-picked", size, theme, false);
+        await expectRoundButtons(page, '[data-testid="cleanup-bar"]');
+        await page.getByTestId("cleanup-remove").click();
+        await expect(page.getByText("Remove 2 assessments?")).toBeVisible();
+        await shot(page, "cleanup-confirm", size, theme, false);
+        await page.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(page.getByTestId("row-quiz-71")).toHaveCount(0);
+        expect(mock.calls.some((c) => c.method === "POST" && c.path === "/marks-cleanup/remove" && c.body?.items?.length === 2)).toBe(true);
+        await shot(page, "cleanup-removed-toast", size, theme, false);
+
+        // Put one back from the Removed tab.
+        await page.getByTestId("cleanup-tab-removed").click();
+        await expect(page.getByTestId("removed-quiz-71")).toContainText("removed by Dara Mensah");
+        await shot(page, "cleanup-removed-tab", size, theme);
+        await page.getByTestId("restore-quiz-71").click();
+        await expect(page.getByTestId("removed-quiz-71")).toHaveCount(0);
+        await page.getByTestId("cleanup-tab-empty").click();
+        await expect(page.getByTestId("row-quiz-71")).toBeVisible();
       });
     }
   });

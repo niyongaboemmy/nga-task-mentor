@@ -18,6 +18,7 @@
     { "key": "tm.course.report_attributes", "label": "Report card general attributes", "module": "Report cards", "patterns": ["/courses/:courseId/report-card-attributes"] },
     { "key": "tm.report_cards", "label": "Report cards (classes)", "module": "Report cards", "patterns": ["/report-cards"] },
     { "key": "tm.report_cards.settings", "label": "Report card settings", "module": "Report cards", "patterns": ["/report-cards/settings"] },
+    { "key": "tm.marks.cleanup", "label": "Empty assessments clean-up", "module": "Report cards", "patterns": ["/marks-cleanup"] },
     { "key": "tm.report_cards.templates", "label": "Report card templates", "module": "Report cards", "patterns": ["/report-cards/templates"] },
     { "key": "tm.report_cards.studio", "label": "Report Card Studio", "module": "Report cards", "patterns": ["/report-cards/templates/:id"] },
     { "key": "tm.report_cards.verify", "label": "Report card verification", "module": "Public", "patterns": ["/verify/:code"], "public": true },

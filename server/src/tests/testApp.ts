@@ -11,6 +11,7 @@ import submissionRoutes from "../routes/submissions";
 import quizRoutes from "../routes/quizzes";
 import courseRoutes from "../routes/courses";
 import reportCardRoutes from "../routes/reportCards";
+import marksCleanupRoutes from "../routes/marksCleanup";
 import reportCycleRoutes from "../routes/reportCycles";
 import reportCardTemplateRoutes from "../routes/reportCardTemplates";
 import reportCardVerifyRoutes from "../routes/reportCardVerify";
@@ -65,6 +66,7 @@ export function buildTestApp() {
   app.use("/api/report-cards", cardInputsRouter);
   app.use("/api/report-cycles", cycleInputsRouter);
   app.use("/api/report-cards", reportCardRoutes);
+  app.use("/api/marks-cleanup", marksCleanupRoutes);
   app.use("/api/report-cycles", reportCycleRoutes);
   app.use("/api/report-card-templates", reportCardTemplateRoutes);
   app.use("/api/report-card-verify", reportCardVerifyRoutes);

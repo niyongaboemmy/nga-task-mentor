@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
-import { CalendarDays, ClipboardCheck, LayoutTemplate, MessageSquareText, RefreshCw, Search, Settings2, X } from "lucide-react";
+import { CalendarDays, ClipboardCheck, Eraser, LayoutTemplate, MessageSquareText, RefreshCw, Search, Settings2, X } from "lucide-react";
 import PageHeader from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
 import EmptyState from "../components/ui/EmptyState";
@@ -12,6 +12,7 @@ import ClassCard from "../components/ReportCard/cycles/ClassCard";
 import SchoolSummary from "../components/ReportCard/cycles/SchoolSummary";
 import { cycleIdOf, deadlineOf, stageOf } from "../components/ReportCard/cycles/model";
 import { useTermYearSelector } from "../hooks/useTermYearSelector";
+import { usePermissions } from "../hooks/usePermissions";
 import { ReportCardWorkflowApi, apiMessage, type CallerCan, type CycleRow } from "../services/reportCardWorkflowApi";
 import { ClassCompletenessChip, useDataEntryFlag } from "../features/reportCardDataEntry";
 import { ClassTemplateChip, useClassTemplates } from "../features/reportCardStudio/cycle";
@@ -36,6 +37,9 @@ const isDone = (r: CycleRow) => r.counts.published === r.students && r.students 
 export default function ReportCardsPage() {
   const sel = useTermYearSelector();
   const navigate = useNavigate();
+  const { canAll } = usePermissions();
+  // Super admins only (the server checks the same two permissions).
+  const canCleanUp = canAll(["ASSIGNMENTS_MANAGE_ANY", "QUIZZES_MANAGE_ANY"]);
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState<CycleRow[] | null>(null);
   const [can, setCan] = useState<CallerCan | null>(null);
@@ -157,6 +161,11 @@ export default function ReportCardsPage() {
                 <MessageSquareText className="h-4 w-4" aria-hidden="true" /> {MY_COMMENTS_STRINGS.link}
               </Link>
             ) : null}
+            {canCleanUp && (
+              <Link to="/marks-cleanup" data-testid="cleanup-link" className={HEADER_LINK}>
+                <Eraser className="h-4 w-4" aria-hidden="true" /> Empty assessments
+              </Link>
+            )}
             {can?.approve && (
               <Link to="/report-cards/settings" className={HEADER_LINK}>
                 <Settings2 className="h-4 w-4" aria-hidden="true" /> Card settings

@@ -24,6 +24,7 @@ import {
   Cpu,
   Sparkles,
   FileBarChart,
+  Eraser,
 } from "lucide-react";
 
 import { usePermissions } from "../hooks/usePermissions";
@@ -71,6 +72,7 @@ const SubjectGradesPage = lazyPage(() => import("../pages/SubjectGradesPage"));
 const SubjectAssessmentReportPage = lazyPage(() => import("../pages/SubjectAssessmentReportPage"));
 const GeneralAttributesPage = lazyPage(() => import("../pages/GeneralAttributesPage"));
 const ReportCardsPage = lazyPage(() => import("../pages/ReportCardsPage"));
+const MarksCleanupPage = lazyPage(() => import("../pages/MarksCleanupPage"));
 const ReportCardWorkbenchPage = lazyPage(() => import("../pages/ReportCardWorkbenchPage"));
 const MyReportCardCommentsPage = lazyPage(() => import("../pages/MyReportCardCommentsPage"));
 const ClassCommentsPage = lazyPage(() => import("../pages/ClassCommentsPage"));
@@ -535,6 +537,13 @@ export const appRoutes: AppRoute[] = [
     path: "/grades/:assessmentId/marks",
     element: <AssessmentMarksPage />,
     permissions: ["MANUAL_ASSESSMENTS_EDIT"],
+  },
+  // Super admins: assessments nobody has a mark on, removed from every count.
+  {
+    path: "/marks-cleanup",
+    element: <MarksCleanupPage />,
+    permissions: ["ASSIGNMENTS_MANAGE_ANY"],
+    navItem: { label: "Empty assessments", icon: Eraser, group: "Admin" },
   },
   {
     path: "/admin/blooms-taxonomy",
