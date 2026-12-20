@@ -490,7 +490,8 @@ export default function ReportCardSettingsPage() {
     },
     { id: "history", label: "History", icon: <History className="h-4 w-4" aria-hidden />, visual: <History className="h-5 w-5 flex-none text-blue-600 dark:text-blue-400" aria-hidden />, value: "Changes" },
   ];
-  const releaseView: ReleaseView = tab === "marks" || tab === "access" || tab === "history" ? tab : "none";
+  // "Marks completeness" is retired: a mark still missing never leaves a student out, so the Marks tab has no release switch.
+  const releaseView: ReleaseView = tab === "access" || tab === "history" ? tab : "none";
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 md:p-6">

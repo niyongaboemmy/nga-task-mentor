@@ -250,26 +250,27 @@ describe("report card controls", () => {
       expect(school.body.code).toBe("SCHOOL_NEEDS_VALUE");
     });
 
-    it("set on the grade, the class inherits it and Claire stops counting", async () => {
+    it("is retired: switched on for the grade, Claire still counts with a mark missing", async () => {
       const res = await release("grade", { complete_marks_only: true }, GRADE);
       expect(res.status).toBe(200);
-      expect(res.body.data.effective.complete_marks_only).toBe(true);
+      expect(res.body.data.effective.complete_marks_only).toBe(false);
       const d = await workbench();
-      expect(d.release.settings.complete_marks_only).toBe(true);
-      expect(d.release.sources.complete_marks_only).toBe("grade");
-      expect(d.students.find((s: any) => s.student_id === STUDENT_C).counted).toBe(false);
+      expect(d.release.settings.complete_marks_only).toBe(false);
+      const claire = d.students.find((s: any) => s.student_id === STUDENT_C);
+      expect(claire.counted).toBe(true);
+      expect(claire.missing_marks).toBe(1);
       expect(d.students.find((s: any) => s.student_id === misId).counted).toBe(true);
     });
 
-    it("positions and the class average are over the two complete cards, in both calculations", async () => {
+    it("positions and the class average are over all three cards, in both calculations", async () => {
       const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
       try {
         const res = await staffCard(misId);
-        expect(res.body.data.document.summary).toMatchObject({ position: 2, position_of: 2 });
+        expect(res.body.data.document.summary).toMatchObject({ position: 2, position_of: 3 });
         const claire = await staffCard(STUDENT_C);
-        expect(claire.body.data.document.summary).toMatchObject({ position: null, position_of: null });
-        expect(claire.body.data.document.completeness).toMatchObject({ complete_marks_only: true, counted: false, missing_marks: 1 });
-        // Claire's own result is still there; the class figure leaves her out.
+        // A mark missing: she is ranked with the class all the same, and the card says a mark is missing.
+        expect(claire.body.data.document.summary).toMatchObject({ position: 3, position_of: 3 });
+        expect(claire.body.data.document.completeness).toMatchObject({ complete_marks_only: false, counted: true, missing_marks: 1 });
         expect(claire.body.data.document.summary.average).toBe(40);
         expect(claire.body.data.document.summary.class_average).toBe(res.body.data.document.summary.class_average);
         // The shared engine (shadow mode) agrees with the served numbers.
@@ -280,13 +281,14 @@ describe("report card controls", () => {
       }
     });
 
-    it("the class can opt out of its grade's rule, and back", async () => {
+    it("the class keeps its own stored value, and back to inherit", async () => {
       expect((await release("class_group", { complete_marks_only: false }, CG)).body.data.sources.complete_marks_only).toBe("class_group");
       expect((await staffCard(misId)).body.data.document.summary.position_of).toBe(3);
       const back = await release("class_group", { complete_marks_only: null }, CG);
       expect(back.body.data.sources.complete_marks_only).toBe("grade");
       expect(back.body.data.own.complete_marks_only).toBeNull();
-      expect((await staffCard(misId)).body.data.document.summary.position_of).toBe(2);
+      // Either way all three students are ranked.
+      expect((await staffCard(misId)).body.data.document.summary.position_of).toBe(3);
     });
 
     it("the class PDF prints the card with marks missing like any other", async () => {
@@ -661,7 +663,7 @@ describe("report card controls", () => {
       expect(grade).toMatchObject({ own: { complete_marks_only: true }, published: 2 });
       const cls = d.classes.find((c: any) => c.class_group_id === CG);
       expect(cls.own).toMatchObject({ audience_student: true, complete_marks_only: null });
-      expect(cls.effective).toMatchObject({ complete_marks_only: true, audience_student: true });
+      expect(cls.effective).toMatchObject({ complete_marks_only: false, audience_student: true });
       expect(cls.sources).toMatchObject({ complete_marks_only: "grade", audience_student: "class_group", student_download: "school" });
       expect(cls.counts).toMatchObject({ students: 3, published: 2 });
       expect(d.can.audience_student).toBe(true);

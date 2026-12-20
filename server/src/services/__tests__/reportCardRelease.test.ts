@@ -106,8 +106,9 @@ describe("resolveRelease", () => {
   it("takes the class's value, else the grade's, else the school's, and says where each came from", () => {
     const school: ReleaseSettings = { ...on, complete_marks_only: false, student_download: true };
     const r = resolveRelease(school, { complete_marks_only: true, audience_parent: false }, { audience_parent: true, student_download: null });
-    expect(r.settings).toMatchObject({ complete_marks_only: true, audience_parent: true, student_download: true, audience_student: true });
-    expect(r.sources).toMatchObject({ complete_marks_only: "grade", audience_parent: "class_group", student_download: "school", audience_student: "school" });
+    // "Complete marks only" is retired: stored on or off, it resolves to off.
+    expect(r.settings).toMatchObject({ complete_marks_only: false, audience_parent: true, student_download: true, audience_student: true });
+    expect(r.sources).toMatchObject({ audience_parent: "class_group", student_download: "school", audience_student: "school" });
   });
 
   it("null means inherit, never off", () => {
@@ -127,9 +128,9 @@ describe("completeness", () => {
     expect(missingMarksOf(g())).toBe(0);
     expect(missingMarksOf(g(2, 0, 1))).toBe(3);
   });
-  it("every card counts unless the class counts complete cards only", () => {
+  it("every card counts, marks missing or not, whatever the old switch says", () => {
     expect(countsInClass(on, g(3))).toBe(true);
-    expect(countsInClass({ ...on, complete_marks_only: true }, g(3))).toBe(false);
+    expect(countsInClass({ ...on, complete_marks_only: true }, g(3))).toBe(true);
     expect(countsInClass({ ...on, complete_marks_only: true }, g(0, 0))).toBe(true);
   });
 });
