@@ -195,10 +195,45 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
     }
   }
 
-  // Summary rows.
+  // Summary rows, laid out as on the official card: TOTALS puts the maximum under
+  // the weight column and a total under each component and under the total column;
+  // percentage, position and conduct are centred across the whole term.
+  const wAt = lead.indexOf("weight");
   for (const key of T.summary || []) {
     nth++;
-    const cells: Cell[] = [{ text: L[key] || SUMMARY[key] || key, kind: "sum", span: 1 + lead.length, bold: true, align: "left", wrap: false }];
+    const cells: Cell[] = [];
+    const blank = (n: number) => {
+      if (n > 0) cells.push({ text: "", kind: "sum", span: n, align: "center", wrap: false });
+    };
+    const value = (text: string, n = 1) => cells.push({ text, kind: "sum", span: n, bold: true, align: "center", wrap: false });
+    const label = (n: number) => cells.push({ text: L[key] || SUMMARY[key] || key, kind: "sum", span: n, bold: true, align: "left", wrap: false });
+    if (key === "totals") {
+      const maxOf = s.summary[showAnnual ? "annual" : periods[0]];
+      if (wAt >= 0) {
+        label(1 + wAt);
+        value(maxOf ? fmt(maxOf.max, "auto2") : "");
+        blank(lead.length - wAt - 1);
+      } else label(1 + lead.length);
+      const block = (k: number | "annual", cols: string[]) => {
+        const sm = s.summary[k];
+        for (const col of cols) {
+          if (!sm) value("");
+          else if (col.startsWith("comp:")) {
+            const v = sm.parts?.[col.slice(5)];
+            value(v == null ? "–" : fmt(v, f.comp || "auto2"));
+          } else if (col === "total") value(wAt >= 0 ? fmt(sm.total, "auto2") : `${fmt(sm.total, "auto2")} / ${fmt(sm.max, "auto2")}`);
+          else if (col === "max") value(fmt(sm.max, "auto2"));
+          else if (col === "pct") value(`${fmt(sm.pct, f.overall || "fixed2")}%`);
+          else value("");
+        }
+      };
+      for (const t of periods) block(t, periodCols(t));
+      if (showAnnual) block("annual", T.annual);
+      blank(trail.length);
+      rows.push({ type: "sum", nth, cells });
+      continue;
+    }
+    label(1 + lead.length);
     const add = (k: number | "annual", n: number) => {
       if (n <= 0) return;
       if (key === "term_comment") {
@@ -209,7 +244,6 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
       let text = "";
       const sm = s.summary[k];
       if (key === "overall" && sm) text = `${fmt(sm.pct, f.overall || "fixed2")}%`;
-      if (key === "totals" && sm) text = `${fmt(sm.total, "auto2")} / ${fmt(sm.max, "auto2")}`;
       if (key === "position") {
         const P = R.positions[k];
         const place = P ? P.ranks[String(s.st.id)] : undefined;
@@ -220,12 +254,11 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
         const v = s.behaviour?.[k];
         text = v == null ? "" : String(v);
       }
-      cells.push({ text, kind: "sum", span: 1, bold: true, align: "center", wrap: false });
-      if (n > 1) cells.push({ text: "", kind: "sum", span: n - 1, align: "center", wrap: false });
+      value(text, n);
     };
     for (const t of periods) add(t, periodCols(t).length);
     if (showAnnual) add("annual", T.annual.length);
-    if (trail.length) cells.push({ text: "", kind: "sum", span: trail.length, align: "center", wrap: false });
+    blank(trail.length);
     rows.push({ type: "sum", nth, cells });
   }
   return { rows, nCols, commentCol, teacherCol };
