@@ -24,6 +24,8 @@ interface Cell {
   bold?: boolean;
   muted?: boolean;
   bad?: boolean;
+  /** A leading column that holds a figure (the weight): sized with the score columns. */
+  fig?: boolean;
   align: "left" | "center";
   wrap: boolean;
 }
@@ -171,7 +173,7 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
     for (const subj of g.subs) {
       nth++;
       const cells: Cell[] = [{ text: subj.name, kind: "subj", span: 1, align: "left", wrap: false }];
-      for (const k of lead) cells.push({ text: k === "weight" ? (subj.weight == null ? "" : String(subj.weight)) : subj.code, kind: "lead", span: 1, align: "center", wrap: false });
+      for (const k of lead) cells.push({ text: k === "weight" ? (subj.weight == null ? "" : String(subj.weight)) : subj.code, kind: "lead", fig: k === "weight", span: 1, align: "center", wrap: false });
       for (const t of periods) {
         for (const k of periodCols(t)) {
           if (k === "__ne") {
@@ -310,7 +312,8 @@ function naturalWidths(ctx: Ctx, rows: Row[], nCols: number, m: Metrics, comment
       if (c.sub) need = Math.max(need, textWidth(ctx, c.sub, subStyle(ctx, m.fs, ctx.theme.ink)) + pad);
       if (c.span === 1) w[at[i]] = Math.max(w[at[i]], need);
       else if (need > 0) spans.push({ at: at[i], span: c.span, need });
-      if (c.span === 1 && (c.kind === "n" || c.kind === "an")) scoreCols.add(at[i]);
+      // The weight column (W) is a figure column too: same width as FA, CA, TO and %.
+      if (c.span === 1 && (c.kind === "n" || c.kind === "an" || (c.kind === "lead" && c.fig))) scoreCols.add(at[i]);
     });
   });
   // Spanning cells (term groups, summary labels) widen their columns when needed.

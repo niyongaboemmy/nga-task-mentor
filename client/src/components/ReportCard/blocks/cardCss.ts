@@ -46,6 +46,7 @@ export const CARD_CSS = `
 .rc-card table.res th small { display:block; font-weight:400; font-size:.82em; }
 .rc-card table.res th.subj, .rc-card table.res td.subj { text-align:left; white-space:nowrap; }
 .rc-card table.res td.n { text-align:center; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.rc-card table.res:not(.dense) td.n { min-width:4.4em; }
 .rc-card table.res td.an { background:#F7F9FC; }
 .rc-card table.res td.mu { color:#9CA3AF; }
 .rc-card table.res td.bad { color:#B42318; font-weight:700; }
