@@ -229,8 +229,8 @@ export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], me
     const cols: Col[] = [
       { key: "pos", label: "Pos.", w: 36, align: "center" },
       { key: "name", label: tvet ? "Learner" : "Student", w: 0, align: "left" },
-      { key: "reg", label: "Reg. no.", w: 74, align: "left" },
-      { key: "avg", label: tvet ? "Percentage" : "Average", w: 108, align: "left" },
+      { key: "reg", label: "Reg. no.", w: 68, align: "left" },
+      { key: "avg", label: tvet ? "Percentage" : "Average", w: 92, align: "left" },
       ...(tvet ? [{ key: "conduct", label: "Conduct", w: 50, align: "center" as const }] : [{ key: "grade", label: "Grade", w: 42, align: "center" as const }]),
       { key: "comp", label: "Competent", w: 58, align: "center" },
       { key: "status", label: "Status", w: 58, align: "center" },
@@ -272,7 +272,14 @@ export async function renderClassReportCardsPdf(docsIn: ReportCardDocument[], me
             pdf.roundedRect(bx, y + COVER_ROW / 2 - 7.5, bw, 15, 7.5).fill(pos <= 3 ? C.navy : C.navySoft);
             pdf.font(F.bold).fontSize(7.6).fillColor(pos <= 3 ? C.white : C.navy).text(String(pos), bx, mid + 0.4, { width: bw, align: "center", lineBreak: false });
           } else pdf.font(F.normal).fontSize(7.6).fillColor(C.faint).text("—", x, mid, { width: c.w, align: "center", lineBreak: false });
-        } else if (c.key === "name") fitText(d.student.name, x + pad, mid, c.w - pad * 2, 8.2, F.bold, C.ink, "left", false);
+        } else if (c.key === "name") {
+          // The whole name on its one line: a long name is set smaller, never cut.
+          const nw = c.w - pad;
+          let sz = 8.2;
+          pdf.font(F.bold);
+          while (sz > 5 && pdf.fontSize(sz).widthOfString(d.student.name) > nw - 1) sz -= 0.2;
+          fitText(d.student.name, x + pad, mid + (8.2 - sz) / 2, nw, sz, F.bold, C.ink, "left", false);
+        }
         else if (c.key === "reg") fitText(d.student.registration_number ?? "—", x + pad, mid + 0.4, c.w - pad * 2, 7.4, F.normal, C.muted);
         else if (c.key === "avg") {
           if (s.average != null) {
