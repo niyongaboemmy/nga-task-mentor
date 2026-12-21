@@ -85,6 +85,31 @@ describe("score columns", () => {
   });
 });
 
+describe("text sits in the middle of its line", () => {
+  it("centres the capitals in the line box and keeps descenders inside it", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const PDFDocument = require("pdfkit");
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { lineOffset } = require("../services/reportCardPdf/context");
+    const pdf = new PDFDocument();
+    for (const font of ["Helvetica", "Helvetica-Bold", "Times-Roman"]) {
+      pdf.font(font).fontSize(10);
+      const f = pdf._font;
+      const line = 13;
+      const off = lineOffset(pdf, 10, line);
+      const capTop = off + ((f.ascender - f.capHeight) / 1000) * 10;
+      const baseline = off + (f.ascender / 1000) * 10;
+      // Room above the capitals and below the baseline differ by less than a point (it was over 3).
+      expect(Math.abs(capTop - (line - baseline))).toBeLessThan(1);
+      expect(baseline + (Math.abs(f.descender) / 1000) * 10).toBeLessThanOrEqual(line + 0.01);
+    }
+    // A line box too tight for the font never pushes text above its box.
+    pdf.font("Helvetica").fontSize(10);
+    expect(lineOffset(pdf, 10, 9)).toBe(0);
+    pdf.end();
+  });
+});
+
 describe("the % column and the weight column", () => {
   it("a termly TVET card has % after TO, and W, FA, IA, CA, TO and % at one width", async () => {
     const c = computeCase("tvet", { kind: "termly", term: 1 });
