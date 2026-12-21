@@ -64,7 +64,8 @@ const AUDIENCE_FIELD: Record<"student" | "parent" | "teacher", ReleaseField> = {
  *   1. a print hold stops every PDF and print-out, for everyone;
  *   2. staff who review, approve or publish the card always see it;
  *   3. teachers work on unpublished cards; the published card follows their switch;
- *   4. students and parents: published, their switch on, no hold on the student;
+ *   4. students and parents: published, no hold on the student (its message comes
+ *      before "not released yet"), their switch on;
  *      parents also need the students' switch on (they never see more than the learner).
  */
 export function decideCardAccess(action: AccessAction, audience: Audience, card: CardAccessFacts, settings: ReleaseSettings): AccessDecision {
@@ -83,6 +84,8 @@ export function decideCardAccess(action: AccessAction, audience: Audience, card:
     return { allowed: true };
   }
   if (card.status !== "published") return refuse("NOT_PUBLISHED", "This report card has not been published yet");
+  // The hold first: its message says what the family has to do, whatever the switches say.
+  if (card.view_hold) return refuse("VIEW_HELD", viewHeldMessage(audience));
   // A parent never sees more than the learner: a card closed to students is closed to parents too.
   if (audience === "parent" && !settings.audience_student) {
     return refuse("AUDIENCE_OFF", "The report card is ready, but the school has not released it to students and parents yet.");
@@ -93,7 +96,6 @@ export function decideCardAccess(action: AccessAction, audience: Audience, card:
       audience === "student" ? "Your report card is ready, but the school has not released it to students yet." : "The report card is ready, but the school has not released it to parents yet.",
     );
   }
-  if (card.view_hold) return refuse("VIEW_HELD", viewHeldMessage(audience));
   if (action === "view") return { allowed: true };
   if (!settings.student_download) return refuse("DOWNLOAD_OFF", "Downloading is not available for this class. You can read the card on screen.");
   if (card.download_hold) return refuse("DOWNLOAD_HELD", "Downloading this report card is on hold. Ask the school office.");

@@ -334,11 +334,12 @@ const AUDIENCE_ROWS = [
   ["teacher", "audience_teacher"],
 ] as const;
 
-export const PUBLISH_EXPLAINER = "Publishing makes the cards official. These switches decide who can open them. You can change them later in Report card settings.";
+export const PUBLISH_EXPLAINER = "Publishing makes the cards official. These switches decide who can open them. A switch you change here is saved for this class only. You can change them later in Report card settings.";
 
 /**
  * Publish now or at a time, and who can see the cards. The switches start
- * from the class's release settings; they are sent only by someone who may
+ * from the class's release settings; only the ones changed here are sent (the
+ * class keeps following the school for the rest), and only by someone who may
  * manage the release.
  */
 export function PublishDialog({
@@ -358,18 +359,25 @@ export function PublishDialog({
   settings?: ReleaseSettings;
   canManageRelease: boolean;
   onClose: () => void;
-  onPublish: (extra: { publish_at?: string; audience?: PublishAudience }) => void;
+  onPublish: (extra: { publish_at?: string; audience?: Partial<PublishAudience> }) => void;
 }) {
   const [at, setAt] = useState("");
   const [audience, setAudience] = useState<PublishAudience>({ student: true, parent: true, teacher: true });
   useEffect(() => {
     if (!open) return;
     setAt("");
-    setAudience({ student: settings?.audience_student ?? true, parent: settings?.audience_parent ?? true, teacher: settings?.audience_teacher ?? true });
+    const start = { student: settings?.audience_student ?? true, parent: settings?.audience_parent ?? true, teacher: settings?.audience_teacher ?? true };
+    setAudience(start);
+    setShown(start);
     // Only when the dialog opens: a reload behind it must not undo a switch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
-  const send = (publish_at?: string) => onPublish({ ...(publish_at ? { publish_at } : {}), ...(canManageRelease && settings ? { audience } : {}) });
+  // What the switches showed when the window opened: only a switch moved from there is a choice.
+  const [shown, setShown] = useState<PublishAudience>(audience);
+  const send = (publish_at?: string) => {
+    const changed = Object.fromEntries(AUDIENCE_ROWS.filter(([key]) => audience[key] !== shown[key]).map(([key]) => [key, audience[key]])) as Partial<PublishAudience>;
+    onPublish({ ...(publish_at ? { publish_at } : {}), ...(canManageRelease && settings && Object.keys(changed).length ? { audience: changed } : {}) });
+  };
   return (
     <Modal
       isOpen={open}

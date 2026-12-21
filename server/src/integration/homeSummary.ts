@@ -18,6 +18,8 @@ import {
   reminderTargets,
   StudentTask,
 } from "../services/studentOverview.service";
+import { decideCardAccess, releaseResolver } from "../services/reportCardRelease";
+import { flagNoCard } from "../services/reportCardStudentsOff";
 import { computeOverview, marksAttentionFor } from "../controllers/instructorOverview.controller";
 import {
   alertTargets,
@@ -1223,15 +1225,21 @@ async function resultUpdates(ctx: Ctx): Promise<UpdateItem[]> {
   if (ctx.has("REPORT_CARDS_VIEW_OWN") && ctx.misUserId) {
     // ReportCard.student_id may hold the local id or (fan-out rows) the MIS id.
     const rows = await select<any>(
-      `SELECT rc.id, rc.student_id, rc.term, rc.academic_year, COALESCE(rc.published_at, rc.updated_at) AS updated_at
+      `SELECT rc.id, rc.student_id, rc.term, rc.academic_year, rc.status, rc.class_group_id, rc.grade_id,
+              rc.view_hold, rc.download_hold, rc.print_hold, COALESCE(rc.published_at, rc.updated_at) AS updated_at
          FROM report_cards rc
         WHERE rc.student_id IN (?, ?) AND rc.status = 'published' AND COALESCE(rc.published_at, rc.updated_at) >= ?
         ORDER BY COALESCE(rc.published_at, rc.updated_at) DESC LIMIT ?`,
       [ctx.userId, ctx.misUserId, since, MAX_UPDATES],
     );
     const misOf = await reportCardStudentMisIds(rows.map((r) => Number(r.student_id)));
+    // Only a card the student can open: the school's switches and the student's own hold.
+    await flagNoCard(rows);
+    const release = await releaseResolver(rows);
     for (const r of rows) {
       if ((misOf.get(Number(r.student_id)) ?? r.student_id) !== ctx.misUserId) continue;
+      const facts = { status: r.status, view_hold: !!r.view_hold, download_hold: !!r.download_hold, print_hold: !!r.print_hold, no_card: r.no_card === true };
+      if (!decideCardAccess("view", "student", facts, release(r).settings).allowed) continue;
       out.push({
         id: `taskmentor:result:report-card:${r.id}`,
         source: "taskmentor",

@@ -62,6 +62,14 @@ describe("decideCardAccess", () => {
     expect(codeOf(decideCardAccess("download", "manager", card({ view_hold: true, download_hold: true }), allOff))).toBe("OK");
   });
 
+  it("a held student or family reads the hold's message even while the switches are off, but not before publishing", () => {
+    const allOff: ReleaseSettings = { ...on, audience_student: false, audience_parent: false };
+    for (const who of ["student", "parent"] as const) {
+      expect(codeOf(decideCardAccess("view", who, card({ view_hold: true }), allOff))).toBe("VIEW_HELD");
+      expect(codeOf(decideCardAccess("view", who, card({ view_hold: true, status: "approved" }), allOff))).toBe("NOT_PUBLISHED");
+    }
+  });
+
   it("a view hold hides one student's card; the student's classmates are unaffected", () => {
     expect(codeOf(decideCardAccess("view", "student", card({ view_hold: true }), on))).toBe("VIEW_HELD");
     expect(codeOf(decideCardAccess("view", "parent", card({ view_hold: true }), on))).toBe("VIEW_HELD");
