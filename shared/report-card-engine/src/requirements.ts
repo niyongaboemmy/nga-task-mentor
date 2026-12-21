@@ -222,7 +222,7 @@ export function requirements(def: TemplateDefinition, cardKind: CardKind, ctx: R
       help: "Replaces the crest in the header.",
     });
 
-  const gov = visible(def, "header").some((b) => b.variant === "government");
+  const gov = visible(def, "header").some((b) => b.variant === "government" || b.variant === "official_table");
   if (gov || visible(def, "qualification").length)
     out.push({
       key: "school_details",

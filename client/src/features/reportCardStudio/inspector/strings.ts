@@ -14,6 +14,7 @@ export const INSPECTOR_STRINGS = {
     variants: {
       crest_contacts_accreditation: "Crest · contacts · accreditation",
       government: "National header (TVET)",
+      official_table: "Official table (TVET)",
       centered: "Centred crest",
     } as Record<string, string>,
     variantSet: "Header layout changed",
@@ -50,6 +51,8 @@ export const INSPECTOR_STRINGS = {
     yearTotals: "Year card shows term totals",
     bands: "Group bands (Core, Non core…)",
     bandsChanged: "Group bands changed",
+    resultGroup: "Results in their own group (%, grade)",
+    resultGroupChanged: "Result group changed",
     notEnrolled: "Learner not enrolled in a term",
     collapse: "One column",
     blank: "Keep, blank",

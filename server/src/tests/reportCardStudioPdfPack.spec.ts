@@ -147,7 +147,7 @@ describe.each(["normal", "tvet", "cambridge"] as PresetKey[])("%s: 40-learner cl
         for (const other of [c.data.students[(i + 1) % 40], c.data.students[(i + 39) % 40]]) expect(t).not.toContain(`${other.registration}`);
         for (const v of expectedOverall(c, studentOf(c.R, st.id))) expect(t).toContain(v);
       });
-      expect(pages[1]).toMatch(view.kind === "annual" ? /Not enrolled/ : /Term 3/);
+      expect(pages[1]).toMatch(view.kind === "annual" ? /Not enrolled/ : /Term 3/i);
     });
 
     it("pages have the template's orientation, and the QR on each sampled page is that learner's", () => {

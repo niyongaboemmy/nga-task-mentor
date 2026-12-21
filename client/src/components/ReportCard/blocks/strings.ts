@@ -9,6 +9,7 @@ export const CARD_STRINGS = {
   notInAverage: "(not in the average)",
   notEnrolledHead: ["Not", "enrolled"] as const,
   term: (t: number | string) => `Term ${t}`,
+  termResult: "Term",
   annual: "Annual",
   year: "Year",
   noQualification: "This class has no qualification details.",

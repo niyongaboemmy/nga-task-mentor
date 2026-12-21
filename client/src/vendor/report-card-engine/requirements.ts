@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/requirements.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:40e67fd3d0dcaa879e7466c6858ad44d057c9c5925c8f66016fdd785c10b978e
+// sha256:aee25556194e8f6825aa6b0b04f6434496bee9ec9d9dc61725fd3f875544b6c7
 /**
  * What has to be entered before a card can be approved (plan 11.1), derived
  * from the template: teachers are never asked for something the card does
@@ -225,7 +225,7 @@ export function requirements(def: TemplateDefinition, cardKind: CardKind, ctx: R
       help: "Replaces the crest in the header.",
     });
 
-  const gov = visible(def, "header").some((b) => b.variant === "government");
+  const gov = visible(def, "header").some((b) => b.variant === "government" || b.variant === "official_table");
   if (gov || visible(def, "qualification").length)
     out.push({
       key: "school_details",

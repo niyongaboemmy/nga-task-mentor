@@ -1,13 +1,13 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/registry.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:9305c892fad9df82b3afd813abf00d48affd190953da047b389422036f13776f
+// sha256:d50b019088702f78553d3a492e0dd859eaba891eb77c5c19bd9b0f867f86140a
 /**
  * Closed sets the definition may reference (columns, blocks, roles,
  * categories) with their English names. This is the engine's single strings
  * module, so it can be translated later.
  */
 
-import type { BlockType } from "./types";
+import type { Block, BlockType } from "./types";
 
 /** Engine version, stored with every published template version. */
 export const ENGINE_VERSION = "2.0.0";
@@ -76,7 +76,40 @@ export const ROLE_LABELS: Record<string, string> = {
   parent: "Parent / Guardian",
 };
 
-export const HEADER_VARIANTS = ["crest_contacts_accreditation", "government", "centered"] as const;
+export const HEADER_VARIANTS = ["crest_contacts_accreditation", "government", "centered", "official_table"] as const;
+
+/**
+ * An "official_table" header is one bordered table: school lines and learner
+ * details side by side, the title in its own row, then the qualification
+ * cells. It draws the card's first visible title, identity and qualification
+ * blocks inside itself, so those blocks print nothing of their own.
+ * Null when the card's header is another kind.
+ */
+export function framedHeaderParts(blocks: Block[]): { header: Block; title?: Block; identity?: Block; qualification?: Block } | null {
+  const shown = (blocks || []).filter((b) => b && !b.hidden);
+  const header = shown.find((b) => b.type === "header");
+  if (!header || header.variant !== "official_table") return null;
+  const first = (type: BlockType) => shown.find((b) => b.type === type);
+  return { header, title: first("title"), identity: first("identity"), qualification: first("qualification") };
+}
+
+/**
+ * How many of a term's last columns are results (%, grade) to show in their
+ * own heading group. 0 = one group, as before: the option is off, it is the
+ * year card, or the term has no marks column before its results.
+ */
+export function resultGroupSize(table: { result_group?: boolean }, cols: string[], annual: boolean): number {
+  if (!table.result_group || annual) return 0;
+  let n = 0;
+  while (n < cols.length && (cols[cols.length - 1 - n] === "pct" || cols[cols.length - 1 - n] === "grade")) n++;
+  return n > 0 && n < cols.length ? n : 0;
+}
+
+/** True for a block an "official_table" header already draws. */
+export function inFramedHeader(blocks: Block[], b: Block): boolean {
+  const parts = framedHeaderParts(blocks);
+  return !!parts && (parts.title?.id === b.id || parts.identity?.id === b.id || parts.qualification?.id === b.id);
+}
 export const COMMENT_ROLES = ["class_teacher", "head_teacher"] as const;
 
 export const COMPONENT_CODE = /^[A-Z][A-Z0-9]{0,7}$/;

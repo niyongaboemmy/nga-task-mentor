@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/types.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:08d094d7791aca761dc2cc9d3a3b6b2c9fe6890ea45f424432041aa8ab3be36a
+// sha256:d4a13ccb5d219c29a12abcf08f091b15f220152efdb2473cc62e53a8721fea51
 /**
  * Report card template definition, cohort input and ResultSet types.
  *
@@ -189,6 +189,11 @@ export interface TableConfig {
   /** Rows under the table: overall, totals, position, conduct, term_comment. */
   summary: string[];
   group_bands: boolean;
+  /**
+   * On a term card, put the result columns (%, grade) in their own heading group
+   * ("Term") beside the marks group ("TERM 2"), as on the official TVET card.
+   */
+  result_group?: boolean;
   not_enrolled: "collapse" | "blank";
   /** Metric key (or "comp") -> format style. */
   formats: Record<string, FormatStyle>;
@@ -213,7 +218,7 @@ export type BlockType =
   | "next_term"
   | "custom_fields";
 
-export type HeaderVariant = "crest_contacts_accreditation" | "government" | "centered";
+export type HeaderVariant = "crest_contacts_accreditation" | "government" | "centered" | "official_table";
 export type SignatureRole = "class_teacher" | "principal" | "head_teacher" | "headmaster" | "parent";
 export type IdentityField = "name" | "class" | "registration" | "year" | "term" | "program";
 

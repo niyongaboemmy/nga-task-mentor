@@ -173,11 +173,12 @@ export const PRESETS: Record<PresetKey, TemplateDefinition> = {
       page: { size: "A4", orientation: "portrait", font: "sans" },
       table: {
         leading: ["weight"],
-        period: ["comp:FA", "comp:IA", "comp:CA", "total"],
+        period: ["comp:FA", "comp:IA", "comp:CA", "total", "pct", "grade"],
         annual: ["total", "pct", "grade"],
         trailing: [],
         summary: ["totals", "overall", "position", "conduct", "term_comment"],
         group_bands: true,
+        result_group: true,
         not_enrolled: "collapse",
         formats: { total: "auto2", pct: "fixed1", class_avg: "fixed1", overall: "fixed1", comp: "auto2" },
       },

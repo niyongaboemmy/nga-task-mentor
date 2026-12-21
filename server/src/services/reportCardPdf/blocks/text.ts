@@ -1,4 +1,4 @@
-import { FIELD_LABELS, ROLE_LABELS, type Block } from "../../../vendor/report-card-engine";
+import { FIELD_LABELS, ROLE_LABELS, inFramedHeader, type Block } from "../../../vendor/report-card-engine";
 import { PDF_STRINGS as S } from "../strings";
 import {
   applyCase,
@@ -24,7 +24,11 @@ import {
 
 /** Text blocks: title, identity, qualification, comments, footer. */
 
-export function title(b: Block, ctx: Ctx): Laid {
+/** The title's text for this card (termly or annual), in the theme's case. */
+export const titleText = (b: Block, ctx: Ctx): string => applyCase(String((ctx.R.annual ? b.annual : b.termly) || ""), ctx.theme.title_case);
+
+export function title(b: Block, ctx: Ctx): Laid | null {
+  if (inFramedHeader(ctx.def.layout.blocks, b)) return null;
   const t = ctx.theme;
   const modern = ctx.def.layout.page.style === "modern";
   const text = applyCase(String((ctx.R.annual ? b.annual : b.termly) || ""), t.title_case);
@@ -68,7 +72,8 @@ export function pairGrid(ctx: Ctx, pairs: Array<[string, string]>, sizePx: numbe
   };
 }
 
-export function identity(b: Block, ctx: Ctx): Laid {
+/** The learner details a card shows: [label, value] for each chosen field. */
+export function identityPairs(b: Block, ctx: Ctx): Array<[string, string]> {
   const { s, data, R } = ctx;
   const val: Record<string, string> = {
     name: s.st.name || "",
@@ -79,8 +84,23 @@ export function identity(b: Block, ctx: Ctx): Laid {
     program: data.program || "",
   };
   const labels: Record<string, string> = { ...FIELD_LABELS, ...(b.field_labels || {}) };
-  const pairs = (b.fields || []).map((f) => [labels[f] || f, val[f] ?? ""] as [string, string]);
-  return pairGrid(ctx, pairs, 10.5, 30, 4);
+  return (b.fields || []).map((f) => [labels[f] || f, val[f] ?? ""] as [string, string]);
+}
+
+export function identity(b: Block, ctx: Ctx): Laid | null {
+  if (inFramedHeader(ctx.def.layout.blocks, b)) return null;
+  return pairGrid(ctx, identityPairs(b, ctx), 10.5, 30, 4);
+}
+
+/** Qualification title, trade, RQF level and sector as [label, value]. */
+export function qualificationPairs(ctx: Ctx): Array<[string, string]> {
+  const q = ctx.data.qualification ?? {};
+  return [
+    [S.qualificationTitle, q.title || ""],
+    [S.trade, q.trade || ""],
+    [S.rqfLevel, q.rqf || ""],
+    [S.sector, q.sector || ""],
+  ];
 }
 
 /** A bordered box around inner content (padding in px). */
@@ -102,16 +122,10 @@ export function boxed(ctx: Ctx, inner: (x: number, w: number) => Laid, padYPx: n
 /** Same context with a narrower content box. */
 export const within = (ctx: Ctx, x: number, width: number): Ctx => ({ ...ctx, x, width });
 
-export function qualification(_b: Block, ctx: Ctx): Laid | null {
+export function qualification(b: Block, ctx: Ctx): Laid | null {
+  if (inFramedHeader(ctx.def.layout.blocks, b)) return null;
   // PDFs are real cards: no editor hint, the box prints with empty values when nothing is known.
-  const q = ctx.data.qualification ?? {};
-  const pairs: Array<[string, string]> = [
-    [S.qualificationTitle, q.title || ""],
-    [S.trade, q.trade || ""],
-    [S.rqfLevel, q.rqf || ""],
-    [S.sector, q.sector || ""],
-  ];
-  return boxed(ctx, (x, w) => pairGrid(within(ctx, x, w), pairs, 10, 30, 3), 6, 8);
+  return boxed(ctx, (x, w) => pairGrid(within(ctx, x, w), qualificationPairs(ctx), 10, 30, 3), 6, 8);
 }
 
 /** A panel: bordered, heading in bold, then lines (deliberation, attendance, attributes). */

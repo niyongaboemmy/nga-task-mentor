@@ -1,9 +1,11 @@
+import { inFramedHeader } from "../../../vendor/report-card-engine";
 import type { BlockRendererProps } from "./types";
 import { lineClass } from "./parts";
 import { CARD_STRINGS as S } from "./strings";
 
 /** TVET qualification box (title, trade, RQF level, sector). */
-export default function QualificationBlock({ ctx }: BlockRendererProps) {
+export default function QualificationBlock({ block, ctx }: BlockRendererProps) {
+  if (inFramedHeader(ctx.def.layout.blocks, block)) return null;
   // The hint is for the Studio editor; a real card keeps the box (labels, empty values).
   if (!ctx.data.qualification && ctx.editing) return <div className="note">{S.noQualification}</div>;
   const q = ctx.data.qualification ?? {};

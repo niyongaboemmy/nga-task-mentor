@@ -45,11 +45,11 @@ describe("summary rows of a Studio card", () => {
     if (sm.parts.IA == null) expect(cell(container, "totals:1:comp:IA")!.textContent).toBe("–");
   });
 
-  it("PERCENTAGE, POSITION and Conduct span the whole term", () => {
+  it("PERCENTAGE, POSITION and Conduct span the term's marks group (FA to TO)", () => {
     const { container } = draw();
     for (const key of ["overall", "position", "conduct"]) {
       const td = cell(container, `${key}:1`)!;
-      expect(td.colSpan).toBe(6);
+      expect(td.colSpan).toBe(4);
       expect(startCol(td)).toBe(2);
     }
     expect(cell(container, "overall:1")!.textContent).toMatch(/%$/);
