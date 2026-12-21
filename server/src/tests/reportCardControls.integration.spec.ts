@@ -26,6 +26,7 @@ import { NGA_ATTRIBUTES, REPORT_CARD_SCHEME_KEY, clearTenantSettingsCache } from
 import { setStudioEnabled } from "../services/reportCardTemplates/flags";
 import { ReportCardNotification } from "../models/ReportCardTemplate.models";
 import { staffReportCardAlerts } from "../services/reportCardAlerts";
+import { forgetStudentsOff, setStudentsForTerm } from "../services/reportCardStudentsOff";
 
 /**
  * Report card controls end to end (REPORT_CARD_CONTROLS_PLAN.md), MIS mocked:
@@ -620,6 +621,23 @@ describe("report card controls", () => {
       expect((await pdfOf(cardOf[misId])).status).toBe(200);
       await release("class_group", { student_download: null }, CG);
       expect((await pdfOf(cardOf[misId], studentToken)).status).toBe(200);
+    });
+
+    it("a student set to no report card is in no class PDF, for the admin too", async () => {
+      const url = (extra = "") => `/api/report-cycles/class-pdf?class_group_id=${CG}${extra}&${q}`;
+      const before = await auth(request(app).get(url()));
+      expect([before.status, before.headers["x-cards-no-card"]]).toEqual([200, "0"]);
+      await setStudentsForTerm([misId], TERM, YEAR, false, null);
+      forgetStudentsOff();
+      try {
+        const whole = await auth(request(app).get(url()));
+        expect([whole.status, whole.headers["x-cards-no-card"], Number(whole.headers["x-card-count"])]).toEqual([200, "1", Number(before.headers["x-card-count"]) - 1]);
+        const alone = await auth(request(app).get(url(`&card_ids=${cardOf[misId]}`)));
+        expect([alone.status, alone.body.code]).toEqual([409, "NOTHING_TO_PRINT"]);
+      } finally {
+        await setStudentsForTerm([misId], TERM, YEAR, true, null);
+        forgetStudentsOff();
+      }
     });
 
     it("a print hold stops the student's PDF, never the admin's, alone or in the class PDF", async () => {
