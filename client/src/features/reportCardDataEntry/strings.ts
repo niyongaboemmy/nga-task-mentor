@@ -10,7 +10,7 @@ export const DE_STRINGS = {
   tab: {
     cards: "Cards",
     data: "Data to complete",
-    dataMissing: (n: number) => (n ? `${n} missing` : "Complete"),
+    dataMissing: (n: number) => (n ? `${n} to fill in` : "Complete"),
   },
   views: {
     grid: "Grid",
@@ -91,7 +91,7 @@ export const DE_STRINGS = {
   },
   completeness: {
     ring: (done: number, total: number) => `${done} of ${total} complete`,
-    missing: (n: number) => `${n} missing`,
+    missing: (n: number) => `${n} to fill in`,
     ready: "Ready",
     learnersReady: (n: number, total: number) => `${n}/${total} learners ready`,
     deadline: (when: string) => `Due ${when}`,

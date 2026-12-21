@@ -71,7 +71,7 @@ export async function recordResponsibilities(ctx: CycleContext): Promise<void> {
 export async function requirementMatrix(req: Request, cycleId: number, classGroupId?: number | null) {
   const cycle = await loadCycle(cycleId);
   if (classGroupId != null && classGroupId !== cycle.class_group_id) throw new StudioError(400, "VALIDATION", "class_group_id does not match this report cycle.");
-  const ctx = await loadCycleContext(req, cycle);
+  const ctx = await loadCycleContext(req, cycle, { rosterOnly: true });
   const profile = profileOf(req);
   const cards = await readCells(ctx, { marks: true, editableKeys: (card, r, subjectId) => isEditable(card.status) && mayEditSync(profile, ctx, r, subjectId) });
   void recordResponsibilities(ctx);
@@ -230,7 +230,7 @@ export async function deleteOverride(req: Request, cardId: number, overrideId: n
 
 export async function completeness(req: Request, cycleId: number) {
   const cycle = await loadCycle(cycleId);
-  const ctx = await loadCycleContext(req, cycle);
+  const ctx = await loadCycleContext(req, cycle, { rosterOnly: true });
   // Same counting as the requirement matrix (missing marks included), so both meters agree.
   const cards = await readCells(ctx, { marks: true });
   void recordResponsibilities(ctx);
