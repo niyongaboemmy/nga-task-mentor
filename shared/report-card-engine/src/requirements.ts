@@ -17,6 +17,12 @@ export interface RequirementsContext {
 
 const visible = (def: TemplateDefinition, type: Block["type"]) => def.layout.blocks.filter((b) => b.type === type && !b.hidden);
 
+/**
+ * What a card needs. Of what is entered per learner, only the comments (and a
+ * manual decision, or a field the school marked as required) must be there:
+ * conduct, ratings and the registration number print when known and never hold
+ * a class back. Marks and attendance are asked for, but the gates skip them.
+ */
 export function requirements(def: TemplateDefinition, cardKind: CardKind, ctx: RequirementsContext = {}): Requirement[] {
   const out: Requirement[] = [];
   const tb = def.layout.table;
@@ -49,10 +55,10 @@ export function requirements(def: TemplateDefinition, cardKind: CardKind, ctx: R
       level: "learner_term",
       entered_by: "class_teacher",
       source: "workbench",
-      required: true,
+      required: false,
       storage: "column:behaviour_mark",
       validation: { type: "number", min: 0, max, step: 0.5 },
-      help: `Conduct out of ${max}, entered by the class teacher each term.`,
+      help: `Optional. Conduct out of ${max}, entered by the class teacher each term.`,
     });
   }
 
@@ -156,10 +162,10 @@ export function requirements(def: TemplateDefinition, cardKind: CardKind, ctx: R
       level: "learner_attribute",
       entered_by: "class_teacher",
       source: "workbench",
-      required: true,
+      required: false,
       storage: "table:report_card_attributes",
       validation: { type: "select" },
-      help: "A rating from the school's scale for each attribute.",
+      help: "Optional. A rating from the school's scale for each attribute.",
     });
 
   if (visible(def, "next_term").length)
@@ -259,7 +265,7 @@ export function requirements(def: TemplateDefinition, cardKind: CardKind, ctx: R
       level: "learner",
       entered_by: "admin",
       source: "mis",
-      required: true,
+      required: false,
       storage: "mis:student.registration_number",
       validation: { type: "text", minChars: 1 },
       help: "The learner's registration (SDMS) number, from MIS.",
