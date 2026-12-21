@@ -1,3 +1,4 @@
+import { guardMarks } from "../services/marksHold";
 import { Request, Response, NextFunction } from "express";
 import axios from "axios";
 import crypto from "crypto";
@@ -155,6 +156,7 @@ async function provisionedUser(req: Request, res: Response, next: NextFunction, 
     (req as any).misProvisioned = true;
 
     await applyEnforcedPermissions(req);
+    if (await guardMarks(req, res)) return;
     next();
   } catch (error) {
     console.error("misBearerAuth error:", error);

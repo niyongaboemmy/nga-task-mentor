@@ -26,7 +26,8 @@ interface QuizResult {
   instructor_name?: string;
   final_score: number;
   max_score: number;
-  percentage: number;
+  /** null while the school holds the student's marks (MarksHoldBanner). */
+  percentage: number | null;
   grade: string;
   status: string;
   submitted_at: string;
@@ -181,6 +182,7 @@ const StudentQuizzesPage: React.FC = () => {
       // Score range filter
       if (filters.scoreRange !== "all") {
         const percentage = result.percentage;
+        if (percentage == null) return false;
         switch (filters.scoreRange) {
           case "excellent":
             if (percentage < 90) return false;
@@ -211,7 +213,7 @@ const StudentQuizzesPage: React.FC = () => {
         case "quiz_title":
           return a.quiz_title.localeCompare(b.quiz_title);
         case "percentage":
-          return b.percentage - a.percentage;
+          return (b.percentage ?? 0) - (a.percentage ?? 0);
         case "final_score":
           return b.final_score - a.final_score;
         case "time_taken":
@@ -300,13 +302,15 @@ const StudentQuizzesPage: React.FC = () => {
                 <h3 className="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark truncate">
                   {result.quiz_title}
                 </h3>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium self-start sm:self-auto ${getGradeColor(
-                    result.grade,
-                  )}`}
-                >
-                  {result.grade}
-                </span>
+                {result.grade && (
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-xs font-medium self-start sm:self-auto ${getGradeColor(
+                      result.grade,
+                    )}`}
+                  >
+                    {result.grade}
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs text-text-secondary-light dark:text-text-secondary-dark/70">
@@ -337,13 +341,13 @@ const StudentQuizzesPage: React.FC = () => {
 
           {/* Right side - Score and action */}
           <div className="flex items-center justify-between sm:justify-end gap-3 sm:gap-4">
-            <div className="text-left sm:text-right">
+            <div className="text-left sm:text-right" hidden={result.percentage == null}>
               <div
                 className={`text-lg font-bold mb-0.5 ${getScoreColor(
-                  result.percentage.toString(),
+                  result.percentage ?? 0,
                 )}`}
               >
-                {Math.round(result.percentage)}%
+                {Math.round(result.percentage ?? 0)}%
               </div>
               <div className="text-xs text-text-secondary-light dark:text-text-secondary-dark/70">
                 {result.final_score}/{result.max_score}
@@ -385,6 +389,9 @@ const StudentQuizzesPage: React.FC = () => {
       highestScore: isNaN(highestScore) ? 0 : highestScore,
     };
   }, [quizResults, availableQuizzes]);
+
+  // Results are there but without their marks: the school is holding them.
+  const marksHidden = quizResults.length > 0 && quizResults.every((r) => r.percentage == null);
 
   // Pagination
   const totalPages = Math.ceil(filteredResults.length / itemsPerPage);
@@ -501,11 +508,11 @@ const StudentQuizzesPage: React.FC = () => {
                   Average Score
                 </p>
                 <p
-                  className={`text-xl font-bold ${getScoreColor(
+                  className={`text-xl font-bold ${marksHidden ? "text-text-secondary-light dark:text-text-secondary-dark" : getScoreColor(
                     stats.averageScore.toString(),
                   )}`}
                 >
-                  {Math.round(stats.averageScore)}%
+                  {marksHidden ? "–" : `${Math.round(stats.averageScore)}%`}
                 </p>
               </div>
               <TrendingUp className="h-6 w-6 text-purple-500" />
@@ -519,11 +526,11 @@ const StudentQuizzesPage: React.FC = () => {
                   Highest Score
                 </p>
                 <p
-                  className={`text-xl font-bold ${getScoreColor(
+                  className={`text-xl font-bold ${marksHidden ? "text-text-secondary-light dark:text-text-secondary-dark" : getScoreColor(
                     stats.highestScore.toString(),
                   )}`}
                 >
-                  {Math.round(stats.highestScore)}%
+                  {marksHidden ? "–" : `${Math.round(stats.highestScore)}%`}
                 </p>
               </div>
               <Trophy className="h-6 w-6 text-yellow-500" />

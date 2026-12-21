@@ -1,3 +1,4 @@
+import { guardMarks } from "../services/marksHold";
 import { Request, Response, NextFunction } from "express";
 import { verifyDbStepUpToken, verifySessionToken } from "../utils/sessionToken";
 import { User } from "../models/User.model";
@@ -160,6 +161,9 @@ export const protect = async (
       // Access control v2: under ACCESS_V2_MODE=enforce the MIS snapshot's
       // capabilities replace the local role's (no-op in off/shadow).
       await applyEnforcedPermissions(req);
+
+      // "Can view" off on the student's report card closes their marks too.
+      if (await guardMarks(req, res)) return;
 
       next();
     } catch (error: any) {

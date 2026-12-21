@@ -8,6 +8,7 @@ import {
   saveAttributes,
   getStudentReportCard,
   myCardsOverview,
+  myMarksHold,
   myTermCard,
   getAnnualReportCard,
   getReportCardPreview,
@@ -266,6 +267,7 @@ router.patch(
 // ── The student's own cards ────────────────────────────────────────────────────
 // Every term card of the signed-in student with what they may do with it, and
 // one term's card to read on screen. Each follows the release rules.
+router.get("/marks-hold", authorizePermission("REPORT_CARDS_VIEW_OWN"), myMarksHold);
 router.get("/mine", authorizePermission("REPORT_CARDS_VIEW_OWN"), myCardsOverview);
 router.get("/mine/card", authorizePermission("REPORT_CARDS_VIEW_OWN"), myTermCard);
 

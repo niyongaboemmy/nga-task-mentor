@@ -82,4 +82,4 @@ export const STATE_LABEL: Record<MyCardEntry["state"], string> = { open: "Ready"
 
 /** The short word shown on a term's pill. */
 export const termBadge = (t: MyCardEntry): string =>
-  t.state === "open" ? "Ready" : t.code === "VIEW_HELD" ? "On hold" : t.code === "NO_CARD" ? "No card" : t.state === "blocked" ? "Not released" : "Not ready yet";
+  t.state === "open" ? "Ready" : t.code === "VIEW_HELD" ? "Restricted" : t.code === "NO_CARD" ? "No card" : t.state === "blocked" ? "Not released" : "Not ready yet";

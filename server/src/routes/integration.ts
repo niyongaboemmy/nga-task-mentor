@@ -13,7 +13,7 @@ import { computeOverview } from "../controllers/instructorOverview.controller";
 import { PASS_MARK } from "../services/instructorOverview.service";
 import { callTool, listTools, ToolError } from "../integration/mcpTools";
 import marksEntryRoutes from "../integration/marksEntry";
-import { parentCardsOverview, parentTermCard, parentTermPdf, parentYearCard, parentYearPdf } from "../controllers/reportCard.controller";
+import { integrationMarksHold, parentCardsOverview, parentTermCard, parentTermPdf, parentYearCard, parentYearPdf } from "../controllers/reportCard.controller";
 
 /**
  * /api/integration/* -- server-to-server reads for the NGA Central MIS,
@@ -240,6 +240,7 @@ router.use("/marks", misBearerAuth, marksIntegrationLimiter, marksEntryRoutes);
 router.get("/home-summary", misBearerAuth, integrationLimiter, homeSummary);
 // A parent's children's published report cards (MIS family pages). The parent
 // has no account here: access is asked from MIS on every request.
+router.get("/marks-hold", misBearerAuth, integrationLimiter, integrationMarksHold);
 router.get("/family/report-cards", misBearerAuth, integrationLimiter, parentCardsOverview);
 router.get("/family/report-cards/term", misBearerAuth, integrationLimiter, parentTermCard);
 router.get("/family/report-cards/term/pdf", misBearerAuth, integrationLimiter, parentTermPdf);

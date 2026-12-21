@@ -252,7 +252,7 @@ export default function RankingView({ filters, onChange, lockedSubjectId, headin
         <div className={`${CARD} p-8 text-center`}>
           <AlertCircle className="w-8 h-8 mx-auto text-red-500 mb-2" />
           <p className="text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">
-            {error.statusCode === 403 ? "You don't have access to this ranking" : "Couldn't load the ranking"}
+            {error.message.startsWith("Access restricted") ? "Your position is not shown for now" : error.statusCode === 403 ? "You don't have access to this ranking" : "Couldn't load the ranking"}
           </p>
           <p className="mt-1 text-xs text-text-secondary-light dark:text-text-secondary-dark/70">{error.message}</p>
           {error.statusCode !== 403 && (

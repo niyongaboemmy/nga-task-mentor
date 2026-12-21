@@ -1,3 +1,4 @@
+import { marksHeld } from "../services/marksHold";
 import crypto from "crypto";
 import { enterTenant, resolveTenant } from "../tenancy/request";
 import { parseTid } from "../vendor/nga-tenancy";
@@ -17,6 +18,7 @@ import {
   TmcodeSession,
   TmcodeSnapshot,
   TmcodeTelemetry,
+  User,
 } from "../models";
 import { tmcodeError } from "../middleware/tmcodeAuth";
 import { hasValidSebConfigKey, lockdownRequirement } from "../utils/lockdown";
@@ -689,6 +691,9 @@ export const results = async (req: Request, res: Response) => {
   }
   const v = resultVisibility(quiz, submission);
   if (!v.released || !v.show_score) return res.status(200).json({ status: "hidden" });
+  // "Can view" off on the student's report card hides their marks here too.
+  const taker = await User.findByPk(submission.student_id, { attributes: ["id", "mis_user_id"] });
+  if (await marksHeld(taker)) return res.status(200).json({ status: "hidden" });
 
   const questions = await codeQuestionsOf(quiz.id);
   const attempts = await QuizAttempt.findAll({ where: { submission_id: submission.id } });

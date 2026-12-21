@@ -44,6 +44,10 @@ export type AccessDecision = { allowed: true } | { allowed: false; code: AccessC
 
 const refuse = (code: AccessCode, message: string): AccessDecision => ({ allowed: false, code, message });
 
+/** What the student or the parent reads when "Can view" is off for the student (the school's own words). */
+export const viewHeldMessage = (audience: "student" | "parent"): string =>
+  `Access restricted: School requirements not yet met due to outstanding fees. Kindly clear the balance to access ${audience === "parent" ? "your child's" : "your"} results.`;
+
 const AUDIENCE_FIELD: Record<"student" | "parent" | "teacher", ReleaseField> = {
   student: "audience_student",
   parent: "audience_parent",
@@ -89,7 +93,7 @@ export function decideCardAccess(action: AccessAction, audience: Audience, card:
       audience === "student" ? "Your report card is ready, but the school has not released it to students yet." : "The report card is ready, but the school has not released it to parents yet.",
     );
   }
-  if (card.view_hold) return refuse("VIEW_HELD", "This report card is on hold. Ask the school office.");
+  if (card.view_hold) return refuse("VIEW_HELD", viewHeldMessage(audience));
   if (action === "view") return { allowed: true };
   if (!settings.student_download) return refuse("DOWNLOAD_OFF", "Downloading is not available for this class. You can read the card on screen.");
   if (card.download_hold) return refuse("DOWNLOAD_HELD", "Downloading this report card is on hold. Ask the school office.");
