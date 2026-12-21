@@ -1,3 +1,5 @@
+import { MarksLockBadge } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
 import { usePermissions } from "../../hooks/usePermissions";
@@ -102,6 +104,7 @@ export const QuizListItem: React.FC<QuizListItemProps> = ({
 }) => {
   const { can } = usePermissions();
   const isStudent = !can("QUIZZES_EDIT");
+  const { lock } = useMarksLock("quiz", quiz.id, !isStudent);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const statusCfg = STATUS_CONFIG[quiz.status] ?? STATUS_CONFIG["draft"];
@@ -186,7 +189,8 @@ export const QuizListItem: React.FC<QuizListItemProps> = ({
           showActions && (
             <>
               {/* Visibility toggle — right side, clearly labelled */}
-              {onTogglePublic && (
+              <MarksLockBadge lock={lock} />
+              {onTogglePublic && !lock && (
                 <button
                   onClick={() => onTogglePublic(quiz.id, quiz.is_public || false)}
                   disabled={isTogglingPublic}
@@ -232,7 +236,7 @@ export const QuizListItem: React.FC<QuizListItemProps> = ({
               )}
 
               {/* Divider */}
-              {onTogglePublic && <span className="w-px h-6 bg-gray-200 dark:bg-gray-700" />}
+              {onTogglePublic && !lock && <span className="w-px h-6 bg-gray-200 dark:bg-gray-700" />}
 
               <Link
                 to={`/quizzes/${quiz.id}`}
@@ -242,7 +246,7 @@ export const QuizListItem: React.FC<QuizListItemProps> = ({
                 View
               </Link>
 
-              {onDelete && (
+              {onDelete && !lock && (
                 <button
                   onClick={handleDeleteClick}
                   disabled={isDeleting}

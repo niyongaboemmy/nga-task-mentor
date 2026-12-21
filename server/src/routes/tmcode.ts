@@ -1,3 +1,4 @@
+import { byParam, guard } from "../services/approvalLock";
 import express, { NextFunction, Request, Response } from "express";
 import { codeSessionEvents, codeSessionInput, stopCodeSession } from "../controllers/codeSession.controller";
 import * as activity from "../controllers/tmcodeActivity.controller";
@@ -146,7 +147,7 @@ const as = "/assignments/:id(\\d+)";
 router.get("/assignments", read, wrap(tmAssignments.listAssignments));
 router.get(as, read, wrap(tmAssignments.getAssignment));
 router.post(`${as}/start`, use, wrap(tmAssignments.startAssignment));
-router.put(`${as}/tmcode`, tmcodeUserAuth, requireTmPermission("ASSIGNMENTS_EDIT"), wrap(tmAssignments.updateAssignmentTmcode));
+router.put(`${as}/tmcode`, tmcodeUserAuth, requireTmPermission("ASSIGNMENTS_EDIT"), guard("assessment", byParam("assignment", "id")), wrap(tmAssignments.updateAssignmentTmcode));
 router.get(`${as}/workspaces`, read, wrap(tmAssignments.assignmentWorkspaces));
 router.get(`${as}/open-link`, read, wrap(tmAssignments.assignmentOpenLink));
 

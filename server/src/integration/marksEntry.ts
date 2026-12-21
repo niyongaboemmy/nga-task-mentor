@@ -10,7 +10,7 @@ import { authorizePermission } from "../middleware/auth";
 import { validate } from "../middleware/validation.middleware";
 import { createManualAssessmentSchema, upsertScoresSchema } from "../validations/manualAssessment.validation";
 import { createManualAssessment, upsertScores } from "../controllers/manualAssessment.controller";
-import { guard, withStudents } from "../services/approvalLock";
+import { guard, locksOf, withStudents } from "../services/approvalLock";
 import { computeOverview, fetchAssignedSubjects, marksAttentionFor } from "../controllers/instructorOverview.controller";
 import { loadCardResolutions, loadTermAssessments, type MarksCoverage } from "../services/marksAttention";
 import { effectiveCategory, builderStructure } from "../services/reportCardBuilders";
@@ -625,7 +625,9 @@ router.get("/subjects/:id/matrix", ready, authorizePermission("MANUAL_ASSESSMENT
     }
 
     const can = (p: string) => !!req.user?.permissions?.has(p);
+    const locked = new Set((await locksOf(cols.map((c) => ({ kind: c.kind, id: c.id })))).flatMap((l) => l.mis_ids.map((sid) => `${l.kind}:${l.id}|${sid}`)));
     const matrix = buildMatrix({
+      locked,
       roster,
       assessments: cols,
       marks,

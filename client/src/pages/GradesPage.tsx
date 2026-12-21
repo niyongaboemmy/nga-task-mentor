@@ -1,3 +1,5 @@
+import { MarksLockBadge } from "../components/ui/MarksLock";
+import { useMarksLocks } from "../hooks/useMarksLock";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import MarksAttentionBar, { type AttentionFilter } from "../components/Grades/MarksAttentionBar";
@@ -567,6 +569,9 @@ export default function GradesPage() {
     () => [...quizRows, ...assignmentRows, ...manualRows],
     [quizRows, assignmentRows, manualRows],
   );
+
+  // Marks on approved/published report cards: no edit, delete or new category.
+  const { lockOf } = useMarksLocks(assessments);
 
   // ── Derived stats ─────────────────────────────────────────────────────────
   const stats = useMemo(() => {
@@ -1325,6 +1330,7 @@ export default function GradesPage() {
                                       <td className="px-5 py-3">
                                         <div className="flex items-center gap-1.5">
                                           <AssessmentMappingControl
+                                            lock={lockOf(a.kind, a.id)}
                                             lockedReason={a.partOf != null ? partOfReason(a) : null}
                                             category={getMappedCategory(a)}
                                             saving={mappingSavingKey === a.key}
@@ -1343,7 +1349,9 @@ export default function GradesPage() {
                                             Results button itself — this column is only for
                                             manual assessments' edit/delete, so it's not a
                                             second, redundant place to click for the rest. */}
-                                        {a.kind === "manual" ? (
+                                        {lockOf(a.kind, a.id) ? (
+                                          <MarksLockBadge lock={lockOf(a.kind, a.id)} />
+                                        ) : a.kind === "manual" ? (
                                           <div className="flex items-center gap-2">
                                             <Tooltip label="Edit assessment">
                                               <button

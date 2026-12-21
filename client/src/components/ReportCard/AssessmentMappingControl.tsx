@@ -1,9 +1,10 @@
-import { Loader2, Puzzle } from "lucide-react";
+import { Loader2, Lock, Puzzle } from "lucide-react";
 import Tooltip from "../ui/Tooltip";
 import type { AssessmentCategory } from "../../services/reportCardApi";
 import { CATEGORIES, weightLabel } from "./categoryMeta";
 import { toBuilderCategory, useReportCardStructure } from "../../hooks/useReportCardStructure";
 import Select from "../ui/Select";
+import { lockReason, type MarksLock } from "../../hooks/useMarksLock";
 
 // ─── Reusable "map this assessment to a report-card category" control ────────
 // A single assessment can be mapped into one of the school's builder
@@ -28,6 +29,8 @@ export interface AssessmentMappingControlProps {
    * marks are part of another assessment): shows why instead of the picker.
    */
   lockedReason?: string | null;
+  /** Its marks are on approved/published report cards: the category stays. */
+  lock?: MarksLock | null;
 }
 
 export default function AssessmentMappingControl({
@@ -37,6 +40,7 @@ export default function AssessmentMappingControl({
   saving = false,
   className = "",
   lockedReason = null,
+  lock = null,
 }: AssessmentMappingControlProps) {
   const { builder, structure } = useReportCardStructure();
   // A mapping made under the other builder shows where it counts now.
@@ -54,6 +58,23 @@ export default function AssessmentMappingControl({
         >
           <Puzzle className="h-3.5 w-3.5" aria-hidden="true" />
           Part of another
+        </span>
+      </Tooltip>
+    );
+  }
+
+  if (lock && shown) {
+    const label = structure.categories.find((c) => c.key === shown);
+    return (
+      <Tooltip label={lockReason(lock)}>
+        <span
+          tabIndex={0}
+          data-testid="mapping-frozen"
+          aria-label={`Report card category ${label?.label ?? shown}, locked. ${lockReason(lock)}`}
+          className={`inline-flex h-7 cursor-help items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-[11px] font-semibold ${meta?.badge ?? ""} ${className}`}
+        >
+          <Lock className="h-3 w-3" aria-hidden="true" />
+          {label?.short ?? shown}
         </span>
       </Tooltip>
     );

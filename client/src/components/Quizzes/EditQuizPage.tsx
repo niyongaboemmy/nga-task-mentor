@@ -1,3 +1,5 @@
+import { MarksLockedPage } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useDispatch } from "react-redux";
@@ -21,6 +23,7 @@ export const EditQuizPage: React.FC = () => {
   const navigate = useNavigate();
   const dispatch = useDispatch<AppDispatch>();
   const { quizId } = useParams<{ quizId: string }>();
+  const { lock } = useMarksLock("quiz", Number(quizId));
   const parsedQuizId = Number(quizId);
   const [loading, setLoading] = useState(false);
   const [fetchLoading, setFetchLoading] = useState(true);
@@ -86,6 +89,8 @@ export const EditQuizPage: React.FC = () => {
       </div>
     );
   }
+
+  if (lock) return <MarksLockedPage lock={lock} title="Quiz settings" backTo={`/quizzes/${quizId}`} />;
 
   return (
     <div className="min-h-screen">

@@ -1,3 +1,4 @@
+import { toast } from "react-toastify";
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useParams, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -159,9 +160,12 @@ const Assignments: React.FC<AssignmentsProps> = ({
         await axios.patch(`/assignments/${assignmentId}/status`, {
           status,
         });
+        toast.success("Status changed.");
         fetchAssignments();
       } catch (error) {
         console.error("Error updating assignment status:", error);
+        toast.error((error as { response?: { data?: { message?: string } } })?.response?.data?.message || "Couldn't change the status.");
+        throw error;
       }
     },
     [fetchAssignments],

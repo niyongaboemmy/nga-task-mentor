@@ -1,3 +1,5 @@
+import { MarksLockBadge } from "../components/ui/MarksLock";
+import { useMarksLock } from "../hooks/useMarksLock";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { AiModeBadge } from "../components/ai/AiControls";
 import { Link } from "react-router-dom";
@@ -88,6 +90,8 @@ function QuizRow({
   onDelete: (q: GroupedQuiz) => void;
 }) {
   const meta = STATUS_META[q.status] ?? STATUS_META.draft;
+  const { lock } = useMarksLock("quiz", q.id);
+  const canEdit = q.can_edit && !lock;
   return (
     <motion.div
       layout
@@ -142,7 +146,8 @@ function QuizRow({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        {q.can_edit ? (
+        <MarksLockBadge lock={lock} />
+        {canEdit ? (
           <Select size="sm" variant="bare"
             value={q.status}
             onChange={(e) => onStatus(q.id, e.target.value as QuizStatus)}
@@ -174,6 +179,10 @@ function QuizRow({
             >
               <BarChart3 className="h-3.5 w-3.5" />
             </Link>
+          </>
+        )}
+        {canEdit && (
+          <>
             <Link
               to={`/quizzes/${q.id}`}
               className="rounded-full border border-border-light p-1.5 text-text-secondary-light transition-colors hover:bg-white dark:border-border-dark/50 dark:text-text-secondary-dark dark:hover:bg-surface-dark"
@@ -411,8 +420,9 @@ const QuizzesPage: React.FC = () => {
     patchLocal(id, { status: newStatus });
     try {
       await QuizApiService.updateQuiz(id, { status: newStatus } as any);
-    } catch {
-      toast.error("Failed to update status");
+      toast.success("Status changed.");
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || "Failed to update status");
       fetchData({ refresh: true });
     }
   };

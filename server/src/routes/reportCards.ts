@@ -4,6 +4,7 @@ import { requireAi } from "../middleware/requireAi";
 import {
   saveBuilder,
   getSubjectMapping,
+  getMarksLock,
   saveSubjectMapping,
   saveAttributes,
   getStudentReportCard,
@@ -100,6 +101,12 @@ router.post(
 // The builder now maps a subject's assessments into CW/HW/MD/EOT ONCE; saving
 // fans the mapping out to every student currently enrolled in that subject
 // (see saveSubjectMapping). No student_id in this payload at all.
+// Which assessments (and whose marks) approved or published cards hold.
+router.get(
+  "/marks-lock",
+  authorizePermission("QUIZZES_GRADE", "QUIZZES_EDIT", "SUBMISSIONS_GRADE", "ASSIGNMENTS_EDIT", "MANUAL_ASSESSMENTS_VIEW", "PROJECTS_MONITOR", "REPORT_CARDS_VIEW_ALL"),
+  getMarksLock,
+);
 router.get(
   "/subject-mapping",
   authorizePermission("REPORT_CARDS_CREATE", "REPORT_CARDS_EDIT", "REPORT_CARDS_VIEW_ALL"),

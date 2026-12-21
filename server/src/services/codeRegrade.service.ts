@@ -1,3 +1,4 @@
+import { markRefusal } from "./approvalLock";
 import { allTenants } from "../tenancy/jobs";
 import { judge0Configured } from "./coderunner";
 import { literal } from "sequelize";
@@ -18,6 +19,8 @@ import { gradeStatusOnSubmit, isPassed } from "../utils/quizStudentView";
  * - An answer whose submission a teacher has already graded is left alone.
  * - A finished submission gets its totals recomputed from its attempts; it
  *   stays "pending" while any answer still awaits review.
+ * - A mark on an approved or published report card is never changed here: the
+ *   answer waits (as "judge unavailable") until the card is back in draft.
  * - `dryRun` only reports what would be re-graded.
  */
 export interface RegradeReport {
@@ -25,6 +28,8 @@ export interface RegradeReport {
   regraded: number;
   still_unavailable: number;
   skipped_teacher_graded: number;
+  /** On an approved or published report card. */
+  skipped_on_card: number;
   submissions_updated: number[];
 }
 
@@ -47,6 +52,7 @@ async function gradeWaiting(which: Which, opts: { limit?: number; dryRun?: boole
     regraded: 0,
     still_unavailable: 0,
     skipped_teacher_graded: 0,
+    skipped_on_card: 0,
     submissions_updated: [],
   };
   if (running[which]) return report; // one pass at a time
@@ -70,6 +76,13 @@ async function gradeWaiting(which: Which, opts: { limit?: number; dryRun?: boole
         if (which === "queued") {
           // A teacher graded the submission: the answer no longer waits.
           await attempt.update({ grading_details: { ...(attempt.grading_details as any), queued: false } });
+        }
+        continue;
+      }
+      if (submission && (await markRefusal("quiz", Number(submission.quiz_id), [Number(submission.student_id)]))) {
+        report.skipped_on_card++;
+        if (which === "queued") {
+          await attempt.update({ grading_details: { ...(attempt.grading_details as any), grade_status: "pending", queued: false, judge_unavailable: true } });
         }
         continue;
       }

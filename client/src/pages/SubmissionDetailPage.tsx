@@ -1,3 +1,5 @@
+import { MarksLockBanner } from "../components/ui/MarksLock";
+import { useMarksLock } from "../hooks/useMarksLock";
 import UserAvatar from "../components/ui/UserAvatar";
 import React, { useState, useEffect } from "react";
 import { Link, useParams, useNavigate } from "react-router-dom";
@@ -581,6 +583,8 @@ const SubmissionDetailPage: React.FC = () => {
   );
   const [expandAll, setExpandAll] = useState(false);
   const [grading, setGrading] = useState(false);
+  const { lock, localLocked } = useMarksLock("quiz", detail?.can_grade === false ? null : Number(quizId));
+  const markLocked = localLocked(detail?.student_id);
 
   useEffect(() => {
     if (submissionId) fetchDetail();
@@ -912,7 +916,7 @@ const SubmissionDetailPage: React.FC = () => {
                     <PracticalGradeSummary details={q.grading_details} questionData={q.question_data} />
                   )}
                   {/* TMCode practical: graded against its criteria in the workspace. */}
-                  {q.question_type === "tmcode_practical" && detail?.can_grade !== false && (
+                  {q.question_type === "tmcode_practical" && detail?.can_grade !== false && !markLocked && (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 dark:border-violet-900/50 dark:bg-violet-950/20">
                       <span className="text-xs text-violet-800 dark:text-violet-200">
                         {isPendingReview(q)
@@ -962,8 +966,9 @@ const SubmissionDetailPage: React.FC = () => {
         })}
       </div>
 
+      <MarksLockBanner lock={markLocked ? lock : null} className="mt-6" />
       {/* Grade button */}
-      {pendingCount > 0 && detail?.can_grade !== false && (
+      {pendingCount > 0 && detail?.can_grade !== false && !markLocked && (
         <div className="mt-6 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
             <AlertTriangle className="w-4 h-4" />

@@ -1,3 +1,5 @@
+import { MarksLockedPage } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import { marksScopeOf } from "./MarksScope";
 import React from "react";
 import { aiHelpOf, type AiMode } from "../../services/aiApi";
@@ -62,6 +64,7 @@ function parseTypes(types: UpdateAssignmentProps["assignment"]["allowed_file_typ
 
 const UpdateAssignmentModal: React.FC<UpdateAssignmentProps> = ({ assignment, onSubmit, onCancel }) => {
   const { can } = usePermissions();
+  const { lock } = useMarksLock("assignment", assignment.id);
   const initialTmcode = React.useMemo(() => tmcodeFromAssignment(assignment.tmcode), [assignment.tmcode]);
 
   const submit = async (
@@ -90,6 +93,8 @@ const UpdateAssignmentModal: React.FC<UpdateAssignmentProps> = ({ assignment, on
     toast.success("Assignment updated successfully!");
     onSubmit(saved);
   };
+
+  if (lock) return <MarksLockedPage lock={lock} title={assignment.title} backTo={`/assignments/${assignment.id}`} />;
 
   return (
     <AssignmentEditorForm

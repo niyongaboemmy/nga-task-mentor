@@ -1,3 +1,4 @@
+import { markRefusal, MARKS_APPROVED } from "../services/approvalLock";
 import { assignmentMaxPoints } from "../tmcode/practical/maxPoints";
 import zlib from "zlib";
 import path from "path";
@@ -545,6 +546,8 @@ export const saveGrade = async (req: Request, res: Response) => {
   const allowed =
     ctx.type === "assignment" ? await canGradeAssignment(req, ctx.assignment as any) : await canGradeQuiz(req, ctx.quiz as any);
   if (!allowed) return tmcodeError(res, 403, "FORBIDDEN", "Only a teacher of this subject, the creator or a super admin can grade this.");
+  const locked = await markRefusal(ctx.type, ctx.id, [studentId]);
+  if (locked) return tmcodeError(res, 423, MARKS_APPROVED, locked);
 
   // Total from the criteria (each capped by its max), else the overall score.
   let total: number;

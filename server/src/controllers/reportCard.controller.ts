@@ -1,3 +1,4 @@
+import { locksOf, mappingRefusal, MARKS_APPROVED, type AssessmentKind } from "../services/approvalLock";
 import { marksHeld, marksHeldFor } from "../services/marksHold";
 import { viewHeldMessage } from "../services/reportCardRelease";
 import { subjectsOffFor } from "../services/reportCardSubjectTerms";
@@ -282,6 +283,23 @@ export const saveBuilder = async (req: Request, res: Response) => {
   }
 };
 
+// ─── GET /api/report-cards/marks-lock?items=quiz:5,manual:12 ─────────────────
+// Which of these assessments (up to 300) are on approved/published cards, and
+// for which students: screens show those marks read-only instead of refusing at save.
+
+export const getMarksLock = async (req: Request, res: Response) => {
+  try {
+    const items = [...new Set(String(req.query.items ?? "").split(","))]
+      .map((x) => /^(quiz|assignment|manual):([1-9]\d{0,9})$/.exec(x.trim()))
+      .filter((m): m is RegExpExecArray => !!m)
+      .slice(0, 300)
+      .map((m) => ({ kind: m[1] as AssessmentKind, id: Number(m[2]) }));
+    res.set("Cache-Control", "no-store").status(200).json({ success: true, data: { locks: await locksOf(items) } });
+  } catch (error) {
+    sendControllerError(res, error, "getMarksLock");
+  }
+};
+
 // ─── GET /api/report-cards/subject-mapping ───────────────────────────────────
 
 export const getSubjectMapping = async (req: Request, res: Response) => {
@@ -335,6 +353,10 @@ export const saveSubjectMapping = async (req: Request, res: Response) => {
       legacy: true,
     });
     if (!mayMap) return denyResponse(req, res, "Not authorized to map assessments for this subject");
+
+    const current = await SubjectAssessmentMapping.findAll({ where: { subject_id, term, academic_year }, attributes: ["assessment_type", "assessment_id", "category"], raw: true });
+    const onCards = await mappingRefusal(subject_id, term, academic_year, current as any[], assessments);
+    if (onCards) return res.status(423).json({ success: false, code: MARKS_APPROVED, message: onCards });
 
     await SubjectAssessmentMapping.destroy({ where: { subject_id, term, academic_year } });
     if (assessments.length > 0) {

@@ -7,6 +7,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowLeft, BarChart3, CheckCircle2, ClipboardList, Clock, Eye, Hourglass, PenLine, Search, Timer, Trash2, Trophy, UserX, X } from "lucide-react";
 import UserAvatar from "../../ui/UserAvatar";
+import { MarksLockBadge, MarksLockBanner } from "../../ui/MarksLock";
+import type { MarksLock } from "../../../hooks/useMarksLock";
 import Select from "../../ui/Select";
 import { useCountUp } from "../../ReportCard/cycles/useCountUp";
 import { BANDS, BAND_RANGE, filterRows, formatDuration, formatWhen, sortRows, type Band, type ResultRow, type ResultStats, type RosterStudent, type RowFilter, type RowSort, type RowState } from "./model";
@@ -124,6 +126,8 @@ export interface QuizResultsViewProps {
   rosterLoading: boolean;
   canGrade: boolean;
   canManage: boolean;
+  /** Marks on approved/published report cards; those students' rows are read-only. */
+  lock?: MarksLock | null;
   /** Known quiz, but the caller may only look. */
   viewOnly: boolean;
   deletingId: number | null;
@@ -146,6 +150,7 @@ export default function QuizResultsView(p: QuizResultsViewProps) {
   const [sort, setSort] = useState<RowSort>("name");
   const shown = useMemo(() => sortRows(filterRows(p.rows, filter, band, query), sort), [p.rows, filter, band, query, sort]);
   const s = p.stats;
+  const isLocked = (r: ResultRow) => !!p.lock && p.lock.local_ids.includes(r.student_id);
 
   const header = (
     <div className="flex flex-wrap items-center gap-3">
@@ -164,7 +169,7 @@ export default function QuizResultsView(p: QuizResultsViewProps) {
           <button type="button" onClick={() => p.onRecord()} className={SOLID} data-testid="results-record">
             <ClipboardList className="h-4 w-4" aria-hidden /> Record marks
           </button>
-          {p.canManage && s.marked + s.to_grade + s.in_progress + s.expired > 0 ? (
+          {p.canManage && !p.lock && s.marked + s.to_grade + s.in_progress + s.expired > 0 ? (
             <button
               type="button"
               onClick={p.onResetAll}
@@ -238,6 +243,7 @@ export default function QuizResultsView(p: QuizResultsViewProps) {
   return (
     <div className="mx-auto max-w-7xl space-y-4 px-3 py-4 sm:px-4 sm:py-6 lg:px-6" data-testid="quiz-results">
       {header}
+      <MarksLockBanner lock={p.lock ?? null} />
 
       {/* Summary: completion, figures, distribution */}
       <section className={`${CARD} rc-rise grid gap-5 p-5 lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,15rem)] lg:items-center`} aria-label="Summary">
@@ -393,7 +399,7 @@ export default function QuizResultsView(p: QuizResultsViewProps) {
 
                 <div className="flex items-center justify-end gap-1">
                   {r.state === "no_mark" ? (
-                    p.canGrade && r.student ? (
+                    isLocked(r) ? <MarksLockBadge lock={p.lock!} /> : p.canGrade && r.student ? (
                       <button type="button" onClick={() => p.onRecord(r.student!)} className={SMALL_SOLID} data-testid={`record-${r.student_id}`}>
                         <ClipboardList className="h-3.5 w-3.5" aria-hidden /> Record marks
                       </button>
@@ -403,7 +409,8 @@ export default function QuizResultsView(p: QuizResultsViewProps) {
                       <button type="button" onClick={() => p.onView(r.submission_id!)} className={ICON_BTN} title="View answers" aria-label={`View ${r.name}'s answers`} data-testid={`view-${r.submission_id}`}>
                         <Eye className="h-4 w-4" aria-hidden />
                       </button>
-                      {p.canGrade && r.state !== "in_progress" ? (
+                      {isLocked(r) ? <MarksLockBadge lock={p.lock!} /> : null}
+                      {p.canGrade && !isLocked(r) && r.state !== "in_progress" ? (
                         r.state === "to_grade" ? (
                           <button type="button" onClick={() => p.onAdjust(r.submission_id!)} className={SMALL_SOLID} data-testid={`grade-${r.submission_id}`}>
                             <PenLine className="h-3.5 w-3.5" aria-hidden /> Grade
@@ -414,7 +421,7 @@ export default function QuizResultsView(p: QuizResultsViewProps) {
                           </button>
                         )
                       ) : null}
-                      {p.canManage ? (
+                      {p.canManage && !isLocked(r) ? (
                         <button
                           type="button"
                           onClick={() => p.onDelete(r)}
