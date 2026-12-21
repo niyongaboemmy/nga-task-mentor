@@ -186,6 +186,11 @@ export interface TableConfig {
   /** Rows under the table: overall, totals, position, conduct, term_comment. */
   summary: string[];
   group_bands: boolean;
+  /**
+   * On a term card, put the result columns (%, grade) in their own heading group
+   * ("Term") beside the marks group ("TERM 2"), as on the official TVET card.
+   */
+  result_group?: boolean;
   not_enrolled: "collapse" | "blank";
   /** Metric key (or "comp") -> format style. */
   formats: Record<string, FormatStyle>;
@@ -210,7 +215,7 @@ export type BlockType =
   | "next_term"
   | "custom_fields";
 
-export type HeaderVariant = "crest_contacts_accreditation" | "government" | "centered";
+export type HeaderVariant = "crest_contacts_accreditation" | "government" | "centered" | "official_table";
 export type SignatureRole = "class_teacher" | "principal" | "head_teacher" | "headmaster" | "parent";
 export type IdentityField = "name" | "class" | "registration" | "year" | "term" | "program";
 

@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/presets.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:46555ad6ad078d27df5ccc37a71e6561fe65272831402a39d6ce01ebcd1e11e3
+// sha256:ff4b1143c15cd1d30faed01843a30aebdde5645ae13dc1097321edb4a66e65f7
 /**
  * Presets (Normal, TVET, Cambridge) and the invented sample classes the
  * Studio previews with and the engine checks run on.
@@ -181,6 +181,7 @@ export const PRESETS: Record<PresetKey, TemplateDefinition> = {
         trailing: [],
         summary: ["totals", "overall", "position", "conduct", "term_comment"],
         group_bands: true,
+        result_group: true,
         not_enrolled: "collapse",
         formats: { total: "auto2", pct: "fixed1", class_avg: "fixed1", overall: "fixed1", comp: "auto2" },
       },

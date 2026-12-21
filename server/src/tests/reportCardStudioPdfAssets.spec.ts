@@ -144,10 +144,9 @@ describe("summary rows", () => {
     const sm = st.summary[1]!;
     const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
     const values = valuesOf(page, "TOTALS");
-    const cols = ["W", "FA", "IA", "CA", "TO", "%"].map((h) => heading(page, h));
-    expect(values).toHaveLength(6);
-    // The term percentage sits under the % column.
-    expect(norm(values[5].str)).toMatch(/^[\d.]+%$/);
+    const cols = ["W", "FA", "IA", "CA", "TO"].map((h) => heading(page, h));
+    // The term percentage is not repeated under the % column: the PERCENTAGE row gives it.
+    expect(values).toHaveLength(5);
     values.forEach((v, i) => expect(Math.abs(centre(v) - centre(cols[i]))).toBeLessThan(1.5));
     const num = (i: number) => Number(norm(values[i].str));
     expect(num(0)).toBeCloseTo(sm.max, 2);
@@ -158,17 +157,20 @@ describe("summary rows", () => {
     expect(num(1) + (sm.parts.IA ?? 0) + num(3)).toBeCloseTo(num(4), 1);
   });
 
-  it("PERCENTAGE and POSITION are centred across the whole term, not under FA", async () => {
+  it("PERCENTAGE and POSITION are centred across the term's marks group, not under FA", async () => {
     const c = computeCase("tvet", { kind: "termly", term: 1 });
     const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
     const fa = heading(page, "FA");
-    const to = heading(page, "C/NYC");
+    // Two heading groups: TERM 1 over the marks, Term over % and C/NYC.
+    expect(heading(page, "TERM 1")).toBeTruthy();
+    expect(Math.abs(centre(heading(page, "Term")) - (centre(heading(page, "%")) + centre(heading(page, "C/NYC"))) / 2)).toBeLessThan(2);
+    const to = heading(page, "TO");
     const half = fa.x + fa.w / 2 - (to.x + to.w / 2);
     expect(Math.abs(half)).toBeGreaterThan(40);
     for (const label of ["PERCENTAGE", "POSITION"]) {
       const values = valuesOf(page, label);
       expect(values).toHaveLength(1);
-      // The cell runs from FA's column to the last one (C/NYC): its middle is midway between the two outer headings' columns.
+      // The cell runs from FA's column to TO, the marks group: its middle is midway between the two outer headings' columns.
       const mid = (centre(fa) + centre(to)) / 2;
       expect(Math.abs(centre(values[0]) - mid)).toBeLessThan(2);
     }
@@ -190,9 +192,31 @@ describe("summary rows", () => {
     c.def.layout.table.leading = [];
     const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
     const values = valuesOf(page, "TOTALS");
-    const last = values[values.length - 2];
+    const last = values[values.length - 1];
     expect(norm(last.str)).toMatch(/^[\d.]+ \/ [\d.]+$/);
     expect(Math.abs(centre(last) - centre(heading(page, "TO")))).toBeLessThan(1.5);
+  });
+});
+
+describe("the official table header", () => {
+  it("draws the school lines, learner details, title and qualification in one table, once each", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    c.def.layout.blocks.find((b: any) => b.type === "header")!.variant = "official_table";
+    const pdf = await renderStudioCardPdf(input(c, c.data.students[0].id));
+    if (process.env.RC_PDF_OUT) require("fs").writeFileSync(require("path").join(process.env.RC_PDF_OUT, "tvet-official-header.pdf"), pdf);
+    const page = pdfLayout(pdf)[0];
+    const find = (re: RegExp) => page.items.filter((i) => !i.rot && re.test(norm(i.str)));
+    const title = find(/^LEARNER'S ASSESSMENT REPORT$/);
+    expect(title).toHaveLength(1);
+    const name = find(/^LEARNER'S NAME:/);
+    const qual = find(/^QUALIFICATION TITLE:/);
+    const ministry = find(/^MINISTRY OF EDUCATION$/);
+    expect(name).toHaveLength(1);
+    expect(qual).toHaveLength(1);
+    // Learner details sit beside the school lines (above the title), the qualification under the title.
+    expect(name[0].y).toBeLessThan(title[0].y);
+    expect(name[0].x).toBeGreaterThan(ministry[0].x + 150);
+    expect(qual[0].y).toBeGreaterThan(title[0].y);
   });
 });
 

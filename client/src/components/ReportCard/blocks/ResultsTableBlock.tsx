@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { SUMMARY, fmt } from "../../../vendor/report-card-engine";
+import { SUMMARY, fmt, resultGroupSize } from "../../../vendor/report-card-engine";
 import type { CohortSubject, PeriodKey, SubjectGroup } from "../../../vendor/report-card-engine";
 import type { BlockRendererProps } from "./types";
 import { cellValue, headerFor, notEnrolledIn, subjectComment } from "./cells";
@@ -50,11 +50,22 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
   const h2: ReactNode[] = [];
   for (const t of periods) {
     const cols = periodCols(t);
-    h1.push(
-      <th key={`g${t}`} colSpan={cols.length} className="grp">
-        {S.term(t)}
-      </th>,
-    );
+    const res = resultGroupSize(T, cols, R.annual);
+    if (res)
+      h1.push(
+        <th key={`g${t}`} colSpan={cols.length - res} className="grp">
+          {S.term(t).toUpperCase()}
+        </th>,
+        <th key={`gr${t}`} colSpan={res} className="grp">
+          {S.termResult}
+        </th>,
+      );
+    else
+      h1.push(
+        <th key={`g${t}`} colSpan={cols.length} className="grp">
+          {S.term(t)}
+        </th>,
+      );
     cols.forEach((k, i) => {
       if (k === NE) {
         h2.push(
@@ -195,6 +206,8 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
   // percentage, position and conduct are centred across the whole term.
   const conductMax = def.structure.conduct_max || 40;
   const wAt = lead.indexOf("weight");
+  // On a term card the PERCENTAGE row already gives the overall percentage: TOTALS does not repeat it under the % column.
+  const overallRow = !R.annual && (T.summary || []).includes("overall");
   for (const key of T.summary || []) {
     const cells: ReactNode[] = [];
     const label = (n: number) =>
@@ -227,7 +240,7 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
               text = wAt >= 0 ? fmt(sm.total, "auto2") : `${fmt(sm.total, "auto2")} / ${fmt(sm.max, "auto2")}`;
               ex = S.explain.totals(sm.n);
             } else if (col === "max") text = fmt(sm.max, "auto2");
-            else if (col === "pct") {
+            else if (col === "pct" && !overallRow) {
               text = fmt(sm.pct, f.overall || "fixed2") + "%";
               ex = S.explain.overall(sm.explain);
             }
@@ -286,7 +299,13 @@ export default function ResultsTableBlock({ ctx }: BlockRendererProps) {
         </td>,
       );
     };
-    for (const t of periods) cellsFor(t, periodCols(t).length);
+    for (const t of periods) {
+      const cols = periodCols(t);
+      // With a result group, the figure sits under the marks group and the result group stays empty.
+      const res = key === "term_comment" ? 0 : resultGroupSize(T, cols, R.annual);
+      cellsFor(t, cols.length - res);
+      if (res) cells.push(<td key={`r-${t}`} className="n sm" colSpan={res} />);
+    }
     if (showAnnual) cellsFor("annual", T.annual.length);
     if (trail.length) cells.push(<td key="trail" colSpan={trail.length} />);
     rows.push(

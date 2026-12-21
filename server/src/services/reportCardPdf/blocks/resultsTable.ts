@@ -1,4 +1,4 @@
-import { METRICS, SUMMARY, bandFallback, fillTokens, fmt, mix, type Block, type CohortSubject } from "../../../vendor/report-card-engine";
+import { METRICS, SUMMARY, bandFallback, fillTokens, fmt, mix, resultGroupSize, type Block, type CohortSubject } from "../../../vendor/report-card-engine";
 import { PDF_STRINGS as S } from "../strings";
 import { drawText, ellipsize, preferredName, px, setDash, textHeight, textWidth, type Ctx, type Laid, type TextStyle } from "../context";
 
@@ -129,7 +129,11 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
   const h2: Cell[] = [];
   for (const t of periods) {
     const cols = periodCols(t);
-    h1.push({ text: S.term(t), kind: "group", span: cols.length, bold: true, align: "center", wrap: false });
+    const res = resultGroupSize(T, cols, R.annual);
+    if (res) {
+      h1.push({ text: S.term(t).toUpperCase(), kind: "group", span: cols.length - res, bold: true, align: "center", wrap: false });
+      h1.push({ text: S.termResult, kind: "group", span: res, bold: true, align: "center", wrap: false });
+    } else h1.push({ text: S.term(t), kind: "group", span: cols.length, bold: true, align: "center", wrap: false });
     for (const k of cols) {
       if (k === "__ne") h2.push({ text: S.notEnrolled, kind: "ne", span: 1, bold: true, align: "center", wrap: true });
       else {
@@ -201,6 +205,8 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
   // the weight column and a total under each component and under the total column;
   // percentage, position and conduct are centred across the whole term.
   const wAt = lead.indexOf("weight");
+  // On a term card the PERCENTAGE row already gives the overall percentage: TOTALS does not repeat it under the % column.
+  const overallRow = !R.annual && (T.summary || []).includes("overall");
   for (const key of T.summary || []) {
     nth++;
     const cells: Cell[] = [];
@@ -225,7 +231,7 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
             value(v == null ? "–" : fmt(v, f.comp || "auto2"));
           } else if (col === "total") value(wAt >= 0 ? fmt(sm.total, "auto2") : `${fmt(sm.total, "auto2")} / ${fmt(sm.max, "auto2")}`);
           else if (col === "max") value(fmt(sm.max, "auto2"));
-          else if (col === "pct") value(`${fmt(sm.pct, f.overall || "fixed2")}%`);
+          else if (col === "pct") value(overallRow ? "" : `${fmt(sm.pct, f.overall || "fixed2")}%`);
           else value("");
         }
       };
@@ -258,7 +264,13 @@ function buildRows(ctx: Ctx): { rows: Row[]; nCols: number; commentCol: number; 
       }
       value(text, n);
     };
-    for (const t of periods) add(t, periodCols(t).length);
+    for (const t of periods) {
+      const cols = periodCols(t);
+      // With a result group, the figure sits under the marks group and the result group stays empty.
+      const res = key === "term_comment" ? 0 : resultGroupSize(T, cols, R.annual);
+      add(t, cols.length - res);
+      blank(res);
+    }
     if (showAnnual) add("annual", T.annual.length);
     blank(trail.length);
     rows.push({ type: "sum", nth, cells });

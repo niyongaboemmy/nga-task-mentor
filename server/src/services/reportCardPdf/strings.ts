@@ -7,6 +7,7 @@
 
 export const PDF_STRINGS = {
   term: (t: number) => `Term ${t}`,
+  termResult: "Term",
   annual: "Annual",
   notEnrolled: "Not enrolled",
   notInAverage: "(not in the average)",

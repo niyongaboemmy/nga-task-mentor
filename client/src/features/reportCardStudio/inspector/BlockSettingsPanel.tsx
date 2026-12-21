@@ -220,6 +220,7 @@ function Settings({ b, edit }: { b: Block; edit: EditBlock }) {
             <p className="rcs-hint">{S.results.totalsNote}</p>
           </div>
           <Toggle id="rcs6-rt-bands" label={S.results.bands} checked={!!tb.group_bands} onChange={(on) => edit(S.results.bandsChanged, (_x, d) => (d.draft.layout.table.group_bands = on))} />
+          <Toggle id="rcs6-rt-result-group" label={S.results.resultGroup} checked={!!tb.result_group} onChange={(on) => edit(S.results.resultGroupChanged, (_x, d) => (d.draft.layout.table.result_group = on))} />
           <div className="rcs-grp">
             <GroupTitle term="not_enrolled">{S.results.notEnrolled}</GroupTitle>
             <Seg

@@ -1,4 +1,5 @@
-import { CREST_LOGO_MAX_WIDTH, headerRuleWidth } from "../../../vendor/report-card-engine";
+import { CREST_LOGO_MAX_WIDTH, FIELD_LABELS, framedHeaderParts, headerRuleWidth } from "../../../vendor/report-card-engine";
+import { identityValues } from "./IdentityBlock";
 import type { BlockRendererProps } from "./types";
 import { Logo, Rule } from "./parts";
 import { CARD_STRINGS as S } from "./strings";
@@ -8,7 +9,65 @@ export default function HeaderBlock({ block: b, ctx }: BlockRendererProps) {
   const t = ctx.theme;
   const sc = ctx.school;
   let inner;
-  if (b.variant === "government") {
+  if (b.variant === "official_table") {
+    // One bordered table: school lines · logo · learner details, the title, then the qualification cells.
+    const parts = framedHeaderParts(ctx.def.layout.blocks);
+    const idn = parts?.identity;
+    const ttl = parts?.title;
+    const val = identityValues(ctx);
+    const labels: Record<string, string> = { ...FIELD_LABELS, ...(idn?.field_labels || {}) };
+    const annual = ctx.R.annual;
+    const q = ctx.data.qualification ?? {};
+    return (
+      <div className="hd oft" data-lines="box">
+        <div className="oft-top">
+          <div className="oft-l">
+            <div>{sc.country_line}</div>
+            <div>{sc.ministry_line}</div>
+            <div>
+              {S.gov.district}: {sc.district}
+            </div>
+            <div data-edit="school.name">{sc.name.toUpperCase()}</div>
+            <div>
+              {S.gov.email}: {sc.email}
+            </div>
+            <div>
+              {S.gov.tel}: {sc.phone}
+            </div>
+          </div>
+          <Logo theme={t} size={58} />
+          <div className="oft-r">
+            {(idn?.fields || []).map((f) => (
+              <div key={f}>
+                <span data-edit={`block:${idn!.id}:field_labels.${f}`}>{(labels[f] || f).toUpperCase()}</span>: {val[f] ?? ""}
+              </div>
+            ))}
+          </div>
+        </div>
+        {ttl ? (
+          <div className="oft-ttl">
+            <span data-edit={`block:${ttl.id}:${annual ? "annual" : "termly"}`}>{annual ? ttl.annual : ttl.termly}</span>
+          </div>
+        ) : null}
+        {parts?.qualification ? (
+          <div className="oft-q">
+            <div>
+              {S.qualification.title}: {q.title}
+            </div>
+            <div>
+              {S.qualification.trade}: {q.trade}
+            </div>
+            <div>
+              {S.qualification.rqf}: {q.rqf}
+            </div>
+            <div>
+              {S.qualification.sector}: {q.sector}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  } else if (b.variant === "government") {
     inner = (
       <div className="hd gov">
         <div className="gov-l">
