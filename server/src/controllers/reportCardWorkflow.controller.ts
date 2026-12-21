@@ -371,19 +371,29 @@ export async function runTransition(req: Request, body: TransitionPayload): Prom
     return results;
 }
 
-/** The audience chosen in the publish dialog, written as each class's own release settings. */
+/**
+ * The audience chosen in the publish dialog. Only a value that differs from
+ * what the class already follows becomes the class's own setting: publishing
+ * without touching the switches leaves the class on the school's settings, so
+ * a later change there still reaches it.
+ */
 async function applyPublishAudience(req: Request, cards: ReportCard[], audience: NonNullable<TransitionPayload["audience"]>) {
-  const patch: Record<string, boolean> = {};
-  if (typeof audience.student === "boolean") patch.audience_student = audience.student;
-  if (typeof audience.parent === "boolean") patch.audience_parent = audience.parent;
-  if (typeof audience.teacher === "boolean") patch.audience_teacher = audience.teacher;
-  if (!Object.keys(patch).length) return;
+  const chosen: Record<string, boolean> = {};
+  if (typeof audience.student === "boolean") chosen.audience_student = audience.student;
+  if (typeof audience.parent === "boolean") chosen.audience_parent = audience.parent;
+  if (typeof audience.teacher === "boolean") chosen.audience_teacher = audience.teacher;
+  if (!Object.keys(chosen).length) return;
   const classes = new Map<string, { class_group_id: number; term: string; academic_year: string }>();
   for (const c of cards) {
     if (c.class_group_id == null) continue;
     classes.set(`${c.class_group_id}|${c.term}|${c.academic_year}`, { class_group_id: c.class_group_id, term: c.term, academic_year: c.academic_year });
   }
-  for (const k of classes.values()) {
+  const release = await releaseResolver([...classes.values()]);
+  const gradeOf = new Map(cards.filter((c) => c.grade_id != null).map((c) => [`${c.class_group_id}|${c.term}|${c.academic_year}`, c.grade_id!]));
+  for (const [key, k] of classes) {
+    const now = release({ ...k, grade_id: gradeOf.get(key) ?? null }).settings;
+    const patch = Object.fromEntries(Object.entries(chosen).filter(([field, value]) => now[field as keyof typeof now] !== value));
+    if (!Object.keys(patch).length) continue;
     const [row] = await ReportCardScopeSetting.findOrCreate({
       where: { scope: "class_group", scope_id: k.class_group_id, term: k.term, academic_year: k.academic_year },
       defaults: { scope: "class_group", scope_id: k.class_group_id, term: k.term, academic_year: k.academic_year } as any,

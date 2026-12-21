@@ -290,7 +290,7 @@ describe("workbench: publish", () => {
     fireEvent.click(await screen.findByLabelText("Select all shown"));
     fireEvent.click(within(screen.getByTestId("bulk-actions")).getByRole("button", { name: /Publish \(1\)/ }));
     const box = await screen.findByTestId("publish-audience");
-    expect(box).toHaveTextContent("Publishing makes the cards official. These switches decide who can open them. You can change them later in Report card settings.");
+    expect(box).toHaveTextContent("Publishing makes the cards official. These switches decide who can open them. A switch you change here is saved for this class only. You can change them later in Report card settings.");
     expect(screen.getByText("1 student left out will be skipped.")).toBeInTheDocument();
     expect(screen.getByTestId("publish-audience-student")).toHaveAttribute("aria-checked", "true");
     expect(screen.getByTestId("publish-audience-parent")).toHaveAttribute("aria-checked", "false");
@@ -298,7 +298,19 @@ describe("workbench: publish", () => {
     fireEvent.click(screen.getByTestId("publish-audience-parent"));
     fireEvent.click(screen.getByTestId("publish-audience-teacher"));
     fireEvent.click(screen.getByTestId("publish-now"));
-    await waitFor(() => expect(api.transition).toHaveBeenCalledWith({ card_ids: [101], action: "publish", audience: { student: true, parent: true, teacher: false } }));
+    await waitFor(() => expect(api.transition).toHaveBeenCalledWith({ card_ids: [101], action: "publish", audience: { parent: true, teacher: false } }));
+  });
+
+  it("sends no audience when no switch was moved, or one was moved and moved back", async () => {
+    api.workbench.mockResolvedValue({ success: true, data: workbench(rows()) });
+    api.transition.mockResolvedValue({ success: true, message: "1 report card updated (publish)", data: { action: "publish", ok: 1, failed: 0, results: [] } });
+    renderWorkbench();
+    fireEvent.click(await screen.findByLabelText("Select all shown"));
+    fireEvent.click(within(screen.getByTestId("bulk-actions")).getByRole("button", { name: /Publish \(1\)/ }));
+    fireEvent.click(await screen.findByTestId("publish-audience-parent"));
+    fireEvent.click(screen.getByTestId("publish-audience-parent"));
+    fireEvent.click(screen.getByTestId("publish-now"));
+    await waitFor(() => expect(api.transition).toHaveBeenCalledWith({ card_ids: [101], action: "publish" }));
   });
 
   it("sends no audience from someone who may not manage the release", async () => {

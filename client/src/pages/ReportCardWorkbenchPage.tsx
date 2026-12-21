@@ -335,7 +335,7 @@ export default function ReportCardWorkbenchPage() {
 
   const run = async (
     action: WorkflowAction,
-    extra: { reason?: string; publish_at?: string | null; audience?: PublishAudience } = {},
+    extra: { reason?: string; publish_at?: string | null; audience?: Partial<PublishAudience> } = {},
     explicit?: WorkbenchStudent[],
   ) => {
     const cards = explicit ?? applicable(action);

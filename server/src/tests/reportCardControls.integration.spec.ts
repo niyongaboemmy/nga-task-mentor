@@ -493,11 +493,22 @@ describe("report card controls", () => {
       expect(res.status).toBe(200);
       expect(res.body.data.ok).toBe(2);
       const row = await ReportCardScopeSetting.findOne({ where: { scope: "class_group", scope_id: CG, ...period } });
-      expect(row).toMatchObject({ audience_student: false, audience_parent: true, audience_teacher: true });
+      // Only the switch that differs from the school's becomes the class's own; the rest keeps following the school.
+      expect(row).toMatchObject({ audience_student: false, audience_parent: null, audience_teacher: null });
       const mine = await myCard();
       expect(mine.status).toBe(403);
       expect(mine.body.code).toBe("AUDIENCE_OFF");
       expect((await pdfOf(cardOf[misId], studentToken)).status).toBe(403);
+    });
+
+    it("publishing with the switches as the class already has them saves nothing for the class", async () => {
+      const row = await ReportCardScopeSetting.findOne({ where: { scope: "class_group", scope_id: CG, ...period } });
+      const before = { s: row!.audience_student, p: row!.audience_parent, t: row!.audience_teacher };
+      expect((await transition("unpublish", [cardOf[misId]], { reason: "Checking the audience again" })).body.data.ok).toBe(1);
+      const res = await transition("publish", [cardOf[misId]], { audience: { student: false, parent: true, teacher: true } });
+      expect(res.body.data.ok).toBe(1);
+      await row!.reload();
+      expect({ s: row!.audience_student, p: row!.audience_parent, t: row!.audience_teacher }).toEqual(before);
     });
 
     it("the publish audience is validated", async () => {

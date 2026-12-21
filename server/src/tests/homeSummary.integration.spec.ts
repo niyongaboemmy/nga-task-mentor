@@ -1,3 +1,4 @@
+import { ReportCardScopeSetting } from "../models";
 import request from "supertest";
 import axios from "axios";
 import jwt from "jsonwebtoken";
@@ -1053,6 +1054,30 @@ describe("edge cases", () => {
       expect(JSON.stringify(res.body)).not.toContain("Zedwrongperson");
     } finally {
       await sequelize.query("DELETE FROM report_cards WHERE id = ?", { replacements: [card] });
+    }
+  });
+});
+
+describe("learner: a published report card", () => {
+  const P = { term: "Home Card Term", academic_year: "2094 - 2095" };
+  const CARD_CLASS = 990_771;
+  const told = async () => ((await summaryFor("student1")).body.updates as any[]).filter((u) => u.kind === "report_card_published" && u.title.includes(P.term)).length;
+
+  it("is announced only while the student can open it", async () => {
+    const card = await insert("report_cards", { uuid: crypto.randomUUID(), student_id: ids.student1, ...P, class_group_id: CARD_CLASS, status: "published", published_at: new Date() });
+    const set = (sql: string, replacements: unknown[]) => sequelize.query(sql, { replacements });
+    try {
+      expect(await told()).toBe(1);
+      await set("UPDATE report_cards SET view_hold = 1 WHERE id = ?", [card]);
+      expect(await told()).toBe(0);
+      await set("UPDATE report_cards SET view_hold = 0 WHERE id = ?", [card]);
+      await ReportCardScopeSetting.create({ scope: "class_group", scope_id: CARD_CLASS, ...P, audience_student: false } as any);
+      expect(await told()).toBe(0);
+      await ReportCardScopeSetting.destroy({ where: { scope_id: CARD_CLASS } });
+      expect(await told()).toBe(1);
+    } finally {
+      await ReportCardScopeSetting.destroy({ where: { scope_id: CARD_CLASS } });
+      await set("DELETE FROM report_cards WHERE id = ?", [card]);
     }
   });
 });
