@@ -38,6 +38,8 @@ import {
   type ManualAssessment,
 } from "../../services/manualAssessmentApi";
 import Tooltip from "../ui/Tooltip";
+import { MarksLockBadge, MarksLockBanner } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import ConfirmDialog from "../ui/ConfirmDialog";
 
 export interface StudentEntry {
@@ -172,6 +174,10 @@ export default function ManualScoreEntry({
   const [showKeys, setShowKeys] = useState(false);
   const inputRefs = useRef<Record<number, HTMLElement | null>>({});
   const maxScore = parseFloat(String(assessment.max_score));
+  // Marks on approved/published report cards are shown, never typed over.
+  const { lock, loading: lockLoading, misLocked } = useMarksLock("manual", assessment.id);
+  const open = useMemo(() => students.filter((s) => !lock?.mis_ids.includes(s.student_id)), [students, lock]);
+  const allLocked = !!lock && students.length > 0 && open.length === 0;
 
   // Brief highlight on an input that was capped at the max, so the clamp
   // reads as deliberate instead of a silent rewrite of what was typed.
@@ -207,7 +213,7 @@ export default function ManualScoreEntry({
     void load();
   }, [load]);
 
-  const unsavedIds = useMemo(() => changedIds(book, saved), [book, saved]);
+  const unsavedIds = useMemo(() => changedIds(book, saved).filter((id) => !lock?.mis_ids.includes(id)), [book, saved, lock]);
   const unsaved = unsavedIds.length;
   useEffect(() => onDirtyChange?.(unsaved), [unsaved, onDirtyChange]);
 
@@ -281,14 +287,16 @@ export default function ManualScoreEntry({
   const focusRow = useCallback(
     (fromId: number, step: 1 | -1) => {
       const i = visible.findIndex((s) => s.student_id === fromId);
-      const next = visible[i + step];
+      let j = i + step;
+      while (visible[j] && lock?.mis_ids.includes(visible[j].student_id)) j += step;
+      const next = visible[j];
       if (next) {
         const el = inputRefs.current[next.student_id];
         el?.focus();
         if (el instanceof HTMLInputElement) el.select();
       }
     },
-    [visible],
+    [visible, lock],
   );
 
   // A column pasted from a spreadsheet fills this row and the ones below it.
@@ -302,7 +310,7 @@ export default function ManualScoreEntry({
     const updates: MarkBook = {};
     targets.forEach((s, i) => {
       const c = cells[i];
-      if (c) updates[s.student_id] = c;
+      if (c && !misLocked(s.student_id)) updates[s.student_id] = c;
     });
     const filled = Object.keys(updates).length;
     const skipped = targets.length - filled;
@@ -314,7 +322,8 @@ export default function ManualScoreEntry({
   };
 
   const handleSave = async () => {
-    const { scores, kept, invalid } = savePayload(book, saved, maxScore);
+    const editable = Object.fromEntries(Object.entries(book).filter(([id]) => !misLocked(id)));
+    const { scores, kept, invalid } = savePayload(editable, saved, maxScore);
     if (invalid.length) {
       const who = students.find((s) => s.student_id === invalid[0])?.name ?? `#${invalid[0]}`;
       toast.error(`${who}: the mark must be between 0 and ${maxScore}.`);
@@ -370,8 +379,8 @@ export default function ManualScoreEntry({
   }, [unsaved]);
 
   const fillRemainingWithMax = () => {
-    const ids = students.filter((s) => !isRecorded(book[s.student_id])).map((s) => s.student_id);
-    if (!ids.length) return toast.info("Every student already has a mark.");
+    const ids = open.filter((s) => !isRecorded(book[s.student_id])).map((s) => s.student_id);
+    if (!ids.length) return toast.info("Every student whose marks are open already has a mark.");
     setBook((b) => ({ ...b, ...Object.fromEntries(ids.map((id) => [id, { score: String(maxScore), status: "scored" as const }])) }));
     toast.success(`Filled ${ids.length} empty mark${ids.length === 1 ? "" : "s"} with the maximum (${maxScore}).`);
   };
@@ -447,7 +456,11 @@ export default function ManualScoreEntry({
           />
         </div>
 
-        {draft && !loading && (
+        <MarksLockBanner lock={lock} className="!rounded-xl !px-3 !py-2 !text-xs">
+          {!allLocked && `${open.length} of ${students.length} students can still be marked.`}
+        </MarksLockBanner>
+
+        {draft && !loading && !lockLoading && !allLocked && (
           <div role="status" data-testid="draft-banner" className="flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
             <RotateCcw className="h-3.5 w-3.5 flex-shrink-0" aria-hidden />
             <span className="flex-1 min-w-[12rem]">
@@ -496,6 +509,7 @@ export default function ManualScoreEntry({
               className="w-full pl-8 pr-3 py-1.5 rounded-lg text-xs bg-white dark:bg-white/[0.05] border border-gray-200 dark:border-white/[0.1] text-text-primary-light dark:text-slate-200 placeholder:text-gray-400 dark:placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500/50 transition-all"
             />
           </div>
+          {!allLocked && (<>
           <button
             onClick={fillRemainingWithMax}
             title={`Fill every empty mark with the maximum (${maxScore})`}
@@ -524,6 +538,7 @@ export default function ManualScoreEntry({
               <Eraser className="w-3.5 h-3.5" />
             </button>
           </Tooltip>
+          </>)}
         </div>
         {showKeys && (
           <ul data-testid="marks-tips" className="grid gap-1 rounded-xl bg-gray-50 px-3 py-2 text-[11px] text-text-secondary-light dark:bg-white/[0.04] dark:text-slate-300 sm:grid-cols-2">
@@ -537,7 +552,7 @@ export default function ManualScoreEntry({
 
       {/* Students */}
       <div className={`px-4 py-3 space-y-2 ${isPage ? "bg-white dark:bg-panel-dark" : "flex-1 overflow-y-auto"}`}>
-        {loading ? (
+        {loading || lockLoading ? (
           <div className="space-y-2" data-testid="marks-skeleton">
             {Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} />)}
           </div>
@@ -619,6 +634,14 @@ export default function ManualScoreEntry({
                   </p>
                 </div>
 
+                {misLocked(id) ? (
+                  <div className="flex flex-shrink-0 items-center gap-2" data-testid={`locked-${id}`}>
+                    <span className="text-sm font-semibold tabular-nums text-text-primary-light dark:text-white">
+                      {status !== "scored" ? STATUS_META[status].label : val === "" ? "No mark" : `${val} / ${maxScore}`}
+                    </span>
+                    <MarksLockBadge lock={lock} />
+                  </div>
+                ) : (
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   {status === "scored" ? (
                     <div
@@ -718,6 +741,7 @@ export default function ManualScoreEntry({
                     })}
                   </div>
                 </div>
+                )}
               </motion.div>
             );
           })
@@ -733,10 +757,15 @@ export default function ManualScoreEntry({
             {saving ? "Saving…" : unsaved ? (
               <span className="font-semibold text-orange-600 dark:text-orange-300">{unsaved} unsaved change{unsaved === 1 ? "" : "s"}</span>
             ) : loading ? "" : (
-              <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5 text-blue-600" /> All changes saved</span>
+              allLocked ? "Read-only" : <span className="inline-flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5 text-blue-600" /> All changes saved</span>
             )}
           </span>
-          {onCancel && (
+          {onCancel && allLocked && (
+            <button type="button" onClick={onCancel} className="ml-auto rounded-full border border-gray-200 px-5 py-2.5 text-sm font-medium dark:border-white/[0.08] dark:text-slate-200">
+              Close
+            </button>
+          )}
+          {onCancel && !allLocked && (
             <button
               onClick={() => (unsaved ? setConfirmCancelOpen(true) : onCancel())}
               className="flex-1 sm:flex-none sm:px-5 py-2.5 rounded-xl text-sm font-medium bg-white dark:bg-white/[0.04] border border-gray-200 dark:border-white/[0.08] text-text-secondary-light dark:text-slate-400 hover:bg-gray-100 dark:hover:bg-white/[0.08] transition-all"
@@ -744,7 +773,7 @@ export default function ManualScoreEntry({
               Cancel
             </button>
           )}
-          <button
+          {!allLocked && <button
             onClick={() => void handleSave()}
             disabled={saving || loading || loadFailed || unsaved === 0}
             data-testid="save-marks"
@@ -752,7 +781,7 @@ export default function ManualScoreEntry({
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
             {saving ? "Saving…" : unsaved ? `Save ${unsaved} change${unsaved === 1 ? "" : "s"}` : "Saved"}
-          </button>
+          </button>}
         </div>
       </div>
 

@@ -1,3 +1,4 @@
+import { markRefusal, MARKS_APPROVED } from "../services/approvalLock";
 import { marksHeld } from "../services/marksHold";
 import crypto from "crypto";
 import { enterTenant, resolveTenant } from "../tenancy/request";
@@ -629,6 +630,9 @@ export const submit = async (req: Request, res: Response) => {
   if (submission.status !== "in_progress") {
     return tmcodeError(res, 409, "ATTEMPT_TIME_EXPIRED", "This attempt is already closed.");
   }
+
+  const locked = await markRefusal("quiz", Number(submission.quiz_id), [Number(submission.student_id)], "own");
+  if (locked) return tmcodeError(res, 423, MARKS_APPROVED, locked);
 
   const listed = parsed.data.final;
   const snaps = listed.length

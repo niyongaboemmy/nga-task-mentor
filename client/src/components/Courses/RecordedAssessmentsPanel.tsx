@@ -1,3 +1,5 @@
+import { MarksLockBadge } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
@@ -8,6 +10,7 @@ import {
   ChevronDown,
   ClipboardList,
   Gauge,
+  Lock,
   PencilLine,
   RefreshCw,
   Search,
@@ -84,6 +87,8 @@ function AssessmentRow({
   showLinkedProjects?: boolean;
 }) {
   const [search, setSearch] = useState("");
+  const { lock } = useMarksLock("manual", assessment.id, canEdit && assessment.kind === "manual");
+  const allLocked = !!lock && students.length > 0 && students.every((s) => lock.mis_ids.includes(s.id));
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -137,6 +142,7 @@ function AssessmentRow({
           </p>
         </div>
 
+        <MarksLockBadge lock={lock} />
         <div className="hidden sm:block w-40">
           <Progress done={assessment.markedCount} total={assessment.rosterSize} />
         </div>
@@ -191,8 +197,8 @@ function AssessmentRow({
                     to={`/grades/${assessment.id}/marks`}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap"
                   >
-                    <PencilLine className="w-3.5 h-3.5" />
-                    {assessment.markedCount === 0 ? "Enter marks" : "Edit marks"}
+                    {allLocked ? <Lock className="w-3.5 h-3.5" /> : <PencilLine className="w-3.5 h-3.5" />}
+                    {allLocked ? "View marks" : assessment.markedCount === 0 ? "Enter marks" : "Edit marks"}
                   </Link>
                 )}
               </div>

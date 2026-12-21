@@ -1,3 +1,4 @@
+import { markRefusal, MARKS_APPROVED } from "../services/approvalLock";
 import { isActiveUser } from "../utils/activeUsers";
 import zlib from "zlib";
 import { Request, Response } from "express";
@@ -1487,6 +1488,8 @@ export const submitLink = async (req: Request, res: Response) => {
     return tmcodeError(res, 409, "ASSIGNMENT_COMPLETED", "This assignment is completed; it no longer accepts submissions.");
   }
   if (!activity.open) return tmcodeError(res, 409, "ACTIVITY_CLOSED", "This activity is closed.");
+  const locked = await markRefusal(link.activity_type === "manual_assessment" ? "manual" : link.activity_type, link.activity_id, [p.owner_id], "own");
+  if (locked) return tmcodeError(res, 423, MARKS_APPROVED, locked);
 
   let revision: ProjectRevision | null = null;
   let commit: string | null = null;
@@ -1672,6 +1675,8 @@ export const withdrawProject = async (req: Request, res: Response) => {
       return tmcodeError(res, 409, "ASSIGNMENT_COMPLETED", "This assignment is completed; it can't be changed any more.");
     }
     if (activity && !activity.open) return tmcodeError(res, 409, "ACTIVITY_CLOSED", "This assignment is closed.");
+    const locked = await markRefusal("assignment", link.activity_id, [p.owner_id], "own");
+    if (locked) return tmcodeError(res, 423, MARKS_APPROVED, locked);
   }
   const result = await reopenProject(p, Number(req.user.id));
   if (!result.ok) return tmcodeError(res, 409, result.code, result.message);
@@ -1698,6 +1703,8 @@ export const returnProject = async (req: Request, res: Response) => {
     // Same answer for "not there" and "not yours".
     return tmcodeError(res, 404, "PROJECT_NOT_FOUND", "Project not found.");
   }
+  const locked = await markRefusal("assignment", link!.activity_id, [p.owner_id]);
+  if (locked) return tmcodeError(res, 423, MARKS_APPROVED, locked);
   const result = await reopenProject(p, Number(req.user.id));
   if (!result.ok) return tmcodeError(res, 409, result.code, result.message);
   publishEvent(

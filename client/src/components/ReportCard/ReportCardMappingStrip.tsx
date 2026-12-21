@@ -4,6 +4,7 @@ import AssessmentMappingControl from "./AssessmentMappingControl";
 import TemplatePreviewButton from "./templates/TemplatePreviewButton";
 import { useSubjectMapping } from "../../hooks/useSubjectMapping";
 import { toast } from "react-toastify";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import { toastWithUndo } from "../ui/UndoToast";
 import type { AssessmentType } from "../../services/reportCardApi";
 
@@ -15,6 +16,7 @@ import type { AssessmentType } from "../../services/reportCardApi";
  */
 export default function ReportCardMappingStrip({ subjectId, kind, assessmentId }: { subjectId: number; kind: AssessmentType; assessmentId: number }) {
   const m = useSubjectMapping(subjectId);
+  const { lock } = useMarksLock(kind, assessmentId);
   const category = m.categoryOf(kind, assessmentId);
   const meta = m.structure.categories.find((c) => c.key === category);
   const tvet = m.builder === "tvet";
@@ -71,7 +73,7 @@ export default function ReportCardMappingStrip({ subjectId, kind, assessmentId }
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <AssessmentMappingControl category={category} saving={m.saving} onChange={(c) => void change(c)} className={category ? "" : "rounded-full ring-2 ring-orange-400/70"} />
+        <AssessmentMappingControl lock={lock} category={category} saving={m.saving} onChange={(c) => void change(c)} className={category ? "" : "rounded-full ring-2 ring-orange-400/70"} />
         <TemplatePreviewButton builder={m.builder} />
         <Link
           to={`/grades/subjects/${subjectId}`}

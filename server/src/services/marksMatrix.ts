@@ -35,6 +35,8 @@ export interface MatrixMarkIn {
 export interface MatrixCell {
   state: CellState;
   score: number | null;
+  /** On an approved or published report card: can't be typed or changed. */
+  locked?: true;
 }
 
 export interface MatrixAssessment extends MatrixAssessmentIn {
@@ -73,6 +75,8 @@ export function buildMatrix(input: {
   categoryOrder: string[];
   /** Which kinds the caller may type a mark into. */
   canEdit: Partial<Record<MatrixKind, boolean>>;
+  /** "kind:id|student" of marks held by an approved or published card. */
+  locked?: Set<string>;
 }): MarksMatrix {
   const order = new Map(input.categoryOrder.map((c, i) => [c, i]));
   const rank = (c: string | null) => (c == null ? 1000 : OPTIONAL_CATEGORIES.has(c) ? 900 : (order.get(c) ?? 800));
@@ -112,6 +116,7 @@ export function buildMatrix(input: {
       let cell: MatrixCell;
       if (m) cell = { state: m.state, score: m.state === "scored" ? Number(m.score) : null };
       else cell = { state: a.closed ? "missing" : "upcoming", score: null };
+      if (input.locked?.has(`${a.key}|${s.student_id}`)) cell.locked = true;
       cells[a.key] = cell;
       const counted = !a.optional;
       if (cell.state === "missing") {

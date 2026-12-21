@@ -1,3 +1,5 @@
+import { MarksLockBadge } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import React, { useState, useEffect } from "react";
 import UserAvatar from "../ui/UserAvatar";
 import { motion } from "framer-motion";
@@ -186,6 +188,7 @@ const AssignmentCard: React.FC<AssignmentCardProps> = ({
   onStatusChange,
 }) => {
   const { can, canManageOwned } = usePermissions();
+  const { lock } = useMarksLock("assignment", Number(assignment.id), canManage);
   const isStudent = can("SUBMISSIONS_CREATE");
 
   // Find the student's submission and its grade
@@ -262,6 +265,7 @@ const AssignmentCard: React.FC<AssignmentCardProps> = ({
             </div>
 
             <div className="flex flex-row items-start sm:items-end gap-2 sm:gap-2 self-start sm:self-auto">
+              <MarksLockBadge lock={lock} className="self-center" />
               {/* Status toggle - Enhanced mobile sizing */}
               <AssignmentStatusToggle
                 assignmentId={assignment.id}
@@ -269,6 +273,7 @@ const AssignmentCard: React.FC<AssignmentCardProps> = ({
                 onStatusChange={handleStatusChange}
                 canManage={
                   canManage &&
+                  !lock &&
                   canManageOwned(assignment.created_by, "ASSIGNMENTS_MANAGE_ANY")
                 }
                 variant="select"

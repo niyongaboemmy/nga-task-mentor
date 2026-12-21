@@ -1,3 +1,5 @@
+import { MarksLockBadge, MarksLockBanner } from "../components/ui/MarksLock";
+import { useMarksLock } from "../hooks/useMarksLock";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { QRCodeSVG } from "qrcode.react";
@@ -91,6 +93,8 @@ const PaperSheetsPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<PaperSaveResult[] | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Students whose mark is on an approved/published report card: no new sheet, no new result.
+  const { lock, localLocked } = useMarksLock("quiz", id);
 
   useEffect(() => {
     (async () => {
@@ -157,7 +161,7 @@ const PaperSheetsPage: React.FC = () => {
     );
   };
 
-  const good = sheets.filter((s) => s.result.ok && !s.problem);
+  const good = sheets.filter((s) => s.result.ok && !s.problem && !localLocked(s.result.studentId));
   const toCheck = good.reduce((n, s) => n + (s.result.answers ?? []).filter((a) => a.status !== "ok").length, 0);
 
   const save = async () => {
@@ -186,7 +190,7 @@ const PaperSheetsPage: React.FC = () => {
     );
   }
   if (!spec) return <div className="p-6 text-sm text-slate-600 dark:text-slate-300">Preparing the answer sheets…</div>;
-  const printable = students.filter((s) => chosen.has(s.id));
+  const printable = students.filter((s) => chosen.has(s.id) && !localLocked(s.id));
 
   return (
     <div className="space-y-5 p-4 sm:p-6">
@@ -200,6 +204,7 @@ const PaperSheetsPage: React.FC = () => {
             {spec.questions.length > CAPACITY ? ` Only the first ${CAPACITY} fit on a sheet.` : ""}
           </p>
         </header>
+        <MarksLockBanner lock={lock}>Their sheets can't be saved.</MarksLockBanner>
         <div className="flex gap-1" role="tablist">
           {(["print", "scan"] as const).map((t) => (
             <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
@@ -228,7 +233,7 @@ const PaperSheetsPage: React.FC = () => {
               {students.map((s) => (
                 <li key={s.id}>
                   <label className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100">
-                    <input type="checkbox" checked={chosen.has(s.id)} onChange={(e) => setChosen((c) => { const n = new Set(c); if (e.target.checked) n.add(s.id); else n.delete(s.id); return n; })} />
+                    <input type="checkbox" disabled={localLocked(s.id)} checked={chosen.has(s.id) && !localLocked(s.id)} onChange={(e) => setChosen((c) => { const n = new Set(c); if (e.target.checked) n.add(s.id); else n.delete(s.id); return n; })} />
                     {s.name}
                   </label>
                 </li>
@@ -275,6 +280,7 @@ const PaperSheetsPage: React.FC = () => {
             <article key={`${s.file}-${si}`} className="rounded-2xl border border-slate-200 p-4 dark:border-slate-700" data-testid="paper-review">
               <header className="mb-2 flex flex-wrap items-center gap-2">
                 <strong className="text-slate-900 dark:text-white">{s.result.studentId ? nameOf.get(s.result.studentId) ?? `Student ${s.result.studentId}` : s.file}</strong>
+                {localLocked(s.result.studentId) && <MarksLockBadge lock={lock} />}
                 {s.problem ? <span className="text-sm text-rose-700 dark:text-rose-300">{s.problem}</span> : <span className="text-xs text-slate-500 dark:text-slate-400">{s.file}</span>}
               </header>
               {!s.problem && (

@@ -1,3 +1,5 @@
+import { MarksLockBanner } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import React, { useState, useEffect } from "react";
 import { AiModeBadge } from "../ai/AiControls";
 import { LearningOutcomesPanel } from "../competency/LearningOutcomesPanel";
@@ -57,7 +59,9 @@ const QuizHeader: React.FC<{
   onResetAllSubmissions?: () => void;
   /** Creator or super admin: settings, status, questions, resets. */
   canManage: boolean;
-}> = ({ quiz, questions, editing, onEdit, onNavigate, onResetAllSubmissions, canManage }) => {
+  /** Its marks are on report cards: read-only for the creator too. */
+  locked: boolean;
+}> = ({ quiz, questions, editing, onEdit, onNavigate, onResetAllSubmissions, canManage, locked }) => {
   const navigate = useNavigate();
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -111,7 +115,7 @@ const QuizHeader: React.FC<{
                     <h1 className="text-xl md:text-2xl font-bold text-text-primary-light dark:text-text-primary-dark">
                       {quiz.title}
                     </h1>
-                    {!canManage && (
+                    {!canManage && !locked && (
                       <span
                         className="inline-flex items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-xs font-medium text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300"
                         title="Only the quiz's creator or a super admin can edit it or change its status"
@@ -579,7 +583,7 @@ const QuestionCard: React.FC<{
         </div>
         <div className="flex gap-2 sm:ml-4">
           {/* Drag Handle */}
-          {!editing && !isReordering && (
+          {!readOnly && !editing && !isReordering && (
             <div
               className="p-2 text-gray-400 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/50 rounded-xl transition-all duration-200 cursor-grab active:cursor-grabbing focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50 hover:scale-110 transform"
               onMouseDown={(e) => {
@@ -710,8 +714,11 @@ export const QuizView: React.FC<QuizViewProps> = ({ quizId }) => {
 
   const { canManageOwned } = usePermissions();
   // Co-teachers can open the quiz; only its creator or a super admin manages it.
+  // Marks on approved/published report cards close the quiz for everyone.
+  const { lock } = useMarksLock("quiz", quizId);
   const canManage =
     !!currentQuiz &&
+    !lock &&
     (currentQuiz.can_manage ??
       canManageOwned(currentQuiz.created_by, "QUIZZES_MANAGE_ANY"));
 
@@ -941,6 +948,7 @@ export const QuizView: React.FC<QuizViewProps> = ({ quizId }) => {
     <div className="min-h-screen">
       <div className="">
         <div className="space-y-4">
+          <MarksLockBanner lock={lock} />
           {/* Quiz Header */}
           {editing ? (
             <div className="animate-fade-in">
@@ -961,6 +969,7 @@ export const QuizView: React.FC<QuizViewProps> = ({ quizId }) => {
                 onNavigate={navigate}
                 onResetAllSubmissions={() => setShowResetConfirm(true)}
                 canManage={canManage}
+                locked={!!lock}
               />
             </div>
           )}

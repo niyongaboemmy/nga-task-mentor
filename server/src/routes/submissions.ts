@@ -33,7 +33,7 @@ router.post(
   trackOnSuccess("tm.assignment.submit", (req) => ({
     assignment_id: intOrNull(req.params.assignmentId),
   })),
-  guard("mark", ownWork("assignment", { param: "assignmentId" })), createSubmission,
+  guard("own", ownWork("assignment", { param: "assignmentId" })), createSubmission,
 );
 
 // Submissions grouped by subject + type, role-scoped, paginated (redesigned page)

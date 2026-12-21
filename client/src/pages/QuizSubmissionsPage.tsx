@@ -1,3 +1,4 @@
+import { useMarksLock } from "../hooks/useMarksLock";
 import QuizResultsView from "../components/Quizzes/results/QuizResultsView";
 import { buildRows, buildStats } from "../components/Quizzes/results/model";
 import UserAvatar from "../components/ui/UserAvatar";
@@ -56,6 +57,7 @@ const QuizSubmissionsPage: React.FC = () => {
     !!quiz &&
     (quiz.can_manage ?? canManageOwned(quiz.created_by, "QUIZZES_MANAGE_ANY"));
   const canGrade = !!quiz && (quiz.can_grade ?? canManage);
+  const { lock, localLocked } = useMarksLock("quiz", Number(quizId));
   const [submissions, setSubmissions] = useState<QuizSubmission[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -201,7 +203,7 @@ const QuizSubmissionsPage: React.FC = () => {
           )
           .map((s) => s.student_id),
       );
-      setEnrolledStudents(studentsRes.data.filter((s) => !gradedIds.has(s.id)));
+      setEnrolledStudents(studentsRes.data.filter((s) => !gradedIds.has(s.id) && !localLocked(s.id)));
       const questions = questionsRes.data;
       setManualQuestions(questions);
       const initial: Record<number, number> = {};
@@ -258,6 +260,7 @@ const QuizSubmissionsPage: React.FC = () => {
         rosterLoading={rosterLoading}
         canGrade={canGrade}
         canManage={canManage}
+        lock={lock}
         viewOnly={!!quiz && !canGrade}
         deletingId={deletingId}
         resettingAll={resettingAll}

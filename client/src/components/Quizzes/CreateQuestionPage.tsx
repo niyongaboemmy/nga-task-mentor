@@ -1,3 +1,5 @@
+import { MarksLockedPage } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Check, ChevronRight, ChevronLeft, X } from "lucide-react";
@@ -137,6 +139,7 @@ export const CreateQuestionPage: React.FC<CreateQuestionPageProps> = ({
   quizId,
 }) => {
   const navigate = useNavigate();
+  const { lock } = useMarksLock("quiz", quizId);
   const dispatch = useDispatch<AppDispatch>();
 
   const [loading, setLoading] = useState(false);
@@ -389,6 +392,8 @@ export const CreateQuestionPage: React.FC<CreateQuestionPageProps> = ({
         return null;
     }
   };
+
+  if (lock) return <MarksLockedPage lock={lock} title="Create question" backTo={`/quizzes/${quizId}`} />;
 
   return (
     <div className="pb-8 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 mt-6">

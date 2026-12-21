@@ -101,7 +101,7 @@ router.post(
   submissionFile,
   authorizePermission("SUBMISSIONS_CREATE"),
   trackOnSuccess("tm.assignment.submit", (req) => ({ assignment_id: intOrNull(req.params.id) })),
-  guard("mark", ownWork("assignment", { param: "id" })), submitAssignment,
+  guard("own", ownWork("assignment", { param: "id" })), submitAssignment,
 );
 
 // Get submissions for an assignment - Students see only their own (controller-scoped),

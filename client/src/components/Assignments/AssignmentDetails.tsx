@@ -1,3 +1,5 @@
+import { MarksLockBanner } from "../ui/MarksLock";
+import { useMarksLock } from "../../hooks/useMarksLock";
 import { MarksScopeBadge, MarksScopeMenu } from "./MarksScope";
 import React, { useState, useEffect, useCallback } from "react";
 import { AiModeBadge } from "../ai/AiControls";
@@ -335,7 +337,16 @@ const AssignmentDetails = () => {
   // Only the assignment's creator or a super admin may edit it or change its
   // status; any teacher of its subject may grade its submissions.
   const canViewAllSubmissions = can(["ASSIGNMENTS_VIEW_SUBMISSIONS", "SUBMISSIONS_VIEW_ALL"]);
+  // Marks on approved/published report cards: the assignment itself is closed,
+  // and so is the mark of each student whose card holds it.
+  const { lock, localLocked, misLocked } = useMarksLock("assignment", Number(assignmentId), canViewAllSubmissions);
+  const submissionLocked = (s: unknown) => {
+    const x = s as { _isPlaceholder?: boolean; student_id?: unknown; student?: { id?: unknown } } | null;
+    const id = x?.student?.id ?? x?.student_id;
+    return x?._isPlaceholder ? misLocked(id) : localLocked(id);
+  };
   const canManageAssignment =
+    !lock &&
     can("ASSIGNMENTS_EDIT") &&
     (assignment?.can_manage ??
       canManageOwned(assignment?.created_by, "ASSIGNMENTS_MANAGE_ANY"));
@@ -558,6 +569,8 @@ const AssignmentDetails = () => {
           <ArrowLeft className="w-3.5 h-3.5" />
           <span className="text-xs font-medium">Back</span>
         </button>
+
+        <MarksLockBanner lock={lock} />
 
         {/* Clean Header */}
         <div className="bg-card-light dark:bg-card-dark/30 rounded-2xl shadow-sm border border-white dark:border-border-dark/30 overflow-hidden">
@@ -921,7 +934,8 @@ const AssignmentDetails = () => {
             assignment={assignment}
             formatDate={formatDate}
             getSubmissionStatusColor={getSubmissionStatusColor}
-            canManageAssignment={canGradeSubmissions}
+            canManageAssignment={canGradeSubmissions && !submissionLocked(selectedSubmission)}
+            marksLock={submissionLocked(selectedSubmission) ? lock : null}
             showGradingLockedNotice={canViewAllSubmissions && !canGradeSubmissions}
             onGradeSubmission={handleGradeSubmission}
             onMarkSubmitted={handleMarkSubmitted}

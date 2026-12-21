@@ -128,7 +128,7 @@ router.post(
   "/:id/submit",
   authorizePermission("QUIZZES_ATTEMPT"),
   trackOnSuccess("tm.quiz.submit", (req) => ({ quiz_id: intOrNull(req.params.id) })),
-  submitQuizAttempt,
+  guard("own", ownWork("quiz", { param: "id" })), submitQuizAttempt,
 );
 router.get(
   "/:id/results",
@@ -204,7 +204,7 @@ router.post(
 );
 
 // Quiz submission routes
-router.post("/submissions", authorizePermission("QUIZZES_ATTEMPT"), guard("mark", ownWork("quiz", { body: "quiz_id" })), createQuizSubmission);
+router.post("/submissions", authorizePermission("QUIZZES_ATTEMPT"), guard("own", ownWork("quiz", { body: "quiz_id" })), createQuizSubmission);
 router.patch(
   "/submissions/:id",
   authorizePermission("QUIZZES_ATTEMPT", "QUIZZES_GRADE"),
@@ -225,7 +225,7 @@ router.delete(
   authorizePermission("QUIZZES_DELETE"),
   guard("assessment", byParam("quiz", "quizId")), deleteAllQuizSubmissions,
 );
-router.post("/:quizId/start", authorizePermission("QUIZZES_ATTEMPT"), guard("mark", ownWork("quiz", { param: "quizId" })), startQuizAttempt);
+router.post("/:quizId/start", authorizePermission("QUIZZES_ATTEMPT"), guard("own", ownWork("quiz", { param: "quizId" })), startQuizAttempt);
 router.get(
   "/attempts/:submissionId",
   authorizePermission("QUIZZES_ATTEMPT"),
@@ -241,12 +241,12 @@ router.get(
 router.post(
   "/attempts/:submissionId/questions/:questionId/answer",
   authorizePermission("QUIZZES_ATTEMPT"),
-  submitQuestionAnswer,
+  guard("own", quizSubmission("submissionId")), submitQuestionAnswer,
 );
 router.post(
   "/attempts/:submissionId/submit-all",
   authorizePermission("QUIZZES_ATTEMPT"),
-  submitAllAnswers,
+  guard("own", quizSubmission("submissionId")), submitAllAnswers,
 );
 
 // Student quiz history

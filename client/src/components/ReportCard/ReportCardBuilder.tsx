@@ -1,3 +1,5 @@
+import { MarksLockBadge } from "../ui/MarksLock";
+import { useMarksLocks, type MarksLock } from "../../hooks/useMarksLock";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -321,11 +323,14 @@ function DroppedItem({
   item,
   onRemove,
   kindLabel,
+  lock = null,
 }: {
   item: AssessmentDragItem;
   onRemove: (dndId: string) => void;
   /** What kind of work it is (Homework, Midterm, Quiz...), for the weights inside the category. */
   kindLabel?: string;
+  /** On approved/published cards: it stays where it is. */
+  lock?: MarksLock | null;
 }) {
   const isManual = item.assessment_type === "manual";
   return (
@@ -351,7 +356,7 @@ function DroppedItem({
           {kindLabel ?? "Manual"}
         </span>
       )}
-      <Tooltip label="Remove from category">
+      {lock ? <MarksLockBadge lock={lock} /> : <Tooltip label="Remove from category">
         <button
           onClick={() => onRemove(item.dndId)}
           className="opacity-70 group-hover:opacity-100 transition-opacity p-0.5 rounded-full hover:bg-orange-100 dark:hover:bg-orange-500/20 text-gray-400 dark:text-slate-400 hover:text-orange-600 dark:hover:text-orange-400"
@@ -359,7 +364,7 @@ function DroppedItem({
         >
           <X className="w-3.5 h-3.5" />
         </button>
-      </Tooltip>
+      </Tooltip>}
     </motion.div>
   );
 }
@@ -374,6 +379,7 @@ function CategoryDropZone({
   weightText,
   hint,
   kindOf,
+  lockFor,
   footer,
 }: {
   category: AssessmentCategory;
@@ -383,6 +389,7 @@ function CategoryDropZone({
   weightText: string;
   hint?: string;
   kindOf?: (item: AssessmentDragItem) => string;
+  lockFor?: (item: AssessmentDragItem) => MarksLock | null;
   footer?: React.ReactNode;
 }) {
   const meta = CATEGORIES[category];
@@ -441,7 +448,7 @@ function CategoryDropZone({
         ) : (
           <AnimatePresence>
             {items.map((item) => (
-              <DroppedItem key={item.dndId} item={item} onRemove={onRemove} kindLabel={kindOf?.(item)} />
+              <DroppedItem key={item.dndId} item={item} onRemove={onRemove} kindLabel={kindOf?.(item)} lock={lockFor?.(item) ?? null} />
             ))}
           </AnimatePresence>
         )}
@@ -826,8 +833,8 @@ export default function ReportCardBuilder({
       });
       onManualAssessmentDeleted?.(item.assessment_id);
       toast.success(`"${item.title}" deleted.`);
-    } catch {
-      toast.error("Failed to delete assessment.");
+    } catch (e) {
+      toast.error((e as { response?: { data?: { message?: string } } })?.response?.data?.message || "Failed to delete assessment.");
     }
   }, [pendingDelete, onManualAssessmentDeleted]);
 
@@ -864,8 +871,8 @@ export default function ReportCardBuilder({
         toast.success(result.message);
         onSaved?.(result.data.students_updated);
       }
-    } catch {
-      toast.error("Failed to save. Please try again.");
+    } catch (e) {
+      toast.error((e as { response?: { data?: { message?: string } } })?.response?.data?.message || "Failed to save. Please try again.");
     } finally {
       setIsSaving(false);
     }
@@ -909,6 +916,9 @@ export default function ReportCardBuilder({
       navigate(`/assignments/${item.assessment_id}`);
   };
 
+  const { lockOf } = useMarksLocks(allSubjectItems.map((i) => ({ kind: i.assessment_type, id: i.assessment_id })));
+  const lockFor = (item: AssessmentDragItem) => lockOf(item.assessment_type, item.assessment_id);
+
   const renderAssessmentRow = (item: AssessmentDragItem) => (
     <DraggableCard
       key={item.dndId}
@@ -921,12 +931,12 @@ export default function ReportCardBuilder({
           : undefined
       }
       onEdit={
-        item.assessment_type === "manual" && !readOnly
+        item.assessment_type === "manual" && !readOnly && !lockFor(item)
           ? openEditModal
           : undefined
       }
       onDelete={
-        item.assessment_type === "manual" && !readOnly
+        item.assessment_type === "manual" && !readOnly && !lockFor(item)
           ? (i) => setPendingDelete(i)
           : undefined
       }
@@ -1276,6 +1286,7 @@ export default function ReportCardBuilder({
                   weightText={weightLabel(builder, c.weight)}
                   hint={c.hint}
                   kindOf={(it) => kindLabel(kindKey(it))}
+                  lockFor={lockFor}
                   footer={weightsFooter(c.key, c.short)}
                 />
               ))}

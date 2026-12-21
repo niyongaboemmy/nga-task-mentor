@@ -1,3 +1,5 @@
+import { MarksLockBanner } from "../components/ui/MarksLock";
+import { useMarksLock, type MarksLock } from "../hooks/useMarksLock";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import UserAvatar from "../components/ui/UserAvatar";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -717,7 +719,10 @@ const StudentWorkspace: React.FC<{
 
   const projectId = row.project?.id ?? null;
   // Submitted by the student, or marked submitted by a teacher (maybe with no frozen project).
-  const gradable = row.state === "submitted" || row.state === "graded";
+  const { lock: activityLock, localLocked } = useMarksLock(type, activityId);
+  // Its mark is on an approved/published report card: look, don't grade.
+  const lock = localLocked(row.student?.id) ? activityLock : null;
+  const gradable = !lock && (row.state === "submitted" || row.state === "graded");
   const name = row.student?.name ?? "Student";
 
   useEffect(() => {
@@ -969,6 +974,7 @@ const StudentWorkspace: React.FC<{
           roster={roster}
           row={row}
           gradable={gradable && a.can_grade}
+          lock={lock}
           nextRow={nextRow}
           onSelect={onSelect}
           onSaved={onSaved}
@@ -1138,11 +1144,12 @@ const CriteriaScorer: React.FC<{
   roster: GradingRoster;
   row: GradingRow;
   gradable: boolean;
+  lock: MarksLock | null;
   nextRow: GradingRow | null;
   onSelect: (studentId: number | null | undefined) => void;
   onSaved: () => Promise<unknown>;
   onReturn: () => void;
-}> = ({ type, activityId, roster, row, gradable, nextRow, onSelect, onSaved, onReturn }) => {
+}> = ({ type, activityId, roster, row, gradable, lock, nextRow, onSelect, onSaved, onReturn }) => {
   const a = roster.activity;
   const rubric = a.rubric;
   const hasRubric = rubric.length > 0;
@@ -1320,7 +1327,8 @@ const CriteriaScorer: React.FC<{
         )}
       </div>
 
-      {!gradable && (
+      <MarksLockBanner lock={lock} className="mx-4 mt-3 shrink-0 !text-xs" />
+      {!gradable && !lock && (
         <p className="mx-4 mt-3 flex shrink-0 items-start gap-1.5 rounded-xl bg-slate-100 p-2.5 text-xs text-slate-600 dark:bg-white/5 dark:text-slate-300">
           <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           {!a.can_grade
@@ -1332,7 +1340,7 @@ const CriteriaScorer: React.FC<{
               : "Nothing to grade yet: the student hasn't submitted a project."}
         </p>
       )}
-      {!gradable && a.can_grade && a.type === "assignment" && row.student && (
+      {!gradable && !lock && a.can_grade && a.type === "assignment" && row.student && (
         <button
           type="button"
           onClick={markSubmitted}
@@ -1472,7 +1480,7 @@ const CriteriaScorer: React.FC<{
           </button>
         </div>
         <div className="flex min-h-[1rem] items-center justify-between gap-2 text-[11px]">
-          {row.state === "submitted" && a.can_grade && row.project ? (
+          {row.state === "submitted" && !lock && a.can_grade && row.project ? (
             <button type="button" onClick={onReturn} className="inline-flex items-center gap-1 font-semibold text-amber-700 hover:underline dark:text-amber-300">
               <Undo2 className="h-3.5 w-3.5" /> Return for changes
             </button>

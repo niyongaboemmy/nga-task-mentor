@@ -1,3 +1,5 @@
+import { MarksLockBanner } from "../ui/MarksLock";
+import type { MarksLock } from "../../hooks/useMarksLock";
 import React from "react";
 import { toast } from "react-toastify";
 import { getProfileImageUrl } from "../../utils/imageUrl";
@@ -35,6 +37,8 @@ interface SubmissionDetailsModalProps {
   canManageAssignment: boolean;
   /** Viewer can review but not grade (e.g. a co-teacher): explain why. */
   showGradingLockedNotice?: boolean;
+  /** This student's mark is on an approved/published report card. */
+  marksLock?: MarksLock | null;
   onGradeSubmission: (
     submissionId: string,
     score: number,
@@ -67,6 +71,7 @@ const SubmissionDetailsModal: React.FC<SubmissionDetailsModalProps> = ({
   getSubmissionStatusColor,
   canManageAssignment,
   showGradingLockedNotice = false,
+  marksLock = null,
   onGradeSubmission,
   onMarkSubmitted,
 }) => {
@@ -491,6 +496,7 @@ const SubmissionDetailsModal: React.FC<SubmissionDetailsModalProps> = ({
               </section>
             )}
 
+            <MarksLockBanner lock={marksLock} />
             {!canManageAssignment && showGradingLockedNotice && (
               <div className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600 dark:border-border-dark/60 dark:bg-surface-dark dark:text-slate-300">
                 <Info className="mt-0.5 h-4 w-4 flex-shrink-0 text-slate-400" />
