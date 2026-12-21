@@ -139,4 +139,10 @@ describe("report card entry history", () => {
     expect(refused.status).toBe(403);
     expect(JSON.stringify(refused.body)).not.toContain("Keep practising");
   });
+
+  it("saves a comment with no ratings: they are optional", async () => {
+    const res = await save({ attributes: [], class_teacher_comment: "Has good results and should read more." });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ class_teacher_comment: "Has good results and should read more.", attributes: [] });
+  });
 });

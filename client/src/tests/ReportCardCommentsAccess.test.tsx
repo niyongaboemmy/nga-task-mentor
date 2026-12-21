@@ -79,18 +79,15 @@ const BASE = "/report-cards/5/comments?term=Term%201&year=2026-2027";
 beforeEach(() => Object.values(api).forEach((f) => f.mockReset()));
 
 describe("comments on the class page", () => {
-  it("counts the comments that are written, and says ratings are what is left", async () => {
-    api.workbench.mockResolvedValue({ success: true, data: workbench([student(1, "Keza Uwimana"), student(2, "Ganza Mugabo")]) });
+  it("is done once every comment is written: ratings are optional", async () => {
+    const ready = { blockers: [] };
+    api.workbench.mockResolvedValue({ success: true, data: { ...workbench([student(1, "Keza Uwimana", ready), student(2, "Ganza Mugabo", ready)]), blockers: [] } });
     open();
     const step = await screen.findByTestId("flow-step-comments");
     expect(step).toHaveTextContent("2 of 2");
-    expect(screen.getByTestId("flow-step-note-comments")).toHaveTextContent("Ratings left");
-    // Still the step in progress: the ratings are not in.
-    expect(step).toHaveAttribute("aria-current", "step");
-    const panel = screen.getByTestId("flow-panel-comments");
-    expect(panel).toHaveTextContent("Every comment is written. 2 cards still need behaviour ratings.");
-    fireEvent.click(screen.getByTestId("next-step-action"));
-    expect(await screen.findByTestId("where")).toHaveTextContent(`${BASE}&show=norating`);
+    expect(screen.queryByTestId("flow-step-note-comments")).toBeNull();
+    expect(step).not.toHaveAttribute("aria-current", "step");
+    expect(screen.queryByText(/still need behaviour ratings/)).toBeNull();
   });
 
   it("sends each part to the entry page filtered to what is missing", async () => {
@@ -118,7 +115,7 @@ describe("comments on the class page", () => {
   });
 
   it("shows no way in to someone who may not write comments", async () => {
-    api.workbench.mockResolvedValue({ success: true, data: workbench([student(1, "Keza Uwimana")], false) });
+    api.workbench.mockResolvedValue({ success: true, data: workbench([student(1, "Keza Uwimana", { has_comment: false })], false) });
     open();
     await screen.findByTestId("flow-step-comments");
     expect(screen.queryByTestId("open-comments")).toBeNull();
@@ -186,14 +183,14 @@ describe("entry page: what is left", () => {
     },
   };
 
-  it("measures comments, ratings and attendance from what is on the cards", () => {
+  it("measures comments and attendance (ratings are optional) from what is on the cards", () => {
     render(<GeneralAttributesForm {...PROPS} />);
     expect(screen.getByTestId("meter-nocomment")).toHaveTextContent("Comments2/2");
-    expect(screen.getByTestId("meter-norating")).toHaveTextContent("1/21 left");
+    expect(screen.queryByTestId("meter-norating")).toBeNull();
     expect(screen.getByTestId("meter-noattendance")).toHaveTextContent("1/21 left");
     // Nothing was typed in this visit, so nothing waits to be saved.
     expect(screen.queryByTestId("show-unsaved")).toBeNull();
-    fireEvent.click(screen.getByTestId("meter-norating"));
+    fireEvent.click(screen.getByTestId("meter-noattendance"));
     expect(screen.queryByText("Keza Uwimana")).toBeNull();
     expect(screen.getByText("Ganza Mugabo")).toBeInTheDocument();
   });

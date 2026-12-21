@@ -483,11 +483,8 @@ export default function ReportCardWorkbenchPage() {
     const remindNames = new Set(toRemind.flatMap((s) => s.teachers));
     const remindIds = toRemind.map((s) => s.subject_id);
     const allReminded = remindIds.length > 0 && remindIds.every((id) => reminded.has(id));
-    const attrs = data.scheme.attributes.length;
-    const commented = students.filter((s) => s.has_comment && s.attributes_rated >= attrs).length;
-    // The step counts what its name says (comments); ratings keep it open until they are in too.
+    // Behaviour ratings are optional: only the comments keep this step open.
     const written = students.filter((s) => s.has_comment).length;
-    const rated = students.filter((s) => s.attributes_rated >= attrs).length;
     const readyCards = students.filter((s) => s.card.status === "draft" && s.blockers.length === 0 && !isLeftOut(s));
     const reviewedCards = students.filter((s) => s.card.status === "reviewed" && !isLeftOut(s));
     const approvedCards = students.filter((s) => s.card.status === "approved" && !s.card.publish_at && !isLeftOut(s));
@@ -520,21 +517,12 @@ export default function ReportCardWorkbenchPage() {
         title: "Comments",
         done: written,
         total,
-        open: commented < total,
-        note: total > 0 && written >= total && rated < total ? "Ratings left" : undefined,
-        pct: total ? ((written + rated) / (2 * total)) * 100 : 0,
         detail:
           written < total
             ? `${plural(total - written, "card")} still ${total - written === 1 ? "needs" : "need"} a comment.`
-            : rated < total
-              ? `Every comment is written. ${plural(total - rated, "card")} still ${total - rated === 1 ? "needs" : "need"} behaviour ratings.`
-              : "Every card has its comment and ratings.",
+            : "Every card has its comment.",
         action:
-          data.can.comment && commented < total
-            ? written < total
-              ? { label: "Write comments", to: commentsLink("nocomment"), primary: true }
-              : { label: "Rate behaviour", to: commentsLink("norating"), primary: true }
-            : null,
+          data.can.comment && written < total ? { label: "Write comments", to: commentsLink("nocomment"), primary: true } : null,
       },
       {
         key: "review",
@@ -895,7 +883,7 @@ export default function ReportCardWorkbenchPage() {
                           [
                             ["Comments", students.filter((x) => x.has_comment).length, "written", "nocomment", "Write"],
                             ...(data.scheme.attributes.length
-                              ? ([["Behaviour ratings", students.filter((x) => x.attributes_rated >= data.scheme.attributes.length).length, "rated", "norating", "Rate"]] as Array<
+                              ? ([["Behaviour (optional)", students.filter((x) => x.attributes_rated >= data.scheme.attributes.length).length, "rated", "norating", "Rate"]] as Array<
                                   [string, number, string, "nocomment" | "norating" | "noattendance", string]
                                 >)
                               : []),

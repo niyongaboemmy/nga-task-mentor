@@ -76,9 +76,10 @@ export interface Blocker {
 /**
  * Codes that warn but never block a review. A mark still missing is one of
  * them: a student who is allowed a card gets it like everyone else, and the
- * lists say that marks are missing.
+ * lists say that marks are missing. Ratings are optional: a card with none is
+ * complete, and one rated only in part is worth a look.
  */
-export const WARNING_CODES: BlockerCode[] = ["SUBJECT_EMPTY", "NO_ATTENDANCE", "MISSING_MARKS"];
+export const WARNING_CODES: BlockerCode[] = ["SUBJECT_EMPTY", "NO_ATTENDANCE", "MISSING_MARKS", "ATTRIBUTES_INCOMPLETE"];
 
 const listNames = (list: Array<{ name: string }>) => {
   const shown = list.slice(0, 3).map((s) => s.name).join(", ");
@@ -98,7 +99,7 @@ export function readinessIssues(f: ReadinessFacts): Blocker[] {
     });
   }
   if (!f.has_comment) out.push({ code: "NO_COMMENT", message: "Class teacher's comment is empty" });
-  if (f.attributes_rated < f.attributes_expected) {
+  if (f.attributes_rated > 0 && f.attributes_rated < f.attributes_expected) {
     out.push({
       code: "ATTRIBUTES_INCOMPLETE",
       message: `${f.attributes_rated} of ${f.attributes_expected} attributes rated`,
