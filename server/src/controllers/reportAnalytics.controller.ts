@@ -122,6 +122,9 @@ export const getSchoolReports = async (req: Request, res: Response) => {
         for (const g of doc.groups) for (const s of g.subjects) if (s.total != null && !off.has(s.subject_id)) subjects[s.subject_id] = s.total;
         counted = doc.completeness?.counted !== false;
       } else {
+        // A card still being prepared for a student who is no longer on the class list is in no report (as on the cards themselves).
+        const list = classOf(c) != null ? directory?.rosters.get(classOf(c)!) : null;
+        if (list?.length && !list.includes(Number(c.student_id))) continue;
         if (drafts >= MAX_DRAFTS) {
           truncated = true;
           continue;

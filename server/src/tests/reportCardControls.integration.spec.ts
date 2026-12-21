@@ -224,6 +224,32 @@ describe("report card controls", () => {
     expect(card).toMatchObject({ class_group_id: CG, grade_id: GRADE });
   });
 
+  it("gives no position to the card of a student who is no longer on the class list", async () => {
+    const GONE = STUDENT_C + 9;
+    const card = await ReportCard.create({ student_id: GONE, ...period, status: "draft", attendance_present: 0, attendance_absent: 0, attendance_late: 0, class_group_id: CG, grade_id: GRADE } as any);
+    await ManualAssessmentScore.create({ manual_assessment_id: examId, student_id: GONE, score: 100 } as any);
+    // The same assessments on the card as a classmate's.
+    const { default: ReportCardAssessment } = await import("../models/ReportCardAssessment.model");
+    const theirs = (await ReportCardAssessment.findAll({ where: { report_card_id: cardOf[STUDENT_B] }, raw: true })) as any[];
+    await ReportCardAssessment.bulkCreate(theirs.map(({ id: _id, ...row }) => ({ ...row, report_card_id: card.id })) as any);
+    try {
+      // Top mark in the class, yet the class is still its three listed students.
+      const res = await staffCard(misId);
+      expect(res.body.data.document.summary).toMatchObject({ position: 2, position_of: 3 });
+      const pdf = await auth(request(app).get(`/api/report-cycles/class-pdf?class_group_id=${CG}&${q}`));
+      expect([pdf.status, pdf.headers["x-card-count"]]).toEqual([200, "3"]);
+      const { buildCardDocuments } = await import("../services/reportCardDocument");
+      const cohort = await ReportCard.findAll({ where: { class_group_id: CG, ...period } });
+      const doc = (await buildCardDocuments({ headers: {}, user: {} } as any, [card], { cohort, directory: { rosters: new Map([[CG, [misId, STUDENT_B, STUDENT_C]]]), class_groups: [], students: [], class_group_subjects: new Map(), class_subject_teachers: new Map(), subject_teachers: new Map() } as any })).get(card.id!)!;
+      expect(doc.summary.average).not.toBeNull();
+      expect(doc.summary.position).toBeNull();
+    } finally {
+      await ManualAssessmentScore.destroy({ where: { manual_assessment_id: examId, student_id: GONE } });
+      await ReportCardAssessment.destroy({ where: { report_card_id: card.id } });
+      await card.destroy();
+    }
+  });
+
   it("ranks all three while incomplete students count", async () => {
     const res = await staffCard(misId);
     expect(res.status).toBe(200);

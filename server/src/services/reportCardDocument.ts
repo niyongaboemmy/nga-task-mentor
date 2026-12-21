@@ -24,12 +24,12 @@ import {
   type ModuleCategory,
   type ReportCardScheme,
 } from "./tenantSettings";
-import { getMisToken } from "../utils/misUtils";
+import { getMisToken, resolveAcademicYearId } from "../utils/misUtils";
 import { countsInClass, missingMarksOf, releaseResolver } from "./reportCardRelease";
 import { getSchoolProfile } from "./schoolProfile";
 import { getComponentWeights, weightsFor } from "./componentWeights";
 import { effectiveCategory, gradingOf, type Grading, type ReportCardBuilderKind } from "./reportCardBuilders";
-import type { SchoolDirectory } from "./schoolDirectory";
+import { loadSchoolDirectory, type SchoolDirectory } from "./schoolDirectory";
 import { tk } from "../tenancy/keys";
 import { applyEngineV2, type EngineAdapterContext } from "./reportCardEngineAdapter";
 import { attachStudioPayloads } from "./reportCardTemplates/studioDocuments";
@@ -791,6 +791,20 @@ export async function buildCardDocuments(
   // A student who gets no card this term is in no class figure either, whatever card they still have.
   const noCardFor = await studentsOffByPeriod();
   for (const c of cohort.values()) if (noCardFor(c.term, c.academic_year).has(Number(c.student_id))) uncounted.add(c.id!);
+  // Nor is a card whose student is no longer on the class list (moved out, or the account switched off):
+  // the class is the students on its list, so "17 of 17" matches the class's own lists. Only when the
+  // list is known: an empty list means the directory could not say, and then nobody is dropped.
+  const rosterDirectory = opts.directory ?? (await loadSchoolDirectory(req, (await resolveAcademicYearId(req).catch(() => null)) ?? null).catch(() => null));
+  if (rosterDirectory) {
+    const rosters = new Map<number, Set<number>>();
+    for (const c of cohort.values()) {
+      const cg = classOf(c);
+      if (cg == null) continue;
+      if (!rosters.has(cg)) rosters.set(cg, new Set(rosterDirectory.rosters.get(cg) ?? []));
+      const list = rosters.get(cg)!;
+      if (list.size && !list.has(Number(c.student_id))) uncounted.add(c.id!);
+    }
+  }
   const cohortStats = new Map<
     string,
     {
