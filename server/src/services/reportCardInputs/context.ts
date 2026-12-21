@@ -78,16 +78,11 @@ export async function cycleDefinition(req: Request | null, cycle: ReportCycle) {
   };
 }
 
-export async function loadCycleContext(req: Request | null, cycle: ReportCycle, opts: { cardIds?: number[] } = {}): Promise<CycleContext> {
+export async function loadCycleContext(req: Request | null, cycle: ReportCycle, opts: { cardIds?: number[]; rosterOnly?: boolean } = {}): Promise<CycleContext> {
   const where: any = { class_group_id: cycle.class_group_id, term: cycle.term, academic_year: cycle.academic_year };
   if (opts.cardIds?.length) where.id = { [Op.in]: opts.cardIds };
   // A student who gets no card this term has nothing to fill in.
   const noCard = await studentsOffFor(cycle.term, cycle.academic_year);
-  const cards = (await ReportCard.findAll({ where, order: [["id", "ASC"]] })).filter((c) => !noCard.has(Number(c.student_id)));
-  const { definition, cardKind, template } = await cycleDefinition(req, cycle);
-  const comments = cards.map((c) => c.class_teacher_comment ?? "").filter(Boolean);
-  const reqs = requirements(definition, cardKind, { commentTexts: comments });
-
   let directory: SchoolDirectory | null = null;
   if (req) {
     try {
@@ -96,6 +91,16 @@ export async function loadCycleContext(req: Request | null, cycle: ReportCycle, 
       console.warn("[report-card-inputs] directory unavailable:", e?.message ?? e);
     }
   }
+  // Nor has a card kept for a student who is no longer on the class list (moved out, or the account
+  // switched off): the class is its listed students, as on the cards' positions. Only when the list is known,
+  // and only for the class counts (rosterOnly): the card itself can still be opened and filled in.
+  const roster = new Set(directory?.rosters.get(cycle.class_group_id) ?? []);
+  const cards = (await ReportCard.findAll({ where, order: [["id", "ASC"]] })).filter(
+    (c) => !noCard.has(Number(c.student_id)) && (!opts.rosterOnly || !roster.size || roster.has(Number(c.student_id))),
+  );
+  const { definition, cardKind, template } = await cycleDefinition(req, cycle);
+  const comments = cards.map((c) => c.class_teacher_comment ?? "").filter(Boolean);
+  const reqs = requirements(definition, cardKind, { commentTexts: comments });
 
   const mapped = cards.length
     ? await ReportCardAssessment.findAll({ where: { report_card_id: { [Op.in]: cards.map((c) => c.id!) } }, attributes: ["report_card_id", "subject_id"], raw: true })

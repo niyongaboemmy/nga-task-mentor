@@ -435,6 +435,19 @@ describe("PATCH /api/report-cards/:id/inputs", () => {
 // ─── completeness ───────────────────────────────────────────────────────────
 
 describe("GET /api/report-cycles/:id/completeness", () => {
+  it("leaves out the card kept for a student who is no longer on the class list", async () => {
+    const before = (await as(reviewer, request(srv).get(`/api/report-cycles/${cycleId}/completeness`))).body;
+    const gone = await ReportCard.create({ student_id: 7_866_001, term: TERM, academic_year: YEAR, status: "draft", class_group_id: CG, class_name: world.groups[0].name } as any);
+    try {
+      const after = (await as(reviewer, request(srv).get(`/api/report-cycles/${cycleId}/completeness`))).body;
+      expect(after.learners).toHaveLength(before.learners.length);
+      expect(after.totals).toEqual(before.totals);
+      expect((await matrix()).body.totals).toEqual(before.totals);
+    } finally {
+      await gone.destroy();
+    }
+  });
+
   it("counts per learner, per requirement and per person", async () => {
     const res = await as(reviewer, request(srv).get(`/api/report-cycles/${cycleId}/completeness`));
     expect(res.status).toBe(200);
