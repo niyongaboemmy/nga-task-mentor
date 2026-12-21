@@ -176,7 +176,7 @@ export const PRESETS: Record<PresetKey, TemplateDefinition> = {
       page: { size: "A4", orientation: "portrait", font: "sans" },
       table: {
         leading: ["weight"],
-        period: ["comp:FA", "comp:IA", "comp:CA", "total"],
+        period: ["comp:FA", "comp:IA", "comp:CA", "total", "pct"],
         annual: ["total", "pct", "grade"],
         trailing: [],
         summary: ["totals", "overall", "position", "conduct", "term_comment"],

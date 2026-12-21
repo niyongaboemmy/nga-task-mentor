@@ -85,6 +85,22 @@ describe("score columns", () => {
   });
 });
 
+describe("the % column and the weight column", () => {
+  it("a termly TVET card has % after TO, and W, FA, IA, CA, TO and % at one width", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    const pdf = await renderStudioCardPdf(input(c, c.data.students[0].id));
+    if (process.env.RC_PDF_OUT) require("fs").writeFileSync(require("path").join(process.env.RC_PDF_OUT, "tvet-pct.pdf"), pdf);
+    const page = pdfLayout(pdf)[0];
+    const centre = (i: { x: number; w: number }) => i.x + i.w / 2;
+    const head = (name: string) => page.items.filter((i) => !i.rot && norm(i.str) === name).sort((x, y) => x.y - y.y)[0];
+    const cols = ["W", "FA", "IA", "CA", "TO", "%"].map(head);
+    for (const h of cols) expect(h).toBeDefined();
+    const steps = cols.slice(1).map((h, k) => centre(h) - centre(cols[k]));
+    for (const st of steps) expect(Math.abs(st - steps[0])).toBeLessThan(0.75);
+    expect(steps[0]).toBeGreaterThan(10);
+  });
+});
+
 describe("summary rows", () => {
   const centre = (i: { x: number; w: number }) => i.x + i.w / 2;
   const heading = (page: ReturnType<typeof pdfLayout>[number], name: string) =>
@@ -103,8 +119,10 @@ describe("summary rows", () => {
     const sm = st.summary[1]!;
     const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
     const values = valuesOf(page, "TOTALS");
-    const cols = ["W", "FA", "IA", "CA", "TO"].map((h) => heading(page, h));
-    expect(values).toHaveLength(5);
+    const cols = ["W", "FA", "IA", "CA", "TO", "%"].map((h) => heading(page, h));
+    expect(values).toHaveLength(6);
+    // The term percentage sits under the % column.
+    expect(norm(values[5].str)).toMatch(/^[\d.]+%$/);
     values.forEach((v, i) => expect(Math.abs(centre(v) - centre(cols[i]))).toBeLessThan(1.5));
     const num = (i: number) => Number(norm(values[i].str));
     expect(num(0)).toBeCloseTo(sm.max, 2);
@@ -119,13 +137,13 @@ describe("summary rows", () => {
     const c = computeCase("tvet", { kind: "termly", term: 1 });
     const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
     const fa = heading(page, "FA");
-    const to = heading(page, "TO");
+    const to = heading(page, "%");
     const half = fa.x + fa.w / 2 - (to.x + to.w / 2);
     expect(Math.abs(half)).toBeGreaterThan(40);
     for (const label of ["PERCENTAGE", "POSITION"]) {
       const values = valuesOf(page, label);
       expect(values).toHaveLength(1);
-      // The cell runs from FA's column to TO's: its middle is midway between the two outer headings' columns.
+      // The cell runs from FA's column to the last one (%): its middle is midway between the two outer headings' columns.
       const mid = (centre(fa) + centre(to)) / 2;
       expect(Math.abs(centre(values[0]) - mid)).toBeLessThan(2);
     }
@@ -136,7 +154,7 @@ describe("summary rows", () => {
     c.def.layout.table.leading = [];
     const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
     const values = valuesOf(page, "TOTALS");
-    const last = values[values.length - 1];
+    const last = values[values.length - 2];
     expect(norm(last.str)).toMatch(/^[\d.]+ \/ [\d.]+$/);
     expect(Math.abs(centre(last) - centre(heading(page, "TO")))).toBeLessThan(1.5);
   });
