@@ -1,6 +1,6 @@
 jest.mock("../../aiProviders", () => ({ generateStructuredContent: jest.fn() }));
 import { generateStructuredContent } from "../../aiProviders";
-import { band, buildCommentPrompt, cleanComment, draftComment, MAX_COMMENT_CHARS, NAME_TOKEN, shortComment } from "../reportCommentDrafter";
+import { band, buildCommentPrompt, cleanComment, draftComment, MAX_COMMENT_CHARS, NAME_TOKEN, opening, shortComment, standing } from "../reportCommentDrafter";
 
 const ai = generateStructuredContent as jest.Mock;
 const input = {
@@ -22,7 +22,7 @@ describe("report comment drafter", () => {
     const p = buildCommentPrompt({ ...input, tone: "encouraging" });
     expect(p.indexOf("Mathematics: 82/100 (excellent)")).toBeLessThan(p.indexOf("English: 54/100 (fair)"));
     expect(p).not.toContain("Biology");
-    expect(p).toContain("AVERAGE: 68/100");
+    expect(p).toContain("OVERALL RESULT: 68/100 (good)");
     expect(p).toContain("Punctuality: Excellent");
     expect(p).toContain(NAME_TOKEN);
     expect(buildCommentPrompt({ ...input, subjects: [], tone: "balanced" })).toContain("no marks recorded yet");
@@ -72,5 +72,30 @@ describe("report comment drafter", () => {
     ai.mockReset();
     ai.mockResolvedValueOnce({ providerUsed: "glm", data: { comment: runOn } }).mockRejectedValueOnce(new Error("busy"));
     expect((await draftComment(input)).comment).toBe(runOn);
+  });
+
+  it("bases the comment on the card's own overall result and position", () => {
+    const p = buildCommentPrompt({ ...input, overall: 74.6, position: 2, positionOf: 18, tone: "balanced" });
+    expect(p).toContain("OVERALL RESULT: 75/100 (very good)");
+    expect(p).toContain("POSITION IN CLASS: 2 of 18 (among the top of the class)");
+    expect(p).toContain("Base it on the marks and the position in class");
+    expect(p).toContain('Open with these words: "[NAME] is among the top of the class with very good results"');
+    // Not ranked: nothing about a position. No marks: neither a result nor a position.
+    expect(buildCommentPrompt({ ...input, position: null, positionOf: null, tone: "balanced" })).not.toMatch(/POSITION IN CLASS|and the position in class/);
+    expect(buildCommentPrompt({ ...input, subjects: [], overall: 0, position: 18, positionOf: 18, tone: "balanced" })).not.toMatch(/OVERALL RESULT|POSITION IN CLASS/);
+  });
+
+  it("opens with the standing for the top quarter only", () => {
+    expect(opening(90, 1, 18)).toBe("[NAME] is first in the class with excellent results");
+    expect(opening(71, 8, 18)).toBe("[NAME] has very good results");
+    expect(opening(47, 18, 18)).toBe("[NAME] has results that need more work");
+    expect(opening(64)).toBe("[NAME] has good results");
+  });
+
+  it("puts a position into words", () => {
+    expect([standing(1, 18), standing(4, 18), standing(9, 18), standing(12, 18), standing(18, 18)]).toEqual([
+      "first in the class", "among the top of the class", "in the upper half of the class", "in the lower half of the class", "among the last in the class: needs close support",
+    ]);
+    expect([standing(null, 18), standing(1, 1), standing(5, 3)]).toEqual([null, null, null]);
   });
 });

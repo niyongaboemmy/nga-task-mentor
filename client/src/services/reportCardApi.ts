@@ -753,6 +753,10 @@ export class ReportCardApiService {
     term: string;
     academic_year: string;
     subjects: Array<{ name: string; score: number | null }>;
+    /** The overall percentage and position printed on the card (null = none yet). */
+    overall?: number | null;
+    position?: number | null;
+    position_of?: number | null;
     attributes: Array<{ attribute_name: string; rating: AttributeRating }>;
     attendance?: "present" | "absent" | "late" | null;
     tone?: "encouraging" | "balanced" | "concise";

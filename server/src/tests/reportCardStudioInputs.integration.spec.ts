@@ -84,6 +84,7 @@ let srv: http.Server;
 let manager: StudioUser;
 let reviewer: StudioUser;
 let classT: StudioUser;
+let classAi: StudioUser;
 let subjT: StudioUser;
 let subjT2: StudioUser;
 let nobody: StudioUser;
@@ -153,6 +154,7 @@ beforeAll(async () => {
   manager = await mkUser("Teta", "Ineza", ["REPORT_CARD_TEMPLATES_MANAGE", "REPORT_CARDS_APPROVE"]);
   reviewer = await mkUser("Gisa", "Mugabo", ["REPORT_CARDS_REVIEW", "REPORT_CARDS_APPROVE", "REPORT_CARDS_VIEW_ALL", "REPORT_CARDS_PUBLISH"]);
   classT = await mkUser("Mutesi", "Ganza", ["REPORT_CARDS_COMMENT"]);
+  classAi = await mkUser("Keza", "Ineza", ["REPORT_CARDS_COMMENT", "AI_USE"]);
   subjT = await mkUser("Kalisa", "Uwera", ["REPORT_CARDS_EDIT", "AI_USE"]);
   subjT2 = await mkUser("Ishimwe", "Byiza", ["REPORT_CARDS_EDIT"]);
   nobody = await mkUser("Nshuti", "Rukundo", []);
@@ -229,7 +231,7 @@ afterAll(async () => {
     await ReportCardTemplateAudit.destroy({ where: { template_id: templateId } });
     await ReportCardTemplate.destroy({ where: { id: templateId }, force: true });
   }
-  const userIds = [manager, reviewer, classT, subjT, subjT2, nobody].filter(Boolean).map((u) => u.user.id);
+  const userIds = [manager, reviewer, classT, classAi, subjT, subjT2, nobody].filter(Boolean).map((u) => u.user.id);
   await ReportCardNotification.destroy({ where: { user_id: { [Op.in]: userIds } } });
   await ReportCardTemplateAudit.destroy({ where: { actor_id: { [Op.in]: userIds } } });
   if (flagBefore == null) await AppSetting.destroy({ where: { key: STUDIO_FLAG_KEY } });
@@ -766,6 +768,24 @@ describe("AI drafts", () => {
     expect(keep.body.cells[`subject_comment:${S1}`].state).toBe("draft");
     const ok = await patchInputs(aiCard, [{ key: "subject_comment", subject_id: S1, value: text, approve: true }], null, subjT);
     expect(ok.body.cells[`subject_comment:${S1}`]).toMatchObject({ state: "complete", source: "teacher" });
+  });
+
+  it("a comment on the whole card reads the overall result and position printed on it", async () => {
+    setAiPolicyForTests(ON);
+    mockDraft.mockResolvedValue({ comment: "[NAME] has excellent results and should now read more.", provider_used: "mock" });
+    // Only a learner on the class list has a position: put this card's learner on it.
+    const listed = world.students[CG];
+    world.students[CG] = [...listed, { user_id: ST[2] + 1, first_name: "Sample", last_name: "Learner", registration_number: `HA-${RUN}-004` }];
+    clearSchoolDirectoryCache();
+    const res = await draft(aiCard, [{ key: "class_teacher_comment" }], classAi);
+    world.students[CG] = listed;
+    clearSchoolDirectoryCache();
+    expect(res.status).toBe(200);
+    expect(res.body.drafted).toHaveLength(1);
+    const sent = mockDraft.mock.calls[0][0];
+    expect(sent.overall).toEqual(expect.any(Number));
+    expect(sent.position).toEqual(expect.any(Number));
+    expect(sent.positionOf).toBeGreaterThanOrEqual(sent.position);
   });
 
   it("a provider failure is reported per cell, not as a request failure", async () => {

@@ -8,6 +8,8 @@ import { ReportCardWorkflowApi } from "../services/reportCardWorkflowApi";
 import GeneralAttributesForm, {
   type StudentRow,
   type StudentInitialData,
+  standingOf,
+  type CommentStanding,
 } from "../components/ReportCard/GeneralAttributesForm";
 
 type Person = { id?: number; user_id?: number; first_name?: string; last_name?: string };
@@ -21,6 +23,7 @@ async function loadCards(students: StudentRow[], term: string, academicYear: str
   );
   const data: Record<number, StudentInitialData> = {};
   const totals: Results = {};
+  const places: Record<number, CommentStanding> = {};
   const locked = new Set<number>();
   settled.forEach((result, i) => {
     if (result.status !== "fulfilled") return;
@@ -31,6 +34,7 @@ async function loadCards(students: StudentRow[], term: string, academicYear: str
     const attrs: Partial<Record<string, AttributeRating>> = {};
     for (const item of rc.attributes ?? []) attrs[item.attribute_name] = item.rating;
 
+    places[student.id] = standingOf(rc.document);
     totals[student.id] = (rc.grades ?? []).map((g) => ({
       name: rc.subject_names?.[g.subject_id] || `Subject ${g.subject_id}`,
       score: Number.isFinite(Number(g.total_score)) ? Math.max(0, Math.min(100, Number(g.total_score))) : null,
@@ -48,7 +52,7 @@ async function loadCards(students: StudentRow[], term: string, academicYear: str
     };
     if (rc.report_card.status && rc.report_card.status !== "draft") locked.add(student.id);
   });
-  return { data, totals, locked };
+  return { data, totals, places, locked };
 }
 
 export default function GeneralAttributesPage() {
@@ -69,6 +73,7 @@ export default function GeneralAttributesPage() {
   const [attributes, setAttributes] = useState<string[] | undefined>(undefined);
   // Subject totals per student, for the AI comment drafts.
   const [results, setResults] = useState<Results>({});
+  const [standings, setStandings] = useState<Record<number, CommentStanding>>({});
   const [formKey, setFormKey] = useState(0);
 
   useEffect(() => {
@@ -102,9 +107,10 @@ export default function GeneralAttributesPage() {
         setStudents(mappedStudents);
 
         if (term && academicYear && mappedStudents.length > 0) {
-          const { data, totals, locked } = await loadCards(mappedStudents, term, academicYear);
+          const { data, totals, places, locked } = await loadCards(mappedStudents, term, academicYear);
           setInitialData(data);
           setResults(totals);
+          setStandings(places);
           setLockedIds(locked);
         }
         setFormKey((k) => k + 1); // remount the form with the loaded data
@@ -122,9 +128,10 @@ export default function GeneralAttributesPage() {
   const importAttendance = useCallback(async () => {
     if (!classGroupId) throw new Error("This subject isn't linked to a class.");
     const res = await ReportCardWorkflowApi.importAttendance({ class_group_id: classGroupId, term, academic_year: academicYear });
-    const { data, totals, locked } = await loadCards(students, term, academicYear);
+    const { data, totals, places, locked } = await loadCards(students, term, academicYear);
     setInitialData(data);
     setResults(totals);
+    setStandings(places);
     setLockedIds(locked);
     return res.message || `Attendance imported for ${res.data?.updated ?? 0} student(s).`;
   }, [classGroupId, term, academicYear, students]);
@@ -209,6 +216,7 @@ export default function GeneralAttributesPage() {
 
       <GeneralAttributesForm
         results={results}
+        standings={standings}
         key={formKey}
         students={students}
         term={term}

@@ -41,8 +41,9 @@ describe("AI report-card comment", () => {
 
   it("drafts a comment with [NAME] for the teacher", async () => {
     ai.mockResolvedValue({ providerUsed: "groq", data: { comment: "[NAME] works with care in Mathematics; the next step is to explain reasoning aloud in class." } });
-    const res = await request(app).post("/api/report-cards/ai-comment").set("Authorization", `Bearer ${teacher}`).send(body);
+    const res = await request(app).post("/api/report-cards/ai-comment").set("Authorization", `Bearer ${teacher}`).send({ ...body, overall: 78, position: 3, position_of: 20 });
     expect(res.status).toBe(200);
+    expect(String(ai.mock.calls[0][0].prompt)).toContain("POSITION IN CLASS: 3 of 20");
     expect(res.body.data.comment).toMatch(/^\[NAME\] works with care/);
     expect(String(ai.mock.calls[0][0].prompt)).toContain("Mathematics: 78/100 (very good)");
   });

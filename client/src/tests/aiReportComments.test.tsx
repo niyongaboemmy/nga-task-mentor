@@ -26,6 +26,7 @@ const props = {
   academicYear: "2026-2027",
   defaultView: "grid" as const,
   results: { 1: [{ name: "Mathematics", score: 81 }] },
+  standings: { 1: { overall: 78.4, position: 2, position_of: 18 } },
   initialData: { 3: { present: 40, absent: 2, attributes: {}, comment: "Already written." } },
 };
 
@@ -44,7 +45,7 @@ describe("AI report-card comments", () => {
     const row = screen.getByTestId("student-row-1");
     fireEvent.click(within(row).getByRole("button", { name: "Draft a comment for Alice Mutoni with AI" }));
     await waitFor(() => expect((within(row).getByLabelText("Comment for Alice Mutoni") as HTMLTextAreaElement).value).toBe("Alice is a careful mathematician; Alice should now read more widely."));
-    expect(calls[0]).toMatchObject({ term: "Term 1", academic_year: "2026-2027", subjects: [{ name: "Mathematics", score: 81 }], attendance: null, current: null });
+    expect(calls[0]).toMatchObject({ term: "Term 1", academic_year: "2026-2027", subjects: [{ name: "Mathematics", score: 81 }], overall: 78.4, position: 2, position_of: 18, attendance: null, current: null });
   });
 
   it("drafts only the empty comments in bulk, two at a time", async () => {

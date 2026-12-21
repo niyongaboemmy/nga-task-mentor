@@ -21,6 +21,11 @@ export interface CommentInput {
   academicYear: string;
   /** Subject totals out of 100 (report-card scale); missing = no marks yet. */
   subjects: Array<{ name: string; score: number | null }>;
+  /** The overall percentage printed on the card (weighted as the school sets); absent = the plain average. */
+  overall?: number | null;
+  /** The position in class printed on the card: `position` of `positionOf`. Null = not ranked. */
+  position?: number | null;
+  positionOf?: number | null;
   attributes: Array<{ attribute_name: string; rating: string }>;
   attendance?: "present" | "absent" | "late" | null;
   tone?: CommentTone;
@@ -65,6 +70,37 @@ export function band(score: number): string {
   return "needs support";
 }
 
+/** Where a position stands in the class, in words. Null when the student is not ranked. Pure. */
+export function standing(position?: number | null, of?: number | null): string | null {
+  if (!position || !of || position < 1 || of < 2 || position > of) return null;
+  if (position === 1) return "first in the class";
+  const share = position / of;
+  if (share <= 0.25) return "among the top of the class";
+  if (share <= 0.5) return "in the upper half of the class";
+  if (share <= 0.75) return "in the lower half of the class";
+  return "among the last in the class: needs close support";
+}
+
+const RESULT_WORDS: Record<string, string> = {
+  excellent: "excellent results",
+  "very good": "very good results",
+  good: "good results",
+  fair: "fair results",
+  "needs support": "results that need more work",
+};
+
+/**
+ * How the comment opens: the overall result in words, with the standing for
+ * the top quarter of the class only (parents of the others are never told a
+ * low position in the comment). Pure.
+ */
+export function opening(overall: number, position?: number | null, of?: number | null): string {
+  const results = RESULT_WORDS[band(overall)];
+  const place = standing(position, of);
+  const top = place === "first in the class" || place === "among the top of the class";
+  return top ? `${NAME_TOKEN} is ${place} with ${results}` : `${NAME_TOKEN} has ${results}`;
+}
+
 export function buildCommentPrompt(p: CommentInput & { tone: CommentTone }): string {
   const marked = p.subjects.filter((s) => typeof s.score === "number" && Number.isFinite(s.score));
   const results = marked.length
@@ -74,13 +110,15 @@ export function buildCommentPrompt(p: CommentInput & { tone: CommentTone }): str
         .map((s) => `- ${s.name}: ${Math.round(s.score as number)}/100 (${band(s.score as number)})`)
         .join("\n")
     : "(no marks recorded yet: don't mention results or subjects)";
-  const avg = marked.length ? Math.round(marked.reduce((a, s) => a + (s.score as number), 0) / marked.length) : null;
+  const mean = marked.length ? marked.reduce((a, s) => a + (s.score as number), 0) / marked.length : null;
+  const overall = marked.length && typeof p.overall === "number" && Number.isFinite(p.overall) ? p.overall : mean;
+  const place = marked.length ? standing(p.position, p.positionOf) : null;
   const attrs = p.attributes.length ? p.attributes.map((a) => `- ${a.attribute_name}: ${a.rating}`).join("\n") : "(not rated)";
   return `You are the class teacher at a secondary school in Rwanda (Competence-Based Curriculum) writing the end-of-term report-card comment for one student.
 
 TERM: ${p.term} ${p.academicYear}
 SUBJECT RESULTS:
-${results}${avg !== null ? `\nAVERAGE: ${avg}/100` : ""}
+${results}${overall !== null ? `\nOVERALL RESULT: ${Math.round(overall)}/100 (${band(overall)})` : ""}${place ? `\nPOSITION IN CLASS: ${p.position} of ${p.positionOf} (${place})` : ""}
 GENERAL ATTRIBUTES (rated by the teacher; scale Excellent > Very good > Good):
 ${attrs}
 ATTENDANCE: ${p.attendance ?? "not recorded"}
@@ -88,12 +126,14 @@ ${p.current?.trim() ? `\nTHE TEACHER'S DRAFT (improve it, keep its points):\n"""
 WRITE the comment:
 - Tone: ${TONE_LINE[p.tone]}.
 - VERY SHORT: ONE sentence, at most ${MAX_COMMENT_WORDS} words and ${MAX_COMMENT_CHARS - 10} characters (it must fit on two lines). This limit matters more than anything else, also when improving the teacher's draft.
-- Name one real strength and the one most useful next step, based ONLY on the information above. Never invent events, behaviour or facts.
+${overall !== null ? `- Base it on the marks${place ? " and the position in class" : ""}: open with how the term went overall, then the best mark as the strength and the lowest mark as the next step.
+- Open with these words: "${opening(overall, p.position, p.positionOf)}". Say nothing else about the position and never compare with classmates.
+` : ""}- Name one real strength and the one most useful next step, based ONLY on the information above. Never invent events, behaviour or facts.
 - Refer to the student as ${NAME_TOKEN}, once, at the start. "He/she" is NOT allowed: rephrase without pronouns.
 - Match the praise to the word in brackets after the mark: "excels" or "outstanding" only for excellent, plainer words for good or fair.
-- Mention at most two subjects. Do not list marks or the average. No generic filler like "keep it up" on its own.
+- Mention at most two subjects. Do not write any numbers: the marks and position are already on the card. No generic filler like "keep it up" on its own.
 - Simple, kind British English suitable for parents: no long words where a short one works.
-- Example of the length: "${NAME_TOKEN} does very well in Mathematics and should now practise reading in English every day."
+- Example of the length: "${overall !== null ? opening(overall, p.position, p.positionOf) : `${NAME_TOKEN} works with care`}, is strongest in ... and should now practise ... more."
 
 Return JSON only.`;
 }
