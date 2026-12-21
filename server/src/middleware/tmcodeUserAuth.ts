@@ -1,3 +1,4 @@
+import { guardMarks } from "../services/marksHold";
 import { NextFunction, Request, Response } from "express";
 import { verifySessionToken } from "../utils/sessionToken";
 import { User } from "../models/User.model";
@@ -110,6 +111,7 @@ export async function tmcodeUserAuth(req: Request, res: Response, next: NextFunc
     (req as any).tmcodeTokenExp = exp;
     (req as any).tmcodeUserRecord = user;
     await applyEnforcedPermissions(req);
+    if (await guardMarks(req, res)) return;
     next();
   } catch (error) {
     console.error("tmcodeUserAuth error:", error);

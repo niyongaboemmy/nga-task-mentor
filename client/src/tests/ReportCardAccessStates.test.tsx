@@ -108,7 +108,7 @@ describe("AccessNotice", () => {
     const cases: Array<[Parameters<typeof AccessNotice>[0]["code"], RegExp]> = [
       ["NOT_PUBLISHED", /Your report card is not ready yet.*Your school will publish it when marks are final\./],
       ["AUDIENCE_OFF", /Not released yet.*Your report card is ready, but your school has not opened it to students yet\./],
-      ["VIEW_HELD", /Please contact the school office.*Your report card is being held by the school\. The office can tell you more\./],
+      ["VIEW_HELD", /Access restricted.*outstanding fees\. Kindly clear the balance to access your results\./],
       ["DOWNLOAD_OFF", /You can read your card here\. Downloading is not available\./],
       ["DOWNLOAD_HELD", /You can read your card here\. Downloading is not available\./],
       ["PRINT_HELD", /Printing is on hold for this card/],
@@ -126,6 +126,9 @@ describe("AccessNotice", () => {
     const { unmount } = render(<AccessNotice code="AUDIENCE_OFF" audience="parent" />);
     expect(screen.getByTestId("access-notice-AUDIENCE_OFF")).toHaveTextContent("The report card is ready, but the school has not opened it to parents yet.");
     unmount();
+    const held = render(<AccessNotice code="VIEW_HELD" audience="parent" />);
+    expect(screen.getByTestId("access-notice-VIEW_HELD")).toHaveTextContent(/Kindly clear the balance to access your child's results\./);
+    held.unmount();
     render(<AccessNotice code="AUDIENCE_OFF" audience="teacher" />);
     expect(screen.getByTestId("access-notice-AUDIENCE_OFF")).toHaveTextContent(/has not opened published cards to teachers yet/);
     expect(screen.getByTestId("access-notice-AUDIENCE_OFF")).not.toHaveTextContent(/your/i);
@@ -151,7 +154,7 @@ describe("student dashboard panel", () => {
   it.each([
     [404, "NOT_PUBLISHED", "Your report card is not ready yet"],
     [403, "AUDIENCE_OFF", "Your report card is ready, but your school has not opened it to students yet."],
-    [403, "VIEW_HELD", "Your report card is being held by the school. The office can tell you more."],
+    [403, "VIEW_HELD", "School requirements not yet met due to outstanding fees. Kindly clear the balance to access your results."],
   ])("shows the notice for %s %s and never the hold reason", async (status, code, words) => {
     getCard.mockRejectedValue(refusal(status, code, `Internal: ${HOLD_REASON}`));
     render(<ReportCardPanel />);
@@ -270,7 +273,7 @@ describe("report card preview", () => {
   it("shows the notice, not a broken card, when the card is closed to the reader", async () => {
     getCard.mockRejectedValue(refusal(403, "VIEW_HELD", `Held: ${HOLD_REASON}`));
     open({ audience: "student" });
-    expect(await screen.findByTestId("access-notice-VIEW_HELD")).toHaveTextContent("Please contact the school office");
+    expect(await screen.findByTestId("access-notice-VIEW_HELD")).toHaveTextContent("Access restricted");
     expect(screen.queryByText(new RegExp(HOLD_REASON, "i"))).toBeNull();
     expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
   });

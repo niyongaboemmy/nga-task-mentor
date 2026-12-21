@@ -621,6 +621,7 @@ describe("report card controls", () => {
       const mine = await myCard();
       expect(mine.status).toBe(403);
       expect(mine.body.code).toBe("VIEW_HELD");
+      expect(mine.body.message).toBe("Access restricted: School requirements not yet met due to outstanding fees. Kindly clear the balance to access your results.");
       // Staff still see it.
       expect((await staffCard(misId)).status).toBe(200);
       await holds([cardOf[misId]], { view: false });

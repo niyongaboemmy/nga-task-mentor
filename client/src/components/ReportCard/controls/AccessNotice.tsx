@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
-import { Clock3, FileX2, Info, Lock, PhoneCall, Printer, type LucideIcon } from "lucide-react";
+import { Clock3, FileX2, Info, Lock, Printer, type LucideIcon } from "lucide-react";
 import type { ReportCardAccessCode, ReportCardAudience } from "../../../services/reportCardApi";
 
 /**
@@ -22,6 +22,8 @@ interface Copy {
   Icon: LucideIcon;
   title: string;
   text: string;
+  /** The reader has something to settle: shown in the warning colour. */
+  warn?: boolean;
 }
 
 const isStaff = (a: Reader) => a === "teacher" || a === "manager" || a === "admin";
@@ -58,9 +60,11 @@ function copyFor(code: ReportCardAccessCode, audience: Reader): Copy {
       };
     case "VIEW_HELD":
       return {
-        Icon: PhoneCall,
-        title: "Please contact the school office",
-        text: `${mine ? "Your report card" : "This report card"} is being held by the school. The office can tell you more.`,
+        Icon: Lock,
+        title: "Access restricted",
+        // The school's own words (viewHeldMessage in server/src/services/reportCardRelease.ts).
+        text: `School requirements not yet met due to outstanding fees. Kindly clear the balance to access ${mine ? "your" : audience === "parent" ? "your child's" : "the"} results.`,
+        warn: true,
       };
     case "DOWNLOAD_OFF":
     case "DOWNLOAD_HELD":
@@ -116,7 +120,7 @@ function SettingsLink({ className }: { className: string }) {
 }
 
 export default function AccessNotice({ code, audience, variant = "panel", children, className = "" }: AccessNoticeProps) {
-  const { Icon, title, text } = copyFor(code, audience);
+  const { Icon, title, text, warn } = copyFor(code, audience);
   // Only the staff who run the release settings get the way to them.
   const settings = code === "PRINT_HELD" && audience === "manager";
   const testId = `access-notice-${code}`;
@@ -165,9 +169,15 @@ export default function AccessNotice({ code, audience, variant = "panel", childr
       role="status"
       data-testid={testId}
       data-access-code={code}
-      className={`flex flex-col items-center rounded-2xl border border-gray-200 bg-white px-5 py-8 text-center dark:border-border-dark/40 dark:bg-card-dark/40 ${className}`}
+      className={`flex flex-col items-center rounded-2xl border px-5 py-8 text-center ${
+        warn ? "border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-900/15" : "border-gray-200 bg-white dark:border-border-dark/40 dark:bg-card-dark/40"
+      } ${className}`}
     >
-      <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300">
+      <span
+        className={`flex h-11 w-11 items-center justify-center rounded-full ${
+          warn ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300" : "bg-blue-50 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300"
+        }`}
+      >
         <Icon className="h-5 w-5" aria-hidden />
       </span>
       <p className="mt-3 text-sm font-semibold text-text-primary-light dark:text-text-primary-dark">{title}</p>

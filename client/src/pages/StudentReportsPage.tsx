@@ -243,8 +243,10 @@ export default function StudentReportsPage() {
         );
         setOverview(buildStudentOverview(rows));
         if (mode === "refresh") toast.success("Report updated");
-      } catch {
-        toast.error("Failed to load your academic report");
+      } catch (e) {
+        // Marks held by the school: the banner above the page already says so.
+        const held = (e as { response?: { data?: { code?: string } } })?.response?.data?.code === "VIEW_HELD";
+        if (!held) toast.error("Failed to load your academic report");
       } finally {
         setLoading(false);
         setRefreshing(false);

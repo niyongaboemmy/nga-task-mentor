@@ -215,7 +215,7 @@ export const HOLD_COPY: Record<HoldKind, { label: string; on: string; tip: strin
   view: {
     label: "Can view",
     on: "Viewing on hold",
-    tip: "Off: this student (and their parents) can't open the card, even though it is published. Classmates are not affected.",
+    tip: "Off: this student and their parents can't open the card, even though it is published. They read that access is restricted until outstanding fees are cleared. Classmates are not affected.",
   },
   download: {
     label: "Can download",

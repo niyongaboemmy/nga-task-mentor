@@ -29,7 +29,7 @@ const BADGE: Partial<Record<ReportCardAccessCode, string>> = {
   NO_CARD: "No card this term",
   NOT_PUBLISHED: "Not ready yet",
   AUDIENCE_OFF: "Not released yet",
-  VIEW_HELD: "Contact the office",
+  VIEW_HELD: "Access restricted",
 };
 
 type Availability = "checking" | "yes" | "refused" | "error";

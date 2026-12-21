@@ -216,12 +216,12 @@ describe("runEarlyWarningPush", () => {
     // A: recent essay handed in, quiz missed; 8/20 marked 3 days ago (40% = a fail).
     expect(sentFor(MIS_A)).toEqual({
       student_id: MIS_A,
-      metrics: { due_14d: 2, missed_14d: 1, avg_pct_30d: 40, avg_pct_prev_30d: null, failed_30d: 1 },
+      metrics: { due_14d: 2, missed_14d: 1, avg_pct_30d: 40, avg_pct_prev_30d: null, failed_30d: 1, marks_held: 0 },
     });
     // B (linked by email, case-insensitive): essay missed, quiz done at 90%.
     expect(sentFor(MIS_B)).toEqual({
       student_id: MIS_B,
-      metrics: { due_14d: 2, missed_14d: 1, avg_pct_30d: 90, avg_pct_prev_30d: null, failed_30d: 0 },
+      metrics: { due_14d: 2, missed_14d: 1, avg_pct_30d: 90, avg_pct_prev_30d: null, failed_30d: 0, marks_held: 0 },
     });
     // C never signed in: both missed. The old-year subject never counts.
     // No Task Mentor account: not sent (MIS shows "no data" rather than a false "all missed").

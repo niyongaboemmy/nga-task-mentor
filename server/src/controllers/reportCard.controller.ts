@@ -1,3 +1,5 @@
+import { marksHeld, marksHeldFor } from "../services/marksHold";
+import { viewHeldMessage } from "../services/reportCardRelease";
 import { subjectsOffFor } from "../services/reportCardSubjectTerms";
 import { inactiveMisIds, isActiveStatus, misRowStatus } from "../utils/activeUsers";
 import { withStudioAssetUrls } from "../services/reportCardTemplates/studioDocuments";
@@ -1745,6 +1747,40 @@ const ownStudentId = (req: Request): number | null => {
 };
 const studentState = (d: AccessDecision) =>
   d.allowed ? { state: "open" as const, code: null, message: null } : { state: d.code === "NOT_PUBLISHED" ? ("waiting" as const) : ("blocked" as const), code: d.code, message: d.message };
+
+/**
+ * GET /api/integration/marks-hold?student_ids=1,2: whose marks are held, for
+ * the MIS pages that show marks. Only about oneself or one's own children
+ * (asked from MIS); anyone else is left out of the answer.
+ */
+export const integrationMarksHold = async (req: Request, res: Response) => {
+  try {
+    res.set("Cache-Control", "private, no-store");
+    const me = Number((req as any).misUserId);
+    const asked = [...new Set(String(req.query.student_ids ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 20);
+    const access = asked.some((id) => id !== me) ? await fetchParentAccess(me) : null;
+    const held: Record<string, boolean> = {};
+    for (const id of asked) {
+      if (id !== me && !(access && linkTo(access, id))) continue;
+      held[id] = await marksHeldFor(await cardStudentIds(id));
+    }
+    res.status(200).json({ success: true, data: { held, message: { student: viewHeldMessage("student"), parent: viewHeldMessage("parent") } } });
+  } catch (error) {
+    if (error instanceof ParentAccessUnavailable) return refuse(res, 503, "ACCESS_UNAVAILABLE", "We could not check your access right now. Please try again shortly.");
+    sendControllerError(res, error, "integrationMarksHold");
+  }
+};
+
+/** GET /report-cards/marks-hold: are the signed-in student's marks held ("Can view" off), and what to tell them. */
+export const myMarksHold = async (req: Request, res: Response) => {
+  try {
+    res.set("Cache-Control", "private, no-store");
+    const held = await marksHeld((req as any).user);
+    res.status(200).json({ success: true, data: { held, message: held ? viewHeldMessage("student") : null } });
+  } catch (error) {
+    sendControllerError(res, error, "myMarksHold");
+  }
+};
 
 /** GET /api/report-cards/mine: the student's term cards, newest year first. */
 export const myCardsOverview = async (req: Request, res: Response) => {

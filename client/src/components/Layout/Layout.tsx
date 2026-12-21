@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { useAuth } from "../../contexts/AuthContext";
 import Sidebar from "./Sidebar";
 import TopBar from "./TopBar";
+import MarksHoldBanner from "../ReportCard/controls/MarksHoldBanner";
 import { useLetterheadPreload } from "../../tenancy/letterhead";
 import { currentIdentity } from "../../tenancy/storageKey";
 
@@ -43,6 +44,9 @@ const Layout: React.FC<{
                 Layout to re-run its data-fetching effects against the newly
                 selected academic year/term, without each page needing to know
                 about the switcher. */}
+            <div className={noPadding ? "px-4 pt-3" : ""}>
+              <MarksHoldBanner />
+            </div>
             <div key={academicPeriodVersion}>{children}</div>
           </motion.main>
         </div>

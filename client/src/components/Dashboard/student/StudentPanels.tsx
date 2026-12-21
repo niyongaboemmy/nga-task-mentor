@@ -476,7 +476,7 @@ export const TaskBoard: React.FC<{ tasks: StudentTask[]; tab: BoardTab; onTab: (
 // ─── Recent results (compact) ─────────────────────────────────────────────────
 
 export const ResultsList: React.FC<{ tasks: StudentTask[]; limit?: number }> = ({ tasks, limit = 4 }) => {
-  const graded = tasks.filter((t) => t.state === "graded").slice(0, limit);
+  const graded = tasks.filter((t) => t.state === "graded" && t.score_pct != null).slice(0, limit);
   if (graded.length === 0) return null;
   return (
     <ul className="mt-3 space-y-1 -mx-2">

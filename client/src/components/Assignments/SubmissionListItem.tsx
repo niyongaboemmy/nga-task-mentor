@@ -200,7 +200,7 @@ const SubmissionListItem: React.FC<SubmissionListItemProps> = ({
               {formatDate(submission.submitted_at)}
             </span>
           </div>
-          {submission.grade !== undefined && (
+          {submission.grade != null && (
             <div className="flex items-center gap-2">
               <svg
                 className="w-4 h-4 text-gray-400"

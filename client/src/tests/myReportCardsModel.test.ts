@@ -45,7 +45,7 @@ describe("my report cards model", () => {
     expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 103].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "103rd"]);
     expect(termBadge(entry("T", "y"))).toBe("Ready");
     expect(termBadge(entry("T", "y", { state: "blocked", code: "AUDIENCE_OFF" }))).toBe("Not released");
-    expect(termBadge(entry("T", "y", { state: "blocked", code: "VIEW_HELD" }))).toBe("On hold");
+    expect(termBadge(entry("T", "y", { state: "blocked", code: "VIEW_HELD" }))).toBe("Restricted");
     expect(termBadge(entry("T", "y", { state: "blocked", code: "NO_CARD" }))).toBe("No card");
     expect(termBadge(waitingEntry("T", "y"))).toBe("Not ready yet");
   });

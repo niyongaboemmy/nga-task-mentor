@@ -340,6 +340,7 @@ describe("the program's rules for each term", () => {
     for (const res of [await termCard(T1), await termPdf(T1)]) {
       expect(res.status).toBe(403);
       expect(res.body.code).toBe("VIEW_HELD");
+      expect(res.body.message).toBe("Access restricted: School requirements not yet met due to outstanding fees. Kindly clear the balance to access your child's results.");
       expectNoCard(res);
     }
     await setCard(T1, { view_hold: false, download_hold: true });

@@ -449,7 +449,7 @@ const StudentDashboard: React.FC = () => {
                 <MarksTrend points={trend} onOpen={(url) => navigate(url)} />
               ) : (
                 <p className="text-sm text-center py-6 text-text-secondary-light dark:text-text-secondary-dark">
-                  {trend.length === 1 ? "One mark so far. The chart starts with your second." : "No online marks yet this term."}
+                  {trend.length === 1 ? "One mark so far. The chart starts with your second." : s.graded > 0 ? "Your marks are not shown for now." : "No online marks yet this term."}
                 </p>
               )}
               <ResultsList tasks={tasks} />

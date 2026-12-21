@@ -4,6 +4,7 @@ import { sequelize } from "../config/database";
 import { tk } from "../tenancy/keys";
 import { Assignment, Quiz, QuizSubmission, Submission, User } from "../models";
 import { clientBasicAuth } from "../access/misClient";
+import { heldAmong } from "./marksHold";
 import { isMisTransportInjected, misBase, misServiceCall } from "./reminderSync";
 import {
   DUE_WINDOW_DAYS,
@@ -358,6 +359,9 @@ export async function runEarlyWarningPush(now = new Date()): Promise<PushSummary
     const roster = await linkLocalUsers(misRoster);
     const rows = await loadWork(now, roster);
     const signals = buildSignals(now, roster, rows);
+    // Families read these numbers in the MIS: say whose marks the school holds.
+    const held = await heldAmong(signals.map((s) => s.student_id));
+    for (const s of signals) (s.metrics as unknown as Record<string, number>).marks_held = held.has(s.student_id) ? 1 : 0;
     const summary: PushSummary = {
       ...empty,
       roster: roster.length,
