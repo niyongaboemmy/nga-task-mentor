@@ -132,7 +132,7 @@ async function qualificationFor(doc: Doc, req: Request | null): Promise<CohortDa
   }
   if (!base) {
     const subjects = (doc.groups ?? []).flatMap((g) => g.subjects ?? []);
-    base = qualificationOf(subjects, doc.student.program_name ?? profile?.trade ?? null, doc.student.class_name, doc.student.grade_name, null);
+    base = qualificationOf(subjects, profile?.trade || doc.student.program_name || null, doc.student.class_name, doc.student.grade_name, null);
   }
   const q = {
     title: base.title || profile?.qualification_title || undefined,
