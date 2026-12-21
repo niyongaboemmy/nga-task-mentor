@@ -162,16 +162,27 @@ describe("summary rows", () => {
     const c = computeCase("tvet", { kind: "termly", term: 1 });
     const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
     const fa = heading(page, "FA");
-    const to = heading(page, "%");
+    const to = heading(page, "C/NYC");
     const half = fa.x + fa.w / 2 - (to.x + to.w / 2);
     expect(Math.abs(half)).toBeGreaterThan(40);
     for (const label of ["PERCENTAGE", "POSITION"]) {
       const values = valuesOf(page, label);
       expect(values).toHaveLength(1);
-      // The cell runs from FA's column to the last one (%): its middle is midway between the two outer headings' columns.
+      // The cell runs from FA's column to the last one (C/NYC): its middle is midway between the two outer headings' columns.
       const mid = (centre(fa) + centre(to)) / 2;
       expect(Math.abs(centre(values[0]) - mid)).toBeLessThan(2);
     }
+  });
+
+  it("each module carries its own C or NYC after the % column", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    expect(c.def.layout.table.period).toEqual(["comp:FA", "comp:IA", "comp:CA", "total", "pct", "grade"]);
+    const page = pdfLayout(await renderStudioCardPdf(input(c, c.data.students[0].id)))[0];
+    const pct = heading(page, "%");
+    const dec = heading(page, "C/NYC");
+    expect(centre(dec)).toBeGreaterThan(centre(pct));
+    const marks = page.items.filter((i) => !i.rot && /^(C|NYC)$/.test(norm(i.str)) && Math.abs(centre(i) - centre(dec)) < 2);
+    expect(marks.length).toBeGreaterThanOrEqual(8);
   });
 
   it("a layout with no weight column keeps the total with its maximum under the total column", async () => {
