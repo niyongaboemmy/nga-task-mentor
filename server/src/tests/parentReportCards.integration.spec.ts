@@ -1,13 +1,14 @@
+import type { Server } from "http";
 import request from "supertest";
 import axios from "axios";
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { buildTestApp, ensureModelsRegistered } from "./testApp";
 import { sequelize } from "../config/database";
-import { ReportCard, ReportCardScopeSetting } from "../models";
+import { ReportCard, ReportCardScopeSetting, User } from "../models";
 import { clearMisBearerCache } from "../middleware/misBearerAuth";
 import { integrationLimiter } from "../middleware/rateLimiter.middleware";
-import { ParentAccessUnavailable, normalizeParentAccess, setParentAccessFetcher } from "../services/parentCardAccess";
+import { ParentAccessUnavailable, normalizeParentAccess, setParentAccessFetcher, setStaffCardCheck } from "../services/parentCardAccess";
 
 /**
  * /api/integration/family/report-cards* over HTTP, against the dev DB and the real
@@ -32,6 +33,8 @@ const PARENT = BASE + 1;
 const STRANGER = BASE + 2; // a signed-in MIS user the program approved for nobody
 const CHILD = BASE + 3;
 const SIBLING = BASE + 4; // same family in MIS, no report card access given
+const STAFF = BASE + 6; // manages parents' access in MIS, no account here
+const ADMIN = BASE + 7; // the same, and an admin of Task Mentor
 const OTHER = BASE + 5; // somebody else's child, with published cards
 const YEAR = `PY-${RUN}`;
 const OLD_YEAR = `PO-${RUN}`;
@@ -39,7 +42,7 @@ const [T1, T2, T3] = [`P-T1-${RUN}`, `P-T2-${RUN}`, `P-T3-${RUN}`];
 const CG = 880_000 + (parseInt(RUN, 16) % 9_000);
 
 const token = (id: number) => jwt.sign({ userId: id, n: RUN }, "not-the-mis-secret");
-const TOK = { parent: token(PARENT), stranger: token(STRANGER) };
+const TOK = { parent: token(PARENT), stranger: token(STRANGER), staff: token(STAFF), admin: token(ADMIN) };
 
 type Link = { student_id: number; status: "ACTIVE" | "ENDED"; term_cards: boolean; year_card: boolean; valid_until: string | null };
 /** What MIS answers right now; each test sets it. */
@@ -49,10 +52,14 @@ let misDown = false;
 let asked = 0;
 const link = (over: Partial<Link> = {}): Link => ({ student_id: CHILD, status: "ACTIVE", term_cards: true, year_card: true, valid_until: null, ...over });
 
-let app: ReturnType<typeof buildTestApp>;
+/**
+ * One server on 127.0.0.1 for the whole file: supertest's default (a new random port per
+ * request) sometimes gets a port a local program already holds, which then answers instead.
+ */
+let server: Server;
 const base = "/api/integration/family/report-cards";
 const get = (path: string, query: Record<string, string | number>, tok: string | null = TOK.parent) => {
-  const r = request(app).get(`${base}${path}`).query(query);
+  const r = request(server).get(`${base}${path}`).query(query);
   return tok ? r.set("Authorization", `Bearer ${tok}`) : r;
 };
 const overview = (q: Record<string, string | number> = {}, tok?: string | null) => get("", { student_id: CHILD, academic_year: YEAR, ...q }, tok);
@@ -84,13 +91,15 @@ const expectNoCard = (res: request.Response) => {
 beforeAll(async () => {
   process.env.NGA_MIS_BASE_URL = "http://mis.test/api";
   await ensureModelsRegistered();
-  app = buildTestApp();
+  server = await new Promise<Server>((resolve) => {
+    const s = buildTestApp().listen(0, "127.0.0.1", () => resolve(s));
+  });
   mockedGet.mockImplementation(async (url: string, cfg: any) => {
     const u = String(url);
     const ok = (data: any) => ({ status: 200, data: { success: true, data } });
     if (u.endsWith("/auth/verify")) {
       const tok = String(cfg?.headers?.Authorization ?? "").replace(/^Bearer /, "");
-      const who = tok === TOK.parent ? PARENT : tok === TOK.stranger ? STRANGER : null;
+      const who = tok === TOK.parent ? PARENT : tok === TOK.stranger ? STRANGER : tok === TOK.staff ? STAFF : tok === TOK.admin ? ADMIN : null;
       if (!who) throw Object.assign(new Error("Unauthorized"), { response: { status: 401 } });
       return ok({ userId: who, access_version: 1 });
     }
@@ -124,14 +133,17 @@ beforeEach(async () => {
   misDown = false;
   asked = 0;
   clearMisBearerCache();
-  for (const id of [PARENT, STRANGER]) integrationLimiter.resetKey(`t1:mis:${id}`);
+  for (const id of [PARENT, STRANGER, STAFF, ADMIN]) integrationLimiter.resetKey(`t1:mis:${id}`);
   await ReportCardScopeSetting.destroy({ where: { scope_id: CG } });
   for (const t of [T1, T2, T3]) await setCard(t, { view_hold: false, download_hold: false, print_hold: false });
   await setCard(T3, { status: "approved", published_at: null });
 });
 
 afterAll(async () => {
+  await new Promise((resolve) => server?.close(resolve));
   setParentAccessFetcher(null);
+  setStaffCardCheck(null);
+  await User.destroy({ where: { mis_user_id: ADMIN }, force: true });
   await ReportCardScopeSetting.destroy({ where: { scope_id: CG } });
   await ReportCard.destroy({ where: { id: Object.values(cardIds) } });
   await sequelize.close();
@@ -413,5 +425,105 @@ describe("the PDF", () => {
     expect(res.headers["content-type"]).toMatch(/application\/pdf/);
     expect(res.headers["cache-control"]).toBe("private, no-store");
     expect((res.body as Buffer).subarray(0, 4).toString()).toBe("%PDF");
+  }, 60_000);
+});
+
+describe("staff of the Parents page", () => {
+  const staff = (path: string, query: Record<string, string | number> = {}, tok: string | null = TOK.staff) => {
+    const r = request(server).get(`/api/integration/staff/report-cards${path}`).query({ student_id: CHILD, academic_year: YEAR, ...query });
+    return tok ? r.set("Authorization", `Bearer ${tok}`) : r;
+  };
+  const years = [
+    { id: 2, name: YEAR, current: true, terms: [T1, T2, T3] },
+    { id: 1, name: OLD_YEAR, current: false, terms: [T1] },
+  ];
+  let allowed: number[] = [];
+  let checks: Array<{ token: string; student: number }> = [];
+  beforeAll(async () => {
+    await User.create({ first_name: "Card", last_name: "Admin", email: `card-admin-${RUN}@example.test`, password: "Card-Admin-1", role: "admin", mis_user_id: ADMIN } as any);
+  });
+  beforeEach(() => {
+    allowed = [STAFF, ADMIN];
+    checks = [];
+    setStaffCardCheck(async (tok, student) => {
+      checks.push({ token: tok, student });
+      if (misDown) throw new ParentAccessUnavailable("MIS is down");
+      const who = (jwt.decode(tok) as any)?.userId;
+      return allowed.includes(who) && [CHILD, SIBLING].includes(student) ? { student_id: student, years } : null;
+    });
+  });
+
+  it("opens nothing for a caller MIS refuses, a parent, or a learner who is not on the page", async () => {
+    expect((await staff("", {}, null)).status).toBe(401);
+    for (const res of [await staff("", {}, TOK.parent), await staff("/term/pdf", { term: T1 }, TOK.parent), await staff("/year/pdf", {}, TOK.stranger), await staff("/term/pdf", { student_id: OTHER, term: T1 })]) {
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe("NOT_ALLOWED");
+      expectNoCard(res);
+    }
+    expect((await staff("", { student_id: "abc" })).status).toBe(400);
+  });
+
+  it("asks MIS on every request, with the person's own token, and fails closed", async () => {
+    expect((await staff("")).status).toBe(200);
+    expect(checks).toEqual([{ token: TOK.staff, student: CHILD }]);
+    allowed = [];
+    expect((await staff("")).status).toBe(403);
+    misDown = true;
+    const res = await staff("/term/pdf", { term: T1 });
+    expect(res.status).toBe(503);
+    expectNoCard(res);
+  });
+
+  it("refuses an answer from MIS about another learner", async () => {
+    setStaffCardCheck(async () => ({ student_id: SIBLING, years }));
+    expect((await staff("")).status).toBe(403);
+  });
+
+  it("says each term's state, and whether families may open it", async () => {
+    await setCard(T1, { view_hold: true });
+    const d = (await staff("")).body.data;
+    expect(d.academic_year).toBe(YEAR);
+    expect(d.terms).toEqual([
+      expect.objectContaining({ term: T1, state: "open", status: "published", families: false, families_code: "VIEW_HELD" }),
+      expect.objectContaining({ term: T2, state: "open", families: true, families_code: null }),
+      expect.objectContaining({ term: T3, state: "waiting", code: "NOT_PUBLISHED", status: "approved", families: false }),
+    ]);
+    expect(d.year_card).toMatchObject({ state: "waiting", code: "YEAR_NOT_READY" });
+    expect((await staff("", { academic_year: OLD_YEAR })).body.data.terms).toHaveLength(1);
+    // The current year when none is asked.
+    expect((await request(server).get("/api/integration/staff/report-cards").query({ student_id: CHILD }).set("Authorization", `Bearer ${TOK.staff}`)).body.data.academic_year).toBe(YEAR);
+  });
+
+  it("gives the published card although the family's is on hold, never an unpublished one", async () => {
+    await setCard(T1, { view_hold: true, print_hold: true });
+    const pdf = await staff("/term/pdf", { term: T1 });
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers["content-type"]).toMatch(/application\/pdf/);
+    expect(pdf.headers["cache-control"]).toBe("private, no-store");
+    for (const status of ["draft", "reviewed", "approved"]) {
+      await setCard(T3, { status });
+      const res = await staff("/term/pdf", { term: T3 });
+      expect(res.status).toBe(404);
+      expectNoCard(res);
+    }
+    expect((await staff("/term/pdf", { term: "nope" })).status).toBe(404);
+  }, 60_000);
+
+  it("shows an admin a card that is not published yet, marked provisional while it is a draft", async () => {
+    await setCard(T3, { status: "draft" });
+    expect((await staff("", {}, TOK.admin)).body.data.terms[2]).toMatchObject({ state: "open", status: "draft", families: false });
+    const pdf = await staff("/term/pdf", { term: T3 }, TOK.admin);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers["content-disposition"]).toContain("PROVISIONAL");
+    // The year card carries no such mark: it waits for everyone.
+    expect((await staff("/year/pdf", {}, TOK.admin)).status).toBe(404);
+  }, 60_000);
+
+  it("gives the year card once every term is published", async () => {
+    expect((await staff("/year/pdf")).body.code).toBe("YEAR_NOT_READY");
+    await setCard(T3, { status: "published", published_at: new Date() });
+    const pdf = await staff("/year/pdf");
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers["content-type"]).toMatch(/application\/pdf/);
   }, 60_000);
 });
