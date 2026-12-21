@@ -102,6 +102,9 @@ export function resultGroupSize(table: { result_group?: boolean }, cols: string[
   return n > 0 && n < cols.length ? n : 0;
 }
 
+/** The national lines a national or official-table header prints when the school gives none. */
+export const NATIONAL_LINES = { country: "REPUBLIC OF RWANDA", ministry: "MINISTRY OF EDUCATION" } as const;
+
 /** True for a block an "official_table" header already draws. */
 export function inFramedHeader(blocks: Block[], b: Block): boolean {
   const parts = framedHeaderParts(blocks);

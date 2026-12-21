@@ -1,4 +1,4 @@
-import { CREST_LOGO_MAX_WIDTH, FIELD_LABELS, framedHeaderParts, headerRuleWidth } from "../../../vendor/report-card-engine";
+import { CREST_LOGO_MAX_WIDTH, FIELD_LABELS, NATIONAL_LINES, framedHeaderParts, headerRuleWidth } from "../../../vendor/report-card-engine";
 import { identityValues } from "./IdentityBlock";
 import type { BlockRendererProps } from "./types";
 import { Logo, Rule } from "./parts";
@@ -18,16 +18,30 @@ export default function HeaderBlock({ block: b, ctx }: BlockRendererProps) {
     const labels: Record<string, string> = { ...FIELD_LABELS, ...(idn?.field_labels || {}) };
     const annual = ctx.R.annual;
     const q = ctx.data.qualification ?? {};
+    type Line = [string, string | null | undefined, string?];
+    const sections: Line[][] = [
+      (idn?.fields || []).map((f) => [(labels[f] || f).toUpperCase(), val[f], `block:${idn!.id}:field_labels.${f}`] as Line),
+      parts?.qualification
+        ? ([
+            [S.qualification.title, q.title],
+            [S.qualification.trade, q.trade],
+            [S.qualification.rqf, q.rqf],
+            [S.qualification.sector, q.sector],
+          ] as Line[])
+        : [],
+    ].filter((g) => g.length);
     return (
       <div className="hd oft" data-lines="box">
         <div className="oft-top">
           <div className="oft-l">
-            <div>{sc.country_line}</div>
-            <div>{sc.ministry_line}</div>
+            <div>{sc.country_line || NATIONAL_LINES.country}</div>
+            <div>{sc.ministry_line || NATIONAL_LINES.ministry}</div>
             <div>
               {S.gov.district}: {sc.district}
             </div>
-            <div data-edit="school.name">{sc.name.toUpperCase()}</div>
+            <div>
+              <b data-edit="school.name">{sc.name.toUpperCase()}</b>
+            </div>
             <div>
               {S.gov.email}: {sc.email}
             </div>
@@ -36,43 +50,36 @@ export default function HeaderBlock({ block: b, ctx }: BlockRendererProps) {
             </div>
           </div>
           <Logo theme={t} size={58} />
-          <div className="oft-r">
-            {(idn?.fields || []).map((f) => (
-              <div key={f}>
-                <span data-edit={`block:${idn!.id}:field_labels.${f}`}>{(labels[f] || f).toUpperCase()}</span>: {val[f] ?? ""}
-              </div>
-            ))}
-          </div>
         </div>
         {ttl ? (
           <div className="oft-ttl">
             <span data-edit={`block:${ttl.id}:${annual ? "annual" : "termly"}`}>{annual ? ttl.annual : ttl.termly}</span>
           </div>
         ) : null}
-        {parts?.qualification ? (
-          <div className="oft-q">
-            <div>
-              {S.qualification.title}: {q.title}
-            </div>
-            <div>
-              {S.qualification.trade}: {q.trade}
-            </div>
-            <div>
-              {S.qualification.rqf}: {q.rqf}
-            </div>
-            <div>
-              {S.qualification.sector}: {q.sector}
-            </div>
+        {sections.map((g, n) => (
+          // Pairs come left, right, left, right: even ones in the left cell, odd ones in the right.
+          <div className="oft-q" key={n}>
+            {[0, 1].map((side) => (
+              <div key={side}>
+                {g
+                  .filter((_, k) => k % 2 === side)
+                  .map(([l, v, edit]) => (
+                    <div key={l}>
+                      {edit ? <span data-edit={edit}>{l}</span> : l}: {v ?? ""}
+                    </div>
+                  ))}
+              </div>
+            ))}
           </div>
-        ) : null}
+        ))}
       </div>
     );
   } else if (b.variant === "government") {
     inner = (
       <div className="hd gov">
         <div className="gov-l">
-          <div>{sc.country_line}</div>
-          <div>{sc.ministry_line}</div>
+          <div>{sc.country_line || NATIONAL_LINES.country}</div>
+          <div>{sc.ministry_line || NATIONAL_LINES.ministry}</div>
           <div>
             {S.gov.district}: {sc.district}
           </div>

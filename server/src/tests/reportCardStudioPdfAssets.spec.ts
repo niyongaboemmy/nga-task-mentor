@@ -209,14 +209,43 @@ describe("the official table header", () => {
     const title = find(/^LEARNER'S ASSESSMENT REPORT$/);
     expect(title).toHaveLength(1);
     const name = find(/^LEARNER'S NAME:/);
+    const year = find(/^ACADEMIC YEAR:/);
+    const cls = find(/^CLASS:/);
+    const sdms = find(/^SDMS ID:/);
     const qual = find(/^QUALIFICATION TITLE:/);
+    const rqf = find(/^RQF LEVEL:/);
+    const trade = find(/^TRADE:/);
     const ministry = find(/^MINISTRY OF EDUCATION$/);
-    expect(name).toHaveLength(1);
-    expect(qual).toHaveLength(1);
-    // Learner details sit beside the school lines (above the title), the qualification under the title.
-    expect(name[0].y).toBeLessThan(title[0].y);
-    expect(name[0].x).toBeGreaterThan(ministry[0].x + 150);
-    expect(qual[0].y).toBeGreaterThan(title[0].y);
+    for (const x of [name, year, cls, sdms, qual, rqf, trade]) expect(x).toHaveLength(1);
+    // School lines on top, then the title, then the learner's section, then the qualification section.
+    expect(ministry[0].y).toBeLessThan(title[0].y);
+    expect(year[0].y).toBeGreaterThan(title[0].y);
+    expect(qual[0].y).toBeGreaterThan(name[0].y);
+    // Each section: year over name on the left, class over SDMS ID on the right; title over RQF level, trade on the right.
+    expect(Math.abs(year[0].x - name[0].x)).toBeLessThan(1);
+    expect(Math.abs(cls[0].y - year[0].y)).toBeLessThan(1);
+    expect(Math.abs(sdms[0].y - name[0].y)).toBeLessThan(1);
+    expect(cls[0].x).toBeGreaterThan(year[0].x + 150);
+    expect(Math.abs(rqf[0].x - qual[0].x)).toBeLessThan(1);
+    expect(Math.abs(trade[0].y - qual[0].y)).toBeLessThan(1);
+  });
+});
+
+describe("the official table header with a real school", () => {
+  it("prints the national lines when the school gives none, and keeps a long qualification title in its own cell", async () => {
+    const c = computeCase("tvet", { kind: "termly", term: 1 });
+    c.def.layout.blocks.find((b: any) => b.type === "header")!.variant = "official_table";
+    (c.data as any).qualification = { title: "TVET Certificate 3 in Software Programming and Embedded Systems", trade: "Software Programming and Embedded Systems (SPEs)", rqf: "3", sector: "ICT and Multimedia" };
+    const school = { ...SCHOOL, country_line: "", ministry_line: "", name: "Sample Technical Secondary School" };
+    const pdf = await renderStudioCardPdf(input(c, c.data.students[0].id, { school }));
+    if (process.env.RC_PDF_OUT) require("fs").writeFileSync(require("path").join(process.env.RC_PDF_OUT, "tvet-real-school.pdf"), pdf);
+    const page = pdfLayout(pdf)[0];
+    const text = page.items.map((i) => norm(i.str)).join(" ");
+    expect(text).toContain("REPUBLIC OF RWANDA");
+    expect(text).toContain("MINISTRY OF EDUCATION");
+    const label = (re: RegExp) => page.items.find((i) => !i.rot && re.test(norm(i.str)))!;
+    // Trade sits in the right cell of the qualification section, beside the title.
+    expect(label(/^TRADE:/).x).toBeGreaterThan(label(/^QUALIFICATION TITLE:/).x + 150);
   });
 });
 

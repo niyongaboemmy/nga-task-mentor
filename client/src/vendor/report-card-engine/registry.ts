@@ -1,6 +1,6 @@
 // DO NOT EDIT - synced from shared/report-card-engine/src/registry.ts
 // Re-sync with: node scripts/sync-report-card-engine.cjs
-// sha256:d50b019088702f78553d3a492e0dd859eaba891eb77c5c19bd9b0f867f86140a
+// sha256:0985c480a33d441fadded817e56e147d55b8fb617a3b56f25478ab5ad546b9ed
 /**
  * Closed sets the definition may reference (columns, blocks, roles,
  * categories) with their English names. This is the engine's single strings
@@ -104,6 +104,9 @@ export function resultGroupSize(table: { result_group?: boolean }, cols: string[
   while (n < cols.length && (cols[cols.length - 1 - n] === "pct" || cols[cols.length - 1 - n] === "grade")) n++;
   return n > 0 && n < cols.length ? n : 0;
 }
+
+/** The national lines a national or official-table header prints when the school gives none. */
+export const NATIONAL_LINES = { country: "REPUBLIC OF RWANDA", ministry: "MINISTRY OF EDUCATION" } as const;
 
 /** True for a block an "official_table" header already draws. */
 export function inFramedHeader(blocks: Block[], b: Block): boolean {

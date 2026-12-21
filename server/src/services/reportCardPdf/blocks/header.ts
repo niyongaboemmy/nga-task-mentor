@@ -1,4 +1,4 @@
-import { CREST_LOGO_MAX_WIDTH, framedHeaderParts, headerRuleWidth, type Block } from "../../../vendor/report-card-engine";
+import { CREST_LOGO_MAX_WIDTH, NATIONAL_LINES, bandFallback, framedHeaderParts, headerRuleWidth, type Block } from "../../../vendor/report-card-engine";
 import { drawImage, fitImage } from "../assets";
 import { PDF_STRINGS as S } from "../strings";
 import { bold, body, boxLine, drawText, px, ruleLaid, setDash, stack, strokeBox, textHeight, type Ctx, type Laid, type TextStyle } from "../context";
@@ -103,8 +103,8 @@ function government(ctx: Ctx): Laid {
   const textW = ctx.width - logo.w - px(12);
   const st = body(ctx, 10.5, { lh: 1.55 });
   const lines: Array<{ text: string; bold?: boolean }> = [
-    { text: sc.country_line || "" },
-    { text: sc.ministry_line || "" },
+    { text: sc.country_line || NATIONAL_LINES.country },
+    { text: sc.ministry_line || NATIONAL_LINES.ministry },
     { text: sc.district ? `${S.district}: ${sc.district}` : "" },
     { text: (sc.name || "").toUpperCase(), bold: true },
     { text: sc.email ? `${S.emailUpper}: ${sc.email}` : "" },
@@ -147,10 +147,12 @@ function centered(b: Block, ctx: Ctx): Laid {
 }
 
 /**
- * The official table: one bordered table holding the school lines (left), the
- * logo (middle) and the learner details (right), then the title in its own
- * row, then the qualification in four cells. Everything in bold, as on the
- * national learner's assessment report.
+ * The official table: the national header laid out in one bordered table.
+ * Row 1: school lines (left) and the logo (right), as in the national header.
+ * Row 2: the title on the table-heading tint.
+ * Then two sections, each one row of two cells: the learner's details
+ * (year and name | class and SDMS ID), then the qualification (title and RQF
+ * level | trade and sector), every line "LABEL: value" in bold.
  */
 function officialTable(ctx: Ctx): Laid {
   const sc = ctx.school;
@@ -159,45 +161,50 @@ function officialTable(ctx: Ctx): Laid {
   const { lw, style } = boxLine(ctx);
   const line = Math.max(lw, px(0.75));
   const W = ctx.width;
-  const padX = px(8);
-  const padY = px(7);
+  const padX = px(12);
+  const muted = "#5B6B82";
+  const tint = t.head_band || bandFallback("head_band", t);
 
-  // Row 1: school lines · logo · learner details.
+  // Row 1: school lines · logo.
   const logo = logoBox(ctx, 58);
-  const gap = px(10);
-  const sideW = (W - padX * 2 - logo.w - gap * 2) / 2;
-  const st = bold(ctx, 10.5, { lh: 1.5 });
-  const left = [
-    sc.country_line || "",
-    sc.ministry_line || "",
-    sc.district ? `${S.district}: ${sc.district}` : "",
-    (sc.name || "").toUpperCase(),
-    sc.email ? `${S.emailUpper}: ${sc.email}` : "",
-    sc.phone ? `${S.telUpper}: ${sc.phone}` : "",
-  ].filter(Boolean);
-  const right = parts?.identity ? identityPairs(parts.identity, ctx).map(([l, v]) => `${l.toUpperCase()}: ${v}`) : [];
-  const rs: TextStyle = { ...st, align: "right" };
-  const hOf = (lines: string[], s: TextStyle) => lines.reduce((a, l) => a + textHeight(ctx, l, sideW, s), 0);
-  const leftH = hOf(left, st);
-  const rightH = hOf(right, rs);
-  const row1 = Math.max(leftH, rightH, logo.h) + padY * 2;
+  const textW = W - padX * 3 - logo.w;
+  const st = body(ctx, 10.5, { lh: 1.55 });
+  const lines: Array<{ text: string; bold?: boolean }> = [
+    { text: sc.country_line || NATIONAL_LINES.country },
+    { text: sc.ministry_line || NATIONAL_LINES.ministry },
+    { text: sc.district ? `${S.district}: ${sc.district}` : "" },
+    { text: (sc.name || "").toUpperCase(), bold: true },
+    { text: sc.email ? `${S.emailUpper}: ${sc.email}` : "" },
+    { text: sc.phone ? `${S.telUpper}: ${sc.phone}` : "" },
+  ].filter((l) => l.text);
+  const styleOf = (l: { bold?: boolean }) => (l.bold ? { ...st, font: ctx.fonts.body.bold } : st);
+  const textH = lines.reduce((a, l) => a + textHeight(ctx, l.text, textW, styleOf(l)), 0);
+  const row1 = Math.max(textH, logo.h) + px(10) * 2;
 
   // Row 2: the title.
   const text = parts?.title ? titleText(parts.title, ctx) : "";
-  const ts: TextStyle = { font: ctx.fonts.head.bold, size: px(Math.max(t.title_size, 19)), align: "center", spacing: px(0.4), color: t.ink };
+  const ts: TextStyle = { font: ctx.fonts.head.bold, size: px(Math.max(t.title_size, 17)), align: "center", spacing: px(17) * 0.06, color: t.accent };
   const titleH = text ? textHeight(ctx, text, W - padX * 2, ts) : 0;
-  const row2 = text ? titleH + px(9) * 2 : 0;
+  const row2 = text ? titleH + px(10) * 2 : 0;
 
-  // Rows 3-4: the qualification, two cells a row.
-  const pairs = parts?.qualification ? qualificationPairs(ctx) : [];
+  // Two sections under the title: the learner's details, then the qualification.
+  // Each is one row of two cells, each cell two "LABEL: value" lines, as on the national card.
+  const groups: Array<Array<[string, string]>> = [
+    parts?.identity ? identityPairs(parts.identity, ctx) : [],
+    parts?.qualification ? qualificationPairs(ctx) : [],
+  ].filter((g) => g.length);
   const cellW = W / 2;
-  const cs = bold(ctx, 10, { lh: 1.3 });
-  const cellText = ([l, v]: [string, string]) => `${l}: ${v}`;
-  const rows: Array<{ h: number; cells: string[] }> = [];
-  for (let i = 0; i < pairs.length; i += 2) {
-    const cells = pairs.slice(i, i + 2).map(cellText);
-    rows.push({ h: Math.max(...cells.map((c) => textHeight(ctx, c, cellW - padX * 2, cs))) + px(8) * 2, cells });
-  }
+  const innerW = cellW - padX * 2;
+  const vs: TextStyle = bold(ctx, 10.5, { lh: 1.55 });
+  const cellPadY = px(8);
+  const rows: Array<{ h: number; cols: Array<{ lines: string[]; h: number }> }> = groups.map((g) => {
+    // Pairs come row by row (left, right, left, right…): even ones go left, odd ones right.
+    const cols = [0, 1].map((side) => {
+      const lines = g.filter((_, k) => k % 2 === side).map(([l, v]) => `${l.toUpperCase()}: ${v || ""}`);
+      return { lines, h: lines.reduce((a, l) => a + textHeight(ctx, l, innerW, vs), 0) };
+    });
+    return { h: Math.max(...cols.map((c) => c.h)) + cellPadY * 2, cols };
+  });
   const h = row1 + row2 + rows.reduce((a, r) => a + r.h, 0);
 
   return {
@@ -205,44 +212,38 @@ function officialTable(ctx: Ctx): Laid {
     draw: (y) => {
       const pdf = ctx.pdf;
       const x0 = ctx.x;
-      const rule = (yy: number) => {
+      const seg = (xa: number, ya: number, xb: number, yb: number) => {
         pdf.save();
         pdf.lineWidth(line);
         setDash(pdf, style === "double" ? "solid" : style, line);
-        pdf.moveTo(x0, yy).lineTo(x0 + W, yy).stroke(t.rule);
+        pdf.moveTo(xa, ya).lineTo(xb, yb).stroke(t.rule);
         pdf.restore();
       };
-      const upright = (xx: number, y1: number, y2: number) => {
-        pdf.save();
-        pdf.lineWidth(line);
-        setDash(pdf, style === "double" ? "solid" : style, line);
-        pdf.moveTo(xx, y1).lineTo(xx, y2).stroke(t.rule);
-        pdf.restore();
-      };
-      let cy = y + (row1 - leftH) / 2;
-      for (const l of left) {
-        drawText(ctx, l, x0 + padX, cy, sideW, st);
-        cy += textHeight(ctx, l, sideW, st);
+      let cy = y + (row1 - textH) / 2;
+      for (const l of lines) {
+        drawText(ctx, l.text, x0 + padX, cy, textW, styleOf(l));
+        cy += textHeight(ctx, l.text, textW, styleOf(l));
       }
-      logo.draw(x0 + (W - logo.w) / 2, y + (row1 - logo.h) / 2);
-      cy = y + (row1 - rightH) / 2;
-      for (const l of right) {
-        drawText(ctx, l, x0 + W - padX - sideW, cy, sideW, rs);
-        cy += textHeight(ctx, l, sideW, rs);
-      }
+      logo.draw(x0 + W - padX - logo.w, y + (row1 - logo.h) / 2);
       let ry = y + row1;
       if (text) {
-        rule(ry);
+        pdf.save();
+        pdf.rect(x0, ry, W, row2).fill(tint);
+        pdf.restore();
+        seg(x0, ry, x0 + W, ry);
         drawText(ctx, text, x0 + padX, ry + (row2 - titleH) / 2, W - padX * 2, ts);
         ry += row2;
       }
       for (const r of rows) {
-        rule(ry);
-        r.cells.forEach((c, i) => {
-          const th = textHeight(ctx, c, cellW - padX * 2, cs);
-          drawText(ctx, c, x0 + i * cellW + padX, ry + (r.h - th) / 2, cellW - padX * 2, cs);
+        seg(x0, ry, x0 + W, ry);
+        r.cols.forEach((c, i) => {
+          let ly = ry + (r.h - c.h) / 2;
+          for (const l of c.lines) {
+            drawText(ctx, l, x0 + i * cellW + padX, ly, innerW, vs);
+            ly += textHeight(ctx, l, innerW, vs);
+          }
         });
-        upright(x0 + cellW, ry, ry + r.h);
+        seg(x0 + cellW, ry, x0 + cellW, ry + r.h);
         ry += r.h;
       }
       strokeBox(pdf, x0, y, W, h, line, style, t.rule);

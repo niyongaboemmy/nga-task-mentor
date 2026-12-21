@@ -30,13 +30,12 @@ export const CARD_CSS = `
 .rc-card .acc-img { justify-self:end; max-height:66px; max-width:240px; object-fit:contain; }
 .rc-card .hd.gov { display:flex; justify-content:space-between; align-items:flex-start; padding-bottom:8px; }
 .rc-card .gov-l { line-height:1.55; font-size:10.5px; }
-.rc-card .hd.oft { border:var(--bx-w,1px) var(--bx-style,solid) var(--rule); font-weight:700; }
-.rc-card .oft-top { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; padding:7px 8px; font-size:10.5px; line-height:1.5; }
-.rc-card .oft-r { text-align:right; }
-.rc-card .oft-ttl { border-top:var(--bx-w,1px) var(--bx-style,solid) var(--rule); text-align:center; padding:9px 8px; font-size:max(var(--title-size,14px),19px); text-transform:var(--title-case,none); font-family:var(--head-font,inherit); letter-spacing:.02em; line-height:1.15; }
-.rc-card .oft-q { display:grid; grid-template-columns:1fr 1fr; font-size:10px; }
-.rc-card .oft-q > div { border-top:var(--bx-w,1px) var(--bx-style,solid) var(--rule); padding:8px; }
-.rc-card .oft-q > div:nth-child(odd) { border-right:var(--bx-w,1px) var(--bx-style,solid) var(--rule); }
+.rc-card .hd.oft { border:var(--bx-w,1px) var(--bx-style,solid) var(--rule); }
+.rc-card .oft-top { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:10px 12px; font-size:10.5px; line-height:1.55; }
+.rc-card .oft-ttl { border-top:var(--bx-w,1px) var(--bx-style,solid) var(--rule); background:var(--band); color:var(--navy); text-align:center; padding:10px 12px; font-weight:700; font-size:max(var(--title-size,14px),17px); text-transform:var(--title-case,none); font-family:var(--head-font,inherit); letter-spacing:.06em; line-height:1.15; }
+.rc-card .oft-q { display:grid; grid-template-columns:1fr 1fr; border-top:var(--bx-w,1px) var(--bx-style,solid) var(--rule); font-size:10.5px; font-weight:700; line-height:1.55; }
+.rc-card .oft-q > div { padding:8px 12px; display:grid; align-content:center; }
+.rc-card .oft-q > div + div { border-left:var(--bx-w,1px) var(--bx-style,solid) var(--rule); }
 .rc-card .hd.ctr { display:grid; justify-items:center; text-align:center; gap:2px; padding-bottom:8px; }
 .rc-card .ctr-name { font-size:20px; font-weight:700; color:var(--navy); font-family:var(--head-font,inherit); }
 .rc-card .ctr-contacts { font-size:10px; color:#374151; }
