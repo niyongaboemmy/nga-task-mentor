@@ -79,11 +79,13 @@ describe("report card state machine", () => {
     expect(reviewBlockers(facts).map((b) => b.code)).toEqual([
       "SUBJECT_NOT_SUBMITTED",
       "NO_COMMENT",
-      "ATTRIBUTES_INCOMPLETE",
     ]);
-    expect(reviewWarnings(facts).map((b) => b.code)).toEqual(["MISSING_MARKS", "SUBJECT_EMPTY", "NO_ATTENDANCE"]);
+    expect(reviewWarnings(facts).map((b) => b.code)).toEqual(["MISSING_MARKS", "ATTRIBUTES_INCOMPLETE", "SUBJECT_EMPTY", "NO_ATTENDANCE"]);
     // Marks missing alone never stop a review: the student gets a card like everyone else.
     expect(checkTransition("review", "draft", { readiness: { ...ready, missing_marks: 3 } })).toMatchObject({ ok: true });
+    // Ratings are optional: a card with none has nothing to say about them.
+    expect(reviewWarnings({ ...ready, attributes_rated: 0 })).toEqual([]);
+    expect(checkTransition("review", "draft", { readiness: { ...ready, attributes_rated: 0 } })).toMatchObject({ ok: true });
     const r = checkTransition("review", "draft", { readiness: facts });
     expect(r).toMatchObject({ ok: false, code: "NOT_READY" });
     expect(checkTransition("review", "draft", { readiness: { ...ready, empty_subjects: facts.empty_subjects, attendance_days: 0 } })).toMatchObject({

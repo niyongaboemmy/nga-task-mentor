@@ -227,13 +227,19 @@ describe("GeneralAttributesForm", () => {
     expect(textareas[0]).toHaveValue("Excellent student");
   });
 
-  it("shows validation error when trying to save with no attributes rated", async () => {
+  it("saves a comment with no ratings: they are optional, and students with nothing entered are left alone", async () => {
     const user = userEvent.setup();
+    const save = vi.mocked(reportCardApi.ReportCardApiService.saveAttributes);
+    save.mockClear();
+    save.mockResolvedValue(saved());
     render(<GeneralAttributesForm {...DEFAULT_PROPS} />);
     await user.click(screen.getByTestId("save-all-button"));
-    await waitFor(() => {
-      expect(screen.getAllByText(/Please rate at least one attribute/i).length).toBeGreaterThan(0);
-    });
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.change(screen.getAllByRole("textbox", { name: /Comment for/i })[0], { target: { value: "Works with care." } });
+    await user.click(screen.getByTestId("save-all-button"));
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0][0]).toMatchObject({ class_teacher_comment: "Works with care.", attributes: [] });
+    expect(screen.queryByText(/rate at least one attribute/i)).toBeNull();
   });
 
   it("saves every student's day counts and ratings", async () => {

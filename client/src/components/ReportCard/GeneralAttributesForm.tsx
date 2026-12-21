@@ -916,7 +916,9 @@ function StudentEditPopup({
           </div>
 
           <div>
-            <span className={label}>Ratings</span>
+            <span className={label}>
+              Ratings <span className="font-medium normal-case tracking-normal opacity-70">(optional)</span>
+            </span>
             <div className="divide-y divide-slate-100 dark:divide-white/5">
               {attributes.map((attr) => (
                 <div key={attr} className="flex items-center justify-between gap-3 py-1.5">
@@ -1286,13 +1288,6 @@ export default function GeneralAttributesForm({
       return null;
     }
 
-    if (rated.length === 0) {
-      const message = "Please rate at least one attribute.";
-      patchRow(student.id, () => ({ error: message }));
-      if (notify) toast.error(`${student.name}: ${message}`);
-      return null;
-    }
-
     patchRow(student.id, () => ({ saving: true, error: null }));
 
     try {
@@ -1332,8 +1327,16 @@ export default function GeneralAttributesForm({
 
   const handleSaveAll = async () => {
     setIsSavingAll(true);
-    const todo = students.filter((s) => !isLocked(s.id));
-    const skipped = students.length - todo.length;
+    // Nothing entered and nothing changed: there is nothing to save for that student.
+    const isBlank = (id: number) => {
+      const r = formStateRef.current[id];
+      if (!r) return true;
+      const a = r.attendance;
+      return !r.dirty && !r.comment.trim() && !attributes.some((x) => r.attributes[x]) && a.present + a.absent + a.excused + a.late + a.sick <= 0 && !String(r.behaviour ?? "").trim();
+    };
+    const open = students.filter((s) => !isLocked(s.id));
+    const todo = open.filter((s) => !isBlank(s.id));
+    const skipped = students.length - open.length;
     const savedIds: number[] = [];
 
     for (const student of todo) {
@@ -1347,6 +1350,8 @@ export default function GeneralAttributesForm({
     if (todo.length > 0 && savedIds.length === todo.length) {
       toast.success(`All ${savedIds.length} student records saved successfully.${skippedNote}`);
       onAllSaved?.(savedIds);
+    } else if (open.length > 0 && todo.length === 0) {
+      toast.warning("Nothing to save yet. Write a comment, a rating or attendance first.");
     } else if (todo.length === 0) {
       toast.warning("Every card here is locked. Reopen them to draft to change them.");
     } else {
@@ -1379,7 +1384,7 @@ export default function GeneralAttributesForm({
   const isUnsaved = (id: number) => !!formState[id]?.dirty && !formState[id]?.saved;
   const meters: Array<{ key: EntryFilter; label: string; done: number }> = [
     { key: "nocomment", label: "Comments", done: students.filter((x) => hasComment(x.id)).length },
-    ...(attributes.length ? [{ key: "norating" as EntryFilter, label: "Ratings", done: students.filter((x) => hasRatings(x.id)).length }] : []),
+    // Ratings are optional, so they are not counted as work left.
     { key: "noattendance", label: "Attendance", done: students.filter((x) => hasAttendance(x.id)).length },
   ];
   const unsavedCount = editableStudents.filter((x) => isUnsaved(x.id)).length;
@@ -1646,7 +1651,7 @@ export default function GeneralAttributesForm({
         )}
 
         {students.length > 0 && (
-          <div className="mt-5 grid gap-2 sm:grid-cols-3" data-testid="entry-meters">
+          <div className="mt-5 grid gap-2 sm:grid-cols-2" data-testid="entry-meters">
             {meters.map((m) => {
               const left = students.length - m.done;
               const pct = Math.round((m.done / students.length) * 100);

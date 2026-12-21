@@ -237,7 +237,8 @@ describe("report card workflow", () => {
     expect(me.subjects[SUBJ].covered).toBe(50);
     expect(await ReportCardAssessment.count({ where: { report_card_id: cardId } })).toBe(1);
     expect(d.subjects[0]).toMatchObject({ mapped_cards: 1, total_cards: 1 });
-    expect(me.blockers.map((b: any) => b.code)).toEqual(expect.arrayContaining(["SUBJECT_NOT_SUBMITTED", "NO_COMMENT", "ATTRIBUTES_INCOMPLETE"]));
+    expect(me.blockers.map((b: any) => b.code)).toEqual(expect.arrayContaining(["SUBJECT_NOT_SUBMITTED", "NO_COMMENT"]));
+    expect(me.blockers.map((b: any) => b.code)).not.toContain("ATTRIBUTES_INCOMPLETE");
     // The card is stamped with its class for cohort maths.
     expect((await ReportCard.findByPk(cardId))!.class_group_id).toBe(CG);
   });
