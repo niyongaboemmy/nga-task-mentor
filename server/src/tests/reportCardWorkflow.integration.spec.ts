@@ -365,16 +365,23 @@ describe("report card workflow", () => {
       expect([none.status, none.body.code]).toEqual([409, "NOTHING_READY"]);
     });
 
-    it("holds a subject back while a mark is missing, and submits it in one press once every mark is in", async () => {
+    it("submits a subject in one press, with a mark still missing or with every mark in", async () => {
       await asTeacher(async () => {
         const score = await ManualAssessmentScore.findOne({ where: { manual_assessment_id: assessmentId, student_id: misId } });
         const kept = score!.score;
         await ManualAssessmentScore.destroy({ where: { manual_assessment_id: assessmentId, student_id: misId } });
         try {
           const before = await mine();
-          expect(before.body.data.rows).toEqual([expect.objectContaining({ class_group_id: CG, subject_id: SUBJ, subject_code: "SPEWM301", students: 1, status: "missing", missing: 1 })]);
-          const refused = await submit();
-          expect([refused.status, refused.body.code]).toEqual([409, "NOTHING_READY"]);
+          expect(before.body.data.rows).toEqual([expect.objectContaining({ class_group_id: CG, subject_id: SUBJ, subject_code: "SPEWM301", students: 1, status: "ready", missing: 1 })]);
+          // A missing mark never holds the subject back.
+          const early = await submit({ items: [{ class_group_id: CG, subject_id: SUBJ }] });
+          expect(early.status).toBe(200);
+          expect(early.body.data).toMatchObject({ submitted: [{ class_group_id: CG, subject_id: SUBJ }] });
+          const back = await auth(request(app).post("/api/report-cycles/signoff").send({ class_group_id: CG, subject_id: SUBJ, term: TERM, academic_year: YEAR, action: "reopen", reason: "One mark to add" }));
+          expect(back.status).toBe(200);
+          const direct = await auth(request(app).post("/api/report-cycles/signoff").send({ class_group_id: CG, subject_id: SUBJ, term: TERM, academic_year: YEAR, action: "submit" }));
+          expect([direct.status, direct.body.data?.status]).toEqual([200, "submitted"]);
+          await auth(request(app).post("/api/report-cycles/signoff").send({ class_group_id: CG, subject_id: SUBJ, term: TERM, academic_year: YEAR, action: "reopen", reason: "One mark to add" }));
         } finally {
           await ManualAssessmentScore.create({ manual_assessment_id: assessmentId, student_id: misId, score: kept } as any);
         }

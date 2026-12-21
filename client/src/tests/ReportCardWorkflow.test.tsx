@@ -341,7 +341,7 @@ describe("report cards classes page", () => {
 describe("submit marks dialog", () => {
   const props = { open: true, onClose: vi.fn(), classGroupId: 5, className: "Grade 10 A", subjectId: 9, subjectName: "Maths", term: "Term 2", academicYear: "2025-2026" };
 
-  it("makes every missing mark recorded or resolved before submitting", async () => {
+  it("submits with a mark still missing, or after marking it absent", async () => {
     api.signoffPreview.mockResolvedValue({
       success: true,
       data: {
@@ -354,9 +354,10 @@ describe("submit marks dialog", () => {
     api.signoff.mockResolvedValue({ success: true, message: "Marks submitted for review" });
     render(<SubmitMarksDialog {...props} />);
     expect(await screen.findByText(/Wrong EOT for two students/)).toBeInTheDocument();
-    expect(screen.getByTestId("submit-marks")).toBeDisabled();
-    pickOption(screen.getByRole("combobox", { name: "Aline: EOT exam" }), "absent");
     expect(screen.getByTestId("submit-marks")).toBeEnabled();
+    expect(screen.getByTestId("submit-marks")).toHaveTextContent("Submit with 1 missing");
+    pickOption(screen.getByRole("combobox", { name: "Aline: EOT exam" }), "absent");
+    expect(screen.getByTestId("submit-marks")).toHaveTextContent("Submit marks");
     fireEvent.click(screen.getByTestId("submit-marks"));
     await waitFor(() =>
       expect(api.signoff).toHaveBeenCalledWith(
