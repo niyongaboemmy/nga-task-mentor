@@ -89,6 +89,22 @@ function lineGap(pdf: PDFKit.PDFDocument, st: TextStyle): number {
   return Math.max(0, st.size * (st.lh ?? LH) - pdf.currentLineHeight(true));
 }
 
+/**
+ * How far below the top of its line box a line of text starts, so the letters sit in the
+ * middle of the box. pdfkit puts the top of the letters at the given y and leaves the room
+ * for descenders and the font's own gap underneath, which made text ride high in every cell
+ * and box. The capitals (plus a little of the descender) are centred instead; descenders
+ * stay inside the box whenever the box is tall enough.
+ */
+export function lineOffset(pdf: PDFKit.PDFDocument, size: number, linePx: number): number {
+  const f = (pdf as any)._font as { ascender?: number; descender?: number; capHeight?: number } | undefined;
+  const asc = ((f?.ascender ?? 718) / 1000) * size;
+  const desc = (Math.abs(f?.descender ?? -207) / 1000) * size;
+  const cap = ((f?.capHeight || (f?.ascender ?? 718) * 0.97) / 1000) * size;
+  const centred = (linePx - (cap + desc * 0.3)) / 2 - (asc - cap);
+  return Math.max(0, Math.min(centred, linePx - (asc + desc)));
+}
+
 /** The text pdfkit's standard fonts can print (WinAnsi); others become "?" instead of garbage. */
 export function printable(text: string | null | undefined, standardFont = true): string {
   const s = String(text ?? "").replace(/[\r\t]/g, " ");
@@ -131,9 +147,8 @@ export function drawText(ctx: Ctx, text: string, x: number, y: number, width: nu
   let t = printable(text, isStandard(st.font));
   if (!t) return;
   setFont(pdf, st);
-  const natural = pdf.currentLineHeight(true);
   const lh = st.size * (st.lh ?? LH);
-  const offset = Math.max(0, (lh - natural) / 2);
+  const offset = lineOffset(pdf, st.size, lh);
   if (st.wrap === false) t = ellipsize(ctx, t, width, st);
   setFont(pdf, st);
   pdf.fillColor(st.color ?? ctx.theme.ink).text(t, x, y + offset, {
@@ -218,7 +233,7 @@ export function drawRuns(ctx: Ctx, runs: Run[], x: number, y: number, width: num
     let lx = align === "center" ? x + (width - lw) / 2 : align === "right" ? x + width - lw : x;
     for (const p of line) {
       pdf.font(p.font).fontSize(size);
-      const offset = Math.max(0, (size * lh - pdf.currentLineHeight(true)) / 2);
+      const offset = lineOffset(pdf, size, size * lh);
       pdf.fillColor(color).text(p.text, lx, ly + offset, { lineBreak: false, height: NO_PAGE_BREAK });
       lx += p.w;
     }
