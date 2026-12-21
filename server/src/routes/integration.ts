@@ -13,7 +13,7 @@ import { computeOverview } from "../controllers/instructorOverview.controller";
 import { PASS_MARK } from "../services/instructorOverview.service";
 import { callTool, listTools, ToolError } from "../integration/mcpTools";
 import marksEntryRoutes from "../integration/marksEntry";
-import { integrationMarksHold, parentCardsOverview, parentTermCard, parentTermPdf, parentYearCard, parentYearPdf } from "../controllers/reportCard.controller";
+import { integrationMarksHold, parentCardsOverview, parentTermCard, parentTermPdf, parentYearCard, parentYearPdf, staffCardsOverview, staffTermPdf, staffYearPdf } from "../controllers/reportCard.controller";
 
 /**
  * /api/integration/* -- server-to-server reads for the NGA Central MIS,
@@ -246,5 +246,9 @@ router.get("/family/report-cards/term", misBearerAuth, integrationLimiter, paren
 router.get("/family/report-cards/term/pdf", misBearerAuth, integrationLimiter, parentTermPdf);
 router.get("/family/report-cards/year", misBearerAuth, integrationLimiter, parentYearCard);
 router.get("/family/report-cards/year/pdf", misBearerAuth, integrationLimiter, parentYearPdf);
+// The same cards for staff of the MIS Parents page; MIS says on every request who may.
+router.get("/staff/report-cards", misBearerAuth, integrationLimiter, staffCardsOverview);
+router.get("/staff/report-cards/term/pdf", misBearerAuth, integrationLimiter, staffTermPdf);
+router.get("/staff/report-cards/year/pdf", misBearerAuth, integrationLimiter, staffYearPdf);
 
 export default router;

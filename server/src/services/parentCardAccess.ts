@@ -175,5 +175,38 @@ export async function fetchParentAccess(parentId: number): Promise<ParentAccess>
   }
 }
 
+type StaffFetcher = (misToken: string, studentId: number) => Promise<unknown>;
+let staffFetcher: StaffFetcher | null = null;
+/** Tests only: answer for MIS (null data = refused). */
+export const setStaffCardCheck = (f: StaffFetcher | null) => {
+  staffFetcher = f;
+};
+
+/**
+ * May the person holding this MIS token look at this learner's cards from the
+ * MIS Parents page? MIS decides (PARENT_ACCESS_MANAGE, and a learner who is on
+ * that page). The school's years and terms, or null when MIS says no. Asked on
+ * every request, never cached: a right taken away stops at once.
+ */
+export async function fetchStaffCardCheck(misToken: string, studentId: number): Promise<ParentAccess["years"] | null> {
+  let data: any;
+  if (staffFetcher) data = await staffFetcher(misToken, studentId);
+  else {
+    const base = (process.env.NGA_MIS_BASE_URL || "").replace(/\/+$/, "");
+    if (!base || !misToken) throw new ParentAccessUnavailable("MIS connection is not configured");
+    try {
+      const r = await axios.get(`${base}/school/parent-access/cards/${studentId}/check`, { headers: { Authorization: `Bearer ${misToken}` }, timeout: Math.max(misTimeoutMs(), 5000) });
+      if (!r.data?.success || !r.data?.data) throw new Error("unexpected answer");
+      data = r.data.data;
+    } catch (e: any) {
+      const status = Number(e?.response?.status);
+      if (status >= 400 && status < 500 && status !== 429) return null;
+      throw new ParentAccessUnavailable(e?.message ?? "MIS did not answer");
+    }
+  }
+  // The answer must be about this learner; anything else refuses.
+  return data && Number(data.student_id) === studentId ? normalizeParentAccess(0, data).years : null;
+}
+
 /** The link to one child, if the parent's account is active. */
 export const linkTo = (access: ParentAccess, studentId: number): ParentLink | null => (access.active ? (access.links.find((l) => l.student_id === studentId) ?? null) : null);

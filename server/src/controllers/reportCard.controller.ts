@@ -76,6 +76,7 @@ import {
   cardStudentTarget,
   denyResponse,
   filterCardStudents,
+  isCardAdmin,
   once,
   rejectLocked,
   reportCardReadAccess,
@@ -93,6 +94,7 @@ import {
   decideParentTerm,
   decideParentYear,
   fetchParentAccess,
+  fetchStaffCardCheck,
   linkTo,
   ParentAccessUnavailable,
   type ParentAccess,
@@ -1525,8 +1527,13 @@ async function parentContext(req: Request, res: Response): Promise<ParentContext
     refuse(res, 403, "NO_LINK", "You are not approved to see this learner's report cards.");
     return null;
   }
+  return yearContext(req, res, studentId, access.years, link);
+}
+
+/** The learner's cards of the asked year (the current one by default), with each term's release settings. */
+async function yearContext(req: Request, res: Response, studentId: number, years: ParentAccess["years"], link: ParentLink | null): Promise<ParentContext | null> {
   const wanted = String(req.query.academic_year ?? "").trim();
-  const year = wanted ? access.years.find((y) => y.name === wanted) : (access.years.find((y) => y.current) ?? access.years[0]);
+  const year = wanted ? years.find((y) => y.name === wanted) : (years.find((y) => y.current) ?? years[0]);
   if (!year) {
     refuse(res, 404, "UNKNOWN_YEAR", "That school year was not found.");
     return null;
@@ -1536,7 +1543,7 @@ async function parentContext(req: Request, res: Response): Promise<ParentContext
   for (const c of rows) if (!cards.has(c.term)) cards.set(c.term, c);
   await flagNoCard(rows);
   const release = await releaseResolver(rows);
-  return { link, year, years: access.years, studentId, cards, settingsOf: (c) => release(c).settings, now: new Date() };
+  return { link, year, years, studentId, cards, settingsOf: (c) => release(c).settings, now: new Date() };
 }
 
 const termDecision = (ctx: ParentContext, term: string, action: AccessAction) => {
@@ -1643,6 +1650,11 @@ export const parentTermCard = async (req: Request, res: Response) => {
   }
 };
 
+function sendCardPdf(res: Response, pdf: Buffer, filename: string) {
+  res.set({ "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${filename}"`, "Content-Length": String(pdf.length), "Cache-Control": "private, no-store" });
+  res.status(200).send(pdf);
+}
+
 /** GET .../family/report-cards/term/pdf?student_id&academic_year&term */
 export const parentTermPdf = async (req: Request, res: Response) => {
   try {
@@ -1656,13 +1668,7 @@ export const parentTermPdf = async (req: Request, res: Response) => {
     const doc = await documentFor(req, card, { staff: false });
     const snap = await activeSnapshot(card.id!);
     const pdf = await cardPdf(doc, snap, req);
-    res.set({
-      "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="ReportCard-${safeName(doc.student.name)}-${safeName(card.term)}-${safeName(card.academic_year)}.pdf"`,
-      "Content-Length": pdf.length,
-      "Cache-Control": "private, no-store",
-    });
-    res.status(200).send(pdf);
+    sendCardPdf(res, pdf, `ReportCard-${safeName(doc.student.name)}-${safeName(card.term)}-${safeName(card.academic_year)}.pdf`);
   } catch (error) {
     sendControllerError(res, error, "parentTermPdf");
   }
@@ -1720,6 +1726,26 @@ export const parentYearCard = async (req: Request, res: Response) => {
   }
 };
 
+async function sendYearPdf(req: Request, res: Response, ctx: ParentContext) {
+  const d = await parentYearData(req, ctx);
+  const name = d.perTerm[d.perTerm.length - 1].doc.student.name;
+  const pdf = await generateAnnualReportCardPdf({
+    student_name: name,
+    student_id: ctx.studentId,
+    academic_year: ctx.year.name,
+    annual_grades: d.annual,
+    subject_names: d.names,
+    per_term: d.perTerm.map((t) => ({
+      term: t.term,
+      attendance: { present: t.doc.attendance.present, absent: t.doc.attendance.absent, late: t.doc.attendance.late, excused: t.doc.attendance.excused, sick: t.doc.attendance.sick },
+      attributes: t.doc.attributes,
+    })),
+    missing_terms: [],
+    letterhead: await loadLetterhead(req, { header: false }),
+  });
+  sendCardPdf(res, pdf, `AnnualReport-${safeName(name)}-${safeName(ctx.year.name)}.pdf`);
+}
+
 /** GET .../family/report-cards/year/pdf?student_id&academic_year */
 export const parentYearPdf = async (req: Request, res: Response) => {
   try {
@@ -1727,31 +1753,118 @@ export const parentYearPdf = async (req: Request, res: Response) => {
     if (!ctx) return;
     const allowed = decideParentYear("download", ctx.link, yearTerms(ctx), ctx.now);
     if (!allowed.allowed) return refuseDecision(res, allowed);
-    const d = await parentYearData(req, ctx);
-    const name = d.perTerm[d.perTerm.length - 1].doc.student.name;
-    const pdf = await generateAnnualReportCardPdf({
-      student_name: name,
-      student_id: ctx.studentId,
-      academic_year: ctx.year.name,
-      annual_grades: d.annual,
-      subject_names: d.names,
-      per_term: d.perTerm.map((t) => ({
-        term: t.term,
-        attendance: { present: t.doc.attendance.present, absent: t.doc.attendance.absent, late: t.doc.attendance.late, excused: t.doc.attendance.excused, sick: t.doc.attendance.sick },
-        attributes: t.doc.attributes,
-      })),
-      missing_terms: [],
-      letterhead: await loadLetterhead(req, { header: false }),
-    });
-    res.set({
-      "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="AnnualReport-${safeName(name)}-${safeName(ctx.year.name)}.pdf"`,
-      "Content-Length": pdf.length,
-      "Cache-Control": "private, no-store",
-    });
-    res.status(200).send(pdf);
+    await sendYearPdf(req, res, ctx);
   } catch (error) {
     sendControllerError(res, error, "parentYearPdf");
+  }
+};
+
+// ─── Staff of the Parents page (MIS, relayed: /api/integration/staff/report-cards) ──
+// Whoever manages parents' access in MIS (PARENT_ACCESS_MANAGE) may look at the
+// card a parent is asking about. MIS says on every request whether this person
+// may, for this learner (fetchStaffCardCheck, with their own token). They see
+// published cards, whatever the holds and the switches for families say. The
+// school's admins see a card at any status, as everywhere else. Read-only.
+
+/** May this member of staff open this term's card? */
+function staffTermDecision(req: Request, ctx: ParentContext, term: string): ParentDecision {
+  const card = ctx.cards.get(term);
+  if (!card) return { allowed: false, code: "NOT_PUBLISHED", message: "There is no report card for this term yet." };
+  if ((req as any).user && !(req as any).accessUnavailable && isCardAdmin(req)) return { allowed: true };
+  if ((card as any).no_card === true) return { allowed: false, code: "NO_CARD", message: "No report card is issued for this student this term." };
+  return card.status === "published" ? { allowed: true } : { allowed: false, code: "NOT_PUBLISHED", message: "This report card isn't published yet." };
+}
+
+/** The year card has no "provisional" mark, so it needs every term published, for everyone. */
+function staffYearDecision(ctx: ParentContext): ParentDecision {
+  const ready = ctx.year.terms.length > 0 && ctx.year.terms.every((t) => ctx.cards.get(t)?.status === "published" && (ctx.cards.get(t) as any).no_card !== true);
+  return ready ? { allowed: true } : { allowed: false, code: "YEAR_NOT_READY", message: "The year card is ready when every term's card is published." };
+}
+
+async function staffContext(req: Request, res: Response): Promise<ParentContext | null> {
+  res.set("Cache-Control", "private, no-store");
+  const studentId = Number(req.query.student_id);
+  if (!Number.isInteger(studentId) || studentId <= 0) {
+    refuse(res, 400, "VALIDATION", "Choose a learner.");
+    return null;
+  }
+  let years: ParentAccess["years"] | null;
+  try {
+    years = await fetchStaffCardCheck(getMisToken(req, { quiet: true }) ?? "", studentId);
+  } catch (e) {
+    if (!(e instanceof ParentAccessUnavailable)) throw e;
+    console.error("staff report cards: MIS access check failed:", e.message);
+    refuse(res, 503, "ACCESS_UNAVAILABLE", "We could not check your access right now. Please try again shortly.");
+    return null;
+  }
+  if (!years) {
+    refuse(res, 403, "NOT_ALLOWED", "You can't open this learner's report cards from here.");
+    return null;
+  }
+  return yearContext(req, res, studentId, years, null);
+}
+
+/** GET .../staff/report-cards?student_id&academic_year: each term's card, and whether families may open it. */
+export const staffCardsOverview = async (req: Request, res: Response) => {
+  try {
+    const ctx = await staffContext(req, res);
+    if (!ctx) return;
+    res.status(200).json({
+      success: true,
+      data: {
+        student_id: ctx.studentId,
+        academic_year: ctx.year.name,
+        years: ctx.years.map((y) => ({ name: y.name, current: y.current })),
+        terms: ctx.year.terms.map((term) => {
+          const card = ctx.cards.get(term);
+          const family = card ? decideCardAccess("view", "parent", facts(card), ctx.settingsOf(card)) : null;
+          return {
+            term,
+            ...stateOf(staffTermDecision(req, ctx, term)),
+            status: card?.status ?? null,
+            published_at: card?.published_at ?? null,
+            // The program's rules only: the parent's own access is MIS's to say.
+            families: family?.allowed === true,
+            families_code: family && !family.allowed ? family.code : null,
+          };
+        }),
+        year_card: stateOf(staffYearDecision(ctx)),
+      },
+    });
+  } catch (error) {
+    sendControllerError(res, error, "staffCardsOverview");
+  }
+};
+
+/** GET .../staff/report-cards/term/pdf?student_id&academic_year&term */
+export const staffTermPdf = async (req: Request, res: Response) => {
+  try {
+    const ctx = await staffContext(req, res);
+    if (!ctx) return;
+    const term = termOf(req, res, ctx);
+    if (!term) return;
+    const allowed = staffTermDecision(req, ctx, term);
+    if (!allowed.allowed) return refuseDecision(res, allowed);
+    const card = ctx.cards.get(term)!;
+    const doc = await documentFor(req, card, { staff: true });
+    const snap = isFrozen(card.status) ? await activeSnapshot(card.id!) : null;
+    const pdf = snap ? await cardPdf(doc, snap, req) : await renderReportCardPdf(doc, { verificationBaseUrl: verificationBase(), letterhead: await loadLetterhead(req, { header: false }) });
+    sendCardPdf(res, pdf, `ReportCard-${safeName(doc.student.name)}-${safeName(card.term)}-${safeName(card.academic_year)}${isFrozen(card.status) ? "" : "-PROVISIONAL"}.pdf`);
+  } catch (error) {
+    sendControllerError(res, error, "staffTermPdf");
+  }
+};
+
+/** GET .../staff/report-cards/year/pdf?student_id&academic_year */
+export const staffYearPdf = async (req: Request, res: Response) => {
+  try {
+    const ctx = await staffContext(req, res);
+    if (!ctx) return;
+    const allowed = staffYearDecision(ctx);
+    if (!allowed.allowed) return refuseDecision(res, allowed);
+    await sendYearPdf(req, res, ctx);
+  } catch (error) {
+    sendControllerError(res, error, "staffYearPdf");
   }
 };
 
