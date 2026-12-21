@@ -147,3 +147,24 @@ describe("TVET builder: Term 3 card (RTB / CAMIS annual report)", () => {
     expect(s.total).toBe(70); // EOT only; the IA mapping has no place in Normal
   });
 });
+
+describe("TVET qualification block: the school profile comes first", () => {
+  const schoolProfile = require("../services/schoolProfile");
+
+  it("prints the profile's trade and qualification title, not the programme name or 'Level N'", async () => {
+    builder = "tvet";
+    const spy = jest.spyOn(schoolProfile, "getSchoolProfile").mockResolvedValue({
+      profile: { trade: "Sample Trade", qualification_title: "TVET Certificate 3 in Sample Trade", sector: "Sample Sector" },
+      canEdit: false,
+      source: "mis",
+    });
+    try {
+      const t3 = cardOf["Term 3"];
+      const doc = (await buildCardDocuments(req, [t3], { cohort: [t3] })).get(t3.id!)!;
+      expect(doc.qualification).toMatchObject({ trade: "Sample Trade", title: "TVET Certificate 3 in Sample Trade", sector: "Sample Sector" });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+

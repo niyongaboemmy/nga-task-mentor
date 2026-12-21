@@ -1039,12 +1039,13 @@ export async function buildCardDocuments(
       .sort((a, b) => attrOrder(a.attribute_name) - attrOrder(b.attribute_name));
 
     const qualification = tvet
-      ? qualificationOf(subjects, s.program_name ?? misSchool?.trade ?? null, card.class_name ?? s.class_name, s.grade_name, s.grade_rqf_level ?? null)
+      ? qualificationOf(subjects, pick(misSchool?.trade, s.program_name ?? "") || null, card.class_name ?? s.class_name, s.grade_name, s.grade_rqf_level ?? null)
       : undefined;
     if (qualification) {
-      // Title: the template's own, else "Level <n>" from the class year, else the school's (MIS).
+      // Title: the template's own, else the school profile's (Amashuri), else "Level <n>" from the class year.
+      // Trade follows the same rule: the school profile's first, the class's programme name only without one.
       if (scheme.tvet.qualification_title) qualification.title = scheme.tvet.qualification_title;
-      else if (!qualification.title && misSchool?.qualification_title) qualification.title = misSchool.qualification_title;
+      else if (misSchool?.qualification_title) qualification.title = misSchool.qualification_title;
       qualification.sector = pick(misSchool?.sector, scheme.tvet.sector) || null;
     }
 
