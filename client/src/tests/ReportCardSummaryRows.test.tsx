@@ -49,7 +49,7 @@ describe("summary rows of a Studio card", () => {
     const { container } = draw();
     for (const key of ["overall", "position", "conduct"]) {
       const td = cell(container, `${key}:1`)!;
-      expect(td.colSpan).toBe(5);
+      expect(td.colSpan).toBe(6);
       expect(startCol(td)).toBe(2);
     }
     expect(cell(container, "overall:1")!.textContent).toMatch(/%$/);
