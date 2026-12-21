@@ -148,7 +148,7 @@ export default function SubmitMarksDialog({
             {status === "submitted"
               ? "Submitted — the class teacher can now review the cards."
               : unresolved > 0
-                ? `${unresolved} mark${unresolved === 1 ? "" : "s"} still to record or resolve`
+                ? `${unresolved} mark${unresolved === 1 ? "" : "s"} still missing. You can submit now and record ${unresolved === 1 ? "it" : "them"} later.`
                 : "All marks recorded or resolved."}
           </p>
           <div className="flex gap-2">
@@ -156,8 +156,8 @@ export default function SubmitMarksDialog({
               Close
             </Button>
             {status === "open" ? (
-              <Button onClick={submit} loading={busy} disabled={loading || unresolved > 0} data-testid="submit-marks">
-                <Send className="h-4 w-4" /> Submit marks
+              <Button onClick={submit} loading={busy} disabled={loading} data-testid="submit-marks">
+                <Send className="h-4 w-4" /> {unresolved > 0 ? `Submit with ${unresolved} missing` : "Submit marks"}
               </Button>
             ) : (
               canReopen && (

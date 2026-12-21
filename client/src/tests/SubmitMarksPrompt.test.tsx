@@ -83,7 +83,7 @@ describe("submit marks prompt (teacher dashboard)", () => {
     mineMock.mockResolvedValue(before);
     submitMock.mockResolvedValue({ success: true, message: "Marks submitted for 1 subject.", data: body([row(1, "Web user interface", "submitted"), row(2, "JavaScript", "ready"), row(3, "Web3", "missing")]) });
     const first = open();
-    expect(await screen.findByTestId("submit-marks-banner")).toHaveTextContent("Marks complete in 2 subjects. Submit them.");
+    expect(await screen.findByTestId("submit-marks-banner")).toHaveTextContent("2 subjects ready to submit.");
     const dialog = await screen.findByTestId("submit-marks-dialog");
     expect(window.localStorage.getItem(popupKey(7, before))).toBe("1");
     expect(within(dialog).getByText("2 missing")).toBeInTheDocument();

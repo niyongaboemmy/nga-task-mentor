@@ -1382,15 +1382,8 @@ export const signoffSubject = async (req: Request, res: Response) => {
         );
       }
     }
-    const { items } = await missingMarksFor(req, class_group_id, subject_id, term, academic_year);
-    if (items.length) {
-      return res.status(409).json({
-        success: false,
-        code: "MISSING_MARKS",
-        message: `${items.length} mark${items.length === 1 ? " is" : "s are"} still missing. Record ${items.length === 1 ? "it" : "them"}, or mark absent/exempt.`,
-        data: { missing: items },
-      });
-    }
+    // Marks still missing never stop a subject from being submitted: they stay listed
+    // as missing, and the students' cards go on like everyone else's.
     await signoff.update({
       status: "submitted",
       submitted_by: (req as any).user?.id ?? null,
@@ -1467,7 +1460,7 @@ async function mySubmissionRows(req: Request, term: string, year: string): Promi
       if (grades.mappedSubjects.has(sid)) mapped = true;
     }
     const submitted = signoff?.status === "submitted";
-    const status: MySubmissionStatus = submitted ? "submitted" : !mine.length || !mapped ? "not_ready" : missing > 0 ? "missing" : "ready";
+    const status: MySubmissionStatus = submitted ? "submitted" : !mine.length || !mapped ? "not_ready" : "ready";
     return {
       class_group_id: g.id,
       class_name: g.name,

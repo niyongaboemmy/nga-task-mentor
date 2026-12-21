@@ -116,7 +116,7 @@ const SubmitMarksPrompt: React.FC = () => {
           <div className="min-w-0 flex-1 basis-56">
             <p className="text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">Next step · {data.term}</p>
             <p className="text-lg font-bold text-gray-900 dark:text-white">
-              {data.totals.ready === data.totals.all ? "All your marks are in. Submit them." : `Marks complete in ${data.totals.ready} subject${data.totals.ready === 1 ? "" : "s"}. Submit them.`}
+              {`${data.totals.ready} subject${data.totals.ready === 1 ? "" : "s"} ready to submit.`}
             </p>
             <p className="text-sm text-gray-700 dark:text-gray-200">{summaryLine(data)}</p>
           </div>
@@ -178,6 +178,8 @@ const SubmitMarksPrompt: React.FC = () => {
             {data.rows.map((r) => {
               const key = rowKey(r);
               const pickable = r.status === "ready" && done == null;
+              // Marks still missing are only mentioned: the subject can be submitted anyway.
+              const gap = r.status !== "submitted" && r.status !== "not_ready" && r.missing > 0;
               return (
                 <li key={key} className="flex items-center gap-3 px-5 py-3">
                   {pickable ? (
@@ -206,11 +208,11 @@ const SubmitMarksPrompt: React.FC = () => {
                     {r.returned_reason && r.status !== "submitted" ? <p className="mt-0.5 text-xs text-orange-700 dark:text-orange-300">Returned: {r.returned_reason}</p> : null}
                     {r.note ? <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-300">{r.note}</p> : null}
                   </div>
-                  <span className={`${chip} ${TONE[r.status]}`}>
-                    {ICON[r.status]}
-                    {r.status === "missing" ? `${r.missing} missing` : r.status === "submitted" && r.submitted_at ? `Submitted ${day(r.submitted_at)}` : STATUS_TEXT[r.status]}
+                  <span className={`${chip} ${gap ? TONE.missing : TONE[r.status]}`} data-testid={gap ? `marks-missing-${rowKey(r)}` : undefined}>
+                    {gap ? ICON.missing : ICON[r.status]}
+                    {gap ? `${r.missing} missing` : r.status === "submitted" && r.submitted_at ? `Submitted ${day(r.submitted_at)}` : STATUS_TEXT[r.status]}
                   </span>
-                  {r.status === "missing" ? (
+                  {gap ? (
                     <Link to={r.url} onClick={close} className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-500/10">
                       Fix <ArrowRight className="h-3.5 w-3.5" aria-hidden />
                     </Link>
