@@ -1663,7 +1663,13 @@ export const getClassPdf = async (req: Request, res: Response) => {
       minDepth: "detail",
     });
     const found = visible.length ? await ReportCard.findAll({ where: { student_id: { [Op.in]: visible }, term, academic_year: year } }) : [];
-    const wanted = only.length ? found.filter((c) => only.includes(c.id!)) : found;
+    // A student set to "No report card" this term is in no class PDF, for anyone: no card, no line on the ranking cover.
+    const noCard = await studentsOffFor(term, year);
+    const chosen = only.length ? found.filter((c) => only.includes(c.id!)) : found;
+    const wanted = chosen.filter((c) => !noCard.has(Number(c.student_id)));
+    if (chosen.length && !wanted.length) {
+      return res.status(409).json({ success: false, code: "NOTHING_TO_PRINT", message: "Nothing to print. No report card is issued for these students this term.", data: { skipped: { no_card: chosen.length } } });
+    }
     if (!wanted.length) {
       return res.status(404).json({ success: false, message: only.length ? "None of the chosen report cards are in this class and term." : "No report cards for this class and term yet. Open the class to create them." });
     }
@@ -1717,6 +1723,7 @@ export const getClassPdf = async (req: Request, res: Response) => {
       "X-Cards-Print-Held": String(skipped.print_held),
       "X-Cards-Incomplete": String(skipped.incomplete),
       "X-Cards-Not-Released": String(skipped.not_released),
+      "X-Cards-No-Card": String(chosen.length - wanted.length),
     });
     res.status(200).send(pdf);
   } catch (error) {
