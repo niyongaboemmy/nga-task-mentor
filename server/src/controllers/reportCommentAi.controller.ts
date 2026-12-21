@@ -7,16 +7,20 @@ import { personalAiFrom } from "../services/myAiGateway";
 /**
  * POST /api/report-cards/ai-comment
  * A draft class-teacher comment for one student ([NAME] in place of the name).
- * The screen sends what it already shows (subject totals, ratings, attendance);
+ * The screen sends what it already shows (subject totals, overall result and
+ * position in class, ratings, attendance);
  * nothing is read from or written to the card here.
  */
 export const draftReportComment = async (req: Request, res: Response) => {
   try {
-    const { term, academic_year, subjects, attributes, attendance, tone, current, provider } = req.body;
+    const { term, academic_year, subjects, overall, position, position_of, attributes, attendance, tone, current, provider } = req.body;
     const draft = await draftComment({
       term,
       academicYear: academic_year,
       subjects: subjects ?? [],
+      overall: overall ?? null,
+      position: position ?? null,
+      positionOf: position_of ?? null,
       attributes: attributes ?? [],
       attendance: attendance ?? null,
       tone,

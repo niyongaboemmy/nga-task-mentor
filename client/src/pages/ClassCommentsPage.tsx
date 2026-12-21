@@ -6,7 +6,7 @@ import PageHeader from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
 import EmptyState from "../components/ui/EmptyState";
 import { Skeleton } from "../components/ui/Skeleton";
-import GeneralAttributesForm, { ENTRY_FILTERS, type EntryFilter, type StudentInitialData } from "../components/ReportCard/GeneralAttributesForm";
+import GeneralAttributesForm, { ENTRY_FILTERS, standingOf, type CommentStanding, type EntryFilter, type StudentInitialData } from "../components/ReportCard/GeneralAttributesForm";
 import { ReportCardApiService, type AttributeRating } from "../services/reportCardApi";
 import { ReportCardWorkflowApi, apiMessage, type WorkbenchData } from "../services/reportCardWorkflowApi";
 import { useAuth } from "../contexts/AuthContext";
@@ -29,6 +29,7 @@ export default function ClassCommentsPage() {
 
   const [wb, setWb] = useState<WorkbenchData | null>(null);
   const [initial, setInitial] = useState<Record<number, StudentInitialData> | null>(null);
+  const [standings, setStandings] = useState<Record<number, CommentStanding>>({});
   const [results, setResults] = useState<Record<number, Array<{ name: string; score: number | null }>>>({});
   const [error, setError] = useState<string | null>(null);
 
@@ -40,6 +41,7 @@ export default function ClassCommentsPage() {
       setWb(res.data);
       const data: Record<number, StudentInitialData> = {};
       const totals: Record<number, Array<{ name: string; score: number | null }>> = {};
+      const places: Record<number, CommentStanding> = {};
       const list = res.data.students;
       for (let i = 0; i < list.length; i += BATCH) {
         await Promise.all(
@@ -57,6 +59,7 @@ export default function ClassCommentsPage() {
                 behaviour: rc.behaviour_mark ?? null,
                 attributes: Object.fromEntries(card.data.attributes.map((a) => [a.attribute_name, a.rating as AttributeRating])),
               };
+              places[s.student_id] = standingOf(card.data.document);
               totals[s.student_id] = (card.data.document?.groups ?? []).flatMap((g) =>
                 g.subjects.map((x) => ({ name: x.name, score: x.total })),
               );
@@ -68,6 +71,7 @@ export default function ClassCommentsPage() {
       }
       setInitial(data);
       setResults(totals);
+      setStandings(places);
     } catch (e) {
       const msg = apiMessage(e, "Couldn't load this class.");
       setError(msg);
@@ -119,6 +123,7 @@ export default function ClassCommentsPage() {
           academicYear={year}
           initialData={initial}
           results={results}
+          standings={standings}
           attributes={wb.scheme.attributes}
           lockedStudentIds={locked}
           onImportAttendance={importAttendance}

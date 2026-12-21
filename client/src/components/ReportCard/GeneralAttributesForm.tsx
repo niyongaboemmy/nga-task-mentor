@@ -164,6 +164,8 @@ export interface GeneralAttributesFormProps {
   onAllSaved?: (reportCardIds: number[]) => void;
   /** The term's subject totals per student (out of 100), for AI comment drafts. */
   results?: Record<number, Array<{ name: string; score: number | null }>>;
+  /** Each student's overall percentage and position in class, as on the card (for the AI drafts). */
+  standings?: Record<number, CommentStanding>;
   /** The attributes to rate. Omitted: the school's scheme is loaded (GENERAL_ATTRIBUTES until then). */
   attributes?: string[];
   /** Students whose card is past draft: read-only rows. */
@@ -187,6 +189,19 @@ export interface GeneralAttributesFormProps {
 export type EntryFilter = "all" | "nocomment" | "norating" | "noattendance" | "unsaved";
 // eslint-disable-next-line react-refresh/only-export-components
 export const ENTRY_FILTERS: EntryFilter[] = ["all", "nocomment", "norating", "noattendance", "unsaved"];
+
+export interface CommentStanding {
+  overall: number | null;
+  position: number | null;
+  position_of: number | null;
+}
+
+/** The overall percentage and position printed on a card's document. */
+export const standingOf = (doc?: { summary: { average: number | null; position: number | null; position_of: number | null } } | null): CommentStanding => ({
+  overall: doc?.summary.average ?? null,
+  position: doc?.summary.position ?? null,
+  position_of: doc?.summary.position_of ?? null,
+});
 
 /** "Aline Uwase" -> "Aline": what replaces [NAME] in an AI draft. */
 // eslint-disable-next-line react-refresh/only-export-components
@@ -1044,6 +1059,7 @@ export default function GeneralAttributesForm({
   initialData,
   onAllSaved,
   results,
+  standings,
   attributes: attributesProp,
   lockedStudentIds,
   onImportAttendance,
@@ -1187,6 +1203,9 @@ export default function GeneralAttributesForm({
       term,
       academic_year: academicYear,
       subjects: results?.[student.id] ?? [],
+      overall: standings?.[student.id]?.overall ?? null,
+      position: standings?.[student.id]?.position ?? null,
+      position_of: standings?.[student.id]?.position_of ?? null,
       attributes: attributes
         .filter((a) => state.attributes[a])
         .map((a) => ({ attribute_name: a, rating: state.attributes[a] as AttributeRating })),

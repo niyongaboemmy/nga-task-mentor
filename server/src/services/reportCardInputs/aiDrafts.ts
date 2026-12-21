@@ -5,7 +5,7 @@ import { draftComment, NAME_TOKEN, type CommentTone } from "../ai/reportCommentD
 import { personalAiFrom } from "../myAiGateway";
 import { isAiDisabledError } from "../aiPolicy";
 import { isHandoffSignal } from "../aiHandoff";
-import { computeCardGrades } from "../reportCardDocument";
+import { buildCardDocuments, computeCardGrades, loadCohort } from "../reportCardDocument";
 import { gradingOf } from "../reportCardBuilders";
 import { getReportCardScheme } from "../tenantSettings";
 import { isEditable } from "../reportCardWorkflow";
@@ -84,6 +84,17 @@ export async function draftCommentCells(req: Request, cardId: number, input: { t
   }
   if (!jobs.length) return { drafted: [], skipped, failed: [] };
 
+  // A comment on the whole card reads the overall result and position printed on it.
+  let summary: { average: number | null; position: number | null; position_of: number | null } | null = null;
+  if (jobs.some((j) => j.subject_id == null)) {
+    try {
+      const docs = await buildCardDocuments(req, [card], { directory: ctx.directory, cohort: await loadCohort(card), studio: false });
+      summary = docs.get(card.id!)?.summary ?? null;
+    } catch (e: any) {
+      console.warn("[report-card-inputs] no position for the AI draft:", e?.message ?? e);
+    }
+  }
+
   const drafted: Array<{ key: string; subject_id: number | null; text: string; provider: string }> = [];
   const failed: Array<{ key: string; reason: string }> = [];
   const personal = personalAiFrom(req, "author", "tm.report-comment");
@@ -100,6 +111,7 @@ export async function draftCommentCells(req: Request, cardId: number, input: { t
           term: card.term,
           academicYear: card.academic_year,
           subjects,
+          ...(job.subject_id == null && summary ? { overall: summary.average, position: summary.position, positionOf: summary.position_of } : {}),
           attributes: job.subject_id != null ? [] : attributes,
           tone: input.tone,
           provider: input.provider ?? null,
