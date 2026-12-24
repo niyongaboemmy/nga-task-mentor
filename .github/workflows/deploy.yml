@@ -1,25 +1,177 @@
 name: Deploy nga-task-mentor to EC2
 
+# Fast deploys. The GitHub runner builds (in parallel, only what changed); the
+# host only swaps prebuilt folders in, health-checks and rolls back by itself
+# (deploy/fastdeploy.sh). The host no longer runs npm builds, which ran it out
+# of memory (2026-11-20, 2026-12-18/19) and took most of the old 5 minutes.
+#
+# Actions tab -> "Run workflow":
+#   deploy    the same as a push to main
+#   hotfix    urgent: ships without waiting for the client type check (it
+#             still runs, in its own job, and goes red if it fails)
+#   rollback  back to the release before the live one (or to `release`), in
+#             seconds: nothing is rebuilt
+#   status    the live release and the ones kept on the host
 on:
   push:
     branches: [main]
-  workflow_dispatch: {}
+  pull_request:
+    paths: ['.github/workflows/deploy.yml', 'deploy/**']
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [deploy, hotfix, rollback, status]
+        default: deploy
+      release:
+        description: 'rollback only: the commit (7+ characters) to go back to. Empty = the release before the live one.'
+        type: string
+        default: ''
+      rebuild_all:
+        description: 'deploy/hotfix: rebuild every part, not only what changed'
+        type: boolean
+        default: false
 
-# One deploy at a time. Two pushes a minute apart (2026-09-29) ran their
-# deploys at once on the same box: one `npm ci` wiped client/node_modules
-# while the other was compiling ("TS6053: lib.es2023.d.ts not found").
-# Queue instead; never cancel a deploy halfway through.
-concurrency:
-  group: deploy-nga-task-mentor
-  cancel-in-progress: false
+permissions:
+  contents: read
+
+env:
+  APP_ROOT: /opt/apps/nga-task-mentor
 
 jobs:
-  deploy:
+  # Which parts changed since the release that is live on the host.
+  plan:
+    if: github.event_name != 'workflow_dispatch' || inputs.action == 'deploy' || inputs.action == 'hotfix'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.plan.outputs.list }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.0.3
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read the live release
+        id: live
+        if: github.event_name != 'pull_request'
         env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          mkdir -p ~/.ssh && printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          live="$(ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" "cat $APP_ROOT/.releases/current 2>/dev/null || true")"
+          echo "live=$live" >> "$GITHUB_OUTPUT"
+          echo "Live release: ${live:-none yet}"
+      - name: Choose what to build
+        id: plan
+        env:
+          LIVE: ${{ steps.live.outputs.live }}
+          REBUILD_ALL: ${{ inputs.rebuild_all }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$REBUILD_ALL" = true ] || [ -z "$LIVE" ]; then
+            list="$(bash deploy/fastdeploy.sh components)"
+          else
+            list="$(FASTDEPLOY_GIT="$PWD" bash deploy/fastdeploy.sh changed "$LIVE" "$GITHUB_SHA")"
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "matrix=$(jq -cn --arg l "$list" '$l | split(" ") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
+          echo "### Building: ${list:-nothing (no deployed part changed)}" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.list != ''
+    name: build ${{ matrix.component }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        component: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Restore node_modules
+        id: nm
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.component }}/node_modules
+          key: nm-v1-${{ runner.os }}-node22-${{ matrix.component }}-${{ hashFiles(format('{0}/package-lock.json', matrix.component)) }}
+      - name: Install
+        if: steps.nm.outputs.cache-hit != 'true'
+        run: bash deploy/build.sh install ${{ matrix.component }}
+      - name: Build
+        env:
+          SKIP_TYPECHECK: ${{ inputs.action == 'hotfix' }}
+        run: bash deploy/build.sh build ${{ matrix.component }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.component }}
+          path: ${{ matrix.component }}/dist
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 3
+          compression-level: 1
+
+  # A hotfix does not wait for this; it still runs and goes red on a failure.
+  typecheck:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'hotfix' && contains(needs.plan.outputs.list, 'client')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/cache@v4
+        id: nm
+        with:
+          path: client/node_modules
+          key: nm-v1-${{ runner.os }}-node22-client-${{ hashFiles('client/package-lock.json') }}
+      - if: steps.nm.outputs.cache-hit != 'true'
+        run: bash deploy/build.sh install client
+      - run: bash deploy/build.sh typecheck client
+
+  # The deploy script's own tests, on a pull request that changes it.
+  test-deploy-script:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g pm2@7 --no-audit --no-fund
+      - run: shellcheck -x deploy/fastdeploy.sh deploy/build.sh deploy/test/fastdeploy.test.sh
+      - run: bash deploy/test/fastdeploy.test.sh
+
+  # Only this job holds the lock, so a new push builds while an earlier one is
+  # still deploying. The host refuses a release older than the live one.
+  deploy:
+    needs: [plan, build]
+    if: github.event_name != 'pull_request' && needs.plan.outputs.list != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-nga-task-mentor
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: deploy
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: build-*
+          path: artifacts
+      - name: Assemble the release bundle
+        env:
+          LIST: ${{ needs.plan.outputs.list }}
           DB_PASS: ${{ secrets.DB_PASS }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           # The MIS provisions new schools here (tenant management); same value as the MIS.
@@ -39,214 +191,59 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           FILE_SERVER_API_KEY: ${{ secrets.FILE_SERVER_API_KEY }}
           TMCODE_LAYER_SIGNING_KEY: ${{ secrets.TMCODE_LAYER_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          for c in $LIST; do
+            mkdir -p "bundle/$c"
+            mv "artifacts/build-$c" "bundle/$c/dist"
+          done
+          mkdir -p bundle/bin
+          cp deploy/fastdeploy.sh deploy/fastdeploy.conf bundle/bin/
+          # Secrets travel inside the bundle over SSH, never on a command line.
+          SECRETS="$(bash -c '. deploy/fastdeploy.conf; echo "$SECRETS"')"
+          ( umask 077; for k in $SECRETS; do printf '%s=%q\n' "$k" "${!k}"; done > bundle/secrets.env )
+          du -sh bundle/*
+      - name: Upload and release
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          LIST: ${{ needs.plan.outputs.list }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          incoming="$APP_ROOT/.releases/incoming-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          rsync -a --rsync-path="mkdir -p '$APP_ROOT/.releases' && rsync" \
+            -e "ssh -i ~/.ssh/deploy_key" bundle/ "$EC2_USER@$EC2_HOST:$incoming/"
+          ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" \
+            "bash '$incoming/bin/fastdeploy.sh' deploy '$GITHUB_SHA' '$incoming' '$LIST'"
+
+  rollback:
+    if: github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback' || inputs.action == 'status')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: deploy-nga-task-mentor
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          envs: DB_PASS,JWT_SECRET,SSO_CLIENT_SECRET,OPENAI_API_KEY,GEMINI_API_KEY,GROQ_API_KEY,GLM_API_KEY,DEEPSEEK_API_KEY,OPENROUTER_API_KEY,JUDGE0_API_KEY,CLOUDFLARE_TURN_TOKEN_ID,CLOUDFLARE_TURN_API_TOKEN,SMTP_HOST,SMTP_USER,SMTP_PASS,FILE_SERVER_API_KEY,TMCODE_LAYER_SIGNING_KEY,TENANCY_PROVISION_SECRET
-          script: |
-            set -e
-            cd /opt/apps/nga-task-mentor
-
-            git fetch origin main
-            git reset --hard origin/main
-
-            # Code runner: our own tm-judge when it's installed (its token lives
-            # in /opt/apps/tm-judge/.judge.env); else Judge0. The same file may
-            # point at a runner on another machine (JUDGE_URL, e.g. over the
-            # WireGuard tunnel) and hold the preview settings.
-            TMJUDGE_TOKEN=""
-            TMJUDGE_URL="http://127.0.0.1:5010"
-            JUDGE_PREVIEW_SECRET=""
-            JUDGE_PREVIEW_BASE=""
-            if [ -r /opt/apps/tm-judge/.judge.env ]; then
-              judge_env() { sed -n "s/^$1=//p" /opt/apps/tm-judge/.judge.env | head -n 1; }
-              TMJUDGE_TOKEN="$(judge_env JUDGE_TOKEN)"
-              TMJUDGE_URL="$(judge_env JUDGE_URL)"; TMJUDGE_URL="${TMJUDGE_URL:-http://127.0.0.1:5010}"
-              JUDGE_PREVIEW_SECRET="$(judge_env JUDGE_PREVIEW_SECRET)"
-              JUDGE_PREVIEW_BASE="$(judge_env JUDGE_PREVIEW_BASE)"
-            fi
-            if [ -n "$TMJUDGE_TOKEN" ]; then CODERUNNER_ENGINE=tmjudge; else CODERUNNER_ENGINE=judge0; fi
-            echo "Code runner engine: $CODERUNNER_ENGINE"
-
-            # --- Generate .env files from GitHub Actions secrets ---
-            # Values are quoted so characters like '#' are not treated as
-            # comment delimiters by dotenv.
-
-            cat > server/.env <<EOF
-            NODE_ENV=production
-            PORT=5002
-            SOCKET_PORT=5003
-            API_PREFIX=/api/v1
-            FRONTEND_URL=https://taskmentor.amashuri.com
-
-            JWT_SECRET="${JWT_SECRET}"
-            TENANCY_PROVISION_SECRET="${TENANCY_PROVISION_SECRET}"
-            JWT_EXPIRE=30d
-            JWT_COOKIE_EXPIRE=30
-
-            DB_HOST=localhost
-            DB_PORT=3306
-            DB_USER=taskmentor_app
-            DB_PASS="${DB_PASS}"
-            DB_NAME=taskmentor_dev
-            DB_DIALECT=mysql
-            DB_LOGGING=false
-            DB_POOL_MAX=5
-            DB_POOL_MIN=0
-            DB_POOL_ACQUIRE=30000
-            DB_POOL_IDLE=10000
-
-            UPLOAD_PATH=./uploads
-            MAX_FILE_SIZE=10485760
-            ALLOWED_FILE_TYPES=image/jpeg,image/png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/zip,application/x-rar-compressed,application/x-7z-compressed
-
-            SMTP_HOST="${SMTP_HOST}"
-            SMTP_PORT=587
-            SMTP_SECURE=false
-            SMTP_USER="${SMTP_USER}"
-            SMTP_PASS="${SMTP_PASS}"
-            FROM_EMAIL=noreply@amashuri.com
-            FROM_NAME='TaskMentor Team'
-
-            RATE_LIMIT_WINDOW_MS=15*60*1000
-            RATE_LIMIT_MAX=100
-
-            CORS_ORIGIN=https://taskmentor.amashuri.com,https://mis.amashuri.com,https://amashuri.com
-            CORS_METHODS=GET,POST,PUT,DELETE,OPTIONS
-            CORS_CREDENTIALS=true
-
-            NGA_MIS_BASE_URL=https://api.amashuri.com
-            # Attendance app (nga-discipline-attendance) on the same box: report card
-            # workbench imports term attendance from its /api/integration endpoint.
-            ATTENDANCE_APP_URL=http://127.0.0.1:5171
-            # TMCode deep links (tmcode://launch, tmcode://project) carry this API origin; TMCode only accepts it.
-            TMCODE_API_ORIGIN=https://taskmentor-api.amashuri.com
-
-            LOG_LEVEL=info
-            LOG_TO_FILE=true
-            LOG_FILE_PATH=./logs/app.log
-
-            SECURITY_HEADERS_ENABLED=true
-            CSP_ENABLED=true
-            HSTS_ENABLED=true
-            XSS_PROTECTION_ENABLED=true
-            NOSNIFF_ENABLED=true
-            FRAME_DENY_ENABLED=true
-
-            SSO_CLIENT_ID=taskmentor_app
-            SSO_CLIENT_SECRET="${SSO_CLIENT_SECRET}"
-            SSO_REDIRECT_URI=https://taskmentor.amashuri.com/sso/callback
-
-            # Access control v2 (off | shadow | enforce). shadow = legacy
-            # checks decide, v2 disagreements are logged to access_shadow_diffs.
-            ACCESS_V2_MODE=shadow
-
-            JUDGE0_URL=https://judge0-ce.p.rapidapi.com
-            JUDGE0_API_KEY="${JUDGE0_API_KEY}"
-            JUDGE0_RAPIDAPI_HOST=judge0-ce.p.rapidapi.com
-            CODERUNNER_ENGINE=${CODERUNNER_ENGINE}
-            TMJUDGE_URL=${TMJUDGE_URL}
-            TMJUDGE_TOKEN="${TMJUDGE_TOKEN}"
-            JUDGE_PREVIEW_SECRET="${JUDGE_PREVIEW_SECRET}"
-            JUDGE_PREVIEW_BASE=${JUDGE_PREVIEW_BASE}
-
-            OPENAI_API_KEY="${OPENAI_API_KEY}"
-            OPENAI_MODEL=gpt-4o
-            GEMINI_API_KEY="${GEMINI_API_KEY}"
-            GEMINI_MODEL=gemini-2.5-flash
-            GROQ_API_KEY="${GROQ_API_KEY}"
-            GROQ_MODEL=openai/gpt-oss-20b
-            GLM_API_KEY="${GLM_API_KEY}"
-            GLM_MODEL=glm-4.5-flash
-            DEEPSEEK_API_KEY="${DEEPSEEK_API_KEY}"
-            DEEPSEEK_MODEL=deepseek-chat
-            OPENROUTER_API_KEY="${OPENROUTER_API_KEY}"
-            OPENROUTER_MODELS=nvidia/nemotron-3-super-120b-a12b:free,openrouter/free
-            AI_PROVIDER_ORDER=openai,gemini,groq,deepseek,openrouter,glm
-
-            FILE_SERVER_URL=http://127.0.0.1:5004
-            FILE_SERVER_API_KEY="${FILE_SERVER_API_KEY}"
-
-            # TMCode AI layers: signs the sticky layer record (public key k1 is built into TMCode).
-            TMCODE_LAYER_SIGNING_KEY="${TMCODE_LAYER_SIGNING_KEY}"
-            TMCODE_LAYER_SIGNING_KID=k1
-            EOF
-
-            cat > live-server/.env <<EOF
-            PORT=5003
-            SOCKET_PORT=5003
-            NODE_ENV=production
-            CORS_ORIGIN=https://taskmentor.amashuri.com,https://amashuri.com
-            # Same secret as the API: live-server verifies socket tokens with it.
-            JWT_SECRET="${JWT_SECRET}"
-            MAX_PARTICIPANTS_PER_ROOM=100
-            CLOUDFLARE_TURN_TOKEN_ID="${CLOUDFLARE_TURN_TOKEN_ID}"
-            CLOUDFLARE_TURN_API_TOKEN="${CLOUDFLARE_TURN_API_TOKEN}"
-            EOF
-
-            cat > client/.env <<EOF
-            VITE_API_BASE_URL=https://taskmentor-api.amashuri.com
-            VITE_SOCKET_PORT=5003
-            VITE_SOCKET_URL=https://live.amashuri.com
-            VITE_SSO_CLIENT_ID=taskmentor_app
-            VITE_MIS_LOGIN_URL=https://mis.amashuri.com/login
-            EOF
-
-            # 644, not 600: the SSH deploy user and the user pm2 runs the
-            # process as aren't the same account, so a stricter mode makes
-            # the app unable to read the env file it just wrote (dotenv
-            # fails silently, every var ends up unset).
-            chmod 644 server/.env live-server/.env client/.env
-
-            cd server
-            npm ci
-            npm run build
-            npm prune --omit=dev
-            # DB migrations are applied manually (see DEPLOYMENT notes) — not auto-run here.
-            cd ..
-
-            cd live-server
-            npm ci
-            npm run build
-            npm prune --omit=dev
-            cd ..
-
-            cd client
-            npm ci --legacy-peer-deps
-            # Safety net for a broken install (e.g. a truncated package, or a
-            # deploy that overlapped this one before the concurrency group
-            # existed): retry once from a verified cache with a clean
-            # node_modules. A real build error fails the retry too.
-            #
-            # Built into dist-next and swapped in only when it succeeds: vite empties
-            # its outDir first, and on 2026-11-20 the box ran out of memory mid-build
-            # (OOM killer), leaving dist/ empty -- nginx served 404 until a manual
-            # upload. A failed build now leaves the live site as it was.
-            # The 1.5 GB heap cap makes V8 collect sooner instead of growing until
-            # the kernel kills it on this 4 GB box.
-            export NODE_OPTIONS="--max-old-space-size=1536"
-            rm -rf dist-next
-            if [ ! -f node_modules/typescript/lib/lib.es2023.d.ts ] || ! npm run build -- --outDir dist-next --emptyOutDir; then
-              echo "Client build failed; verifying the npm cache and reinstalling once"
-              npm cache verify
-              rm -rf node_modules dist-next
-              npm ci --legacy-peer-deps
-              npm run build -- --outDir dist-next --emptyOutDir
-            fi
-            unset NODE_OPTIONS
-            [ -f dist-next/index.html ] || { echo "Client build produced no index.html; keeping the live dist"; exit 1; }
-            rm -rf dist-prev
-            [ -d dist ] && mv dist dist-prev
-            mv dist-next dist
-            rm -rf dist-prev
-            cd ..
-
-            pm2 restart taskmentor-server --update-env || pm2 start server/dist/index.js --name taskmentor-server --update-env
-            pm2 restart taskmentor-live --update-env || pm2 start live-server/dist/index.js --name taskmentor-live --update-env
-            pm2 save
-
-            # Access control v2: publish the capability manifest to MIS
-            # (PUT /access/manifests/tm). Best-effort -- never fails a deploy.
-            (cd server && timeout 60 npm run --silent access:publish) || echo "WARNING: access manifest publish failed (non-fatal)"
-            sudo /usr/sbin/nginx -t && sudo systemctl reload nginx
+          sparse-checkout: deploy
+      - name: ${{ inputs.action == 'rollback' && 'Roll back' || 'Show releases' }}
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          ACTION: ${{ inputs.action }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE" =~ ^[0-9a-f]{0,40}$ ]] || { echo "::error::release must be a commit sha"; exit 1; }
+          mkdir -p ~/.ssh && printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          bin="$APP_ROOT/.releases/bin"
+          rsync -a --rsync-path="mkdir -p '$bin' && rsync" -e "ssh -i ~/.ssh/deploy_key" \
+            deploy/fastdeploy.sh deploy/fastdeploy.conf "$EC2_USER@$EC2_HOST:$bin/"
+          ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" "bash '$bin/fastdeploy.sh' $ACTION $RELEASE"
+          [ "$ACTION" != rollback ] || ssh -i ~/.ssh/deploy_key "$EC2_USER@$EC2_HOST" "bash '$bin/fastdeploy.sh' status" >> "$GITHUB_STEP_SUMMARY"
